@@ -62,6 +62,7 @@ app.use((req, res, next) => {
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/datasets', require('./routes/datasets'));
 app.use('/api/dashboards', require('./routes/dashboards'));
+app.use('/api/findings', require('./routes/findings'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api', require('./routes/misc'));
 

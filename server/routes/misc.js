@@ -9,6 +9,7 @@ const path = require('path');
 const { getDb } = require('../db');
 const { requireAuth } = require('../rbac');
 const { dataHealth, aggregate, parseFilters, fmtMoney } = require('../metrics');
+const { getFindingsSummary } = require('../detect');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -82,7 +83,38 @@ router.get('/home', (req, res) => {
     });
   }
 
-  // Headline figures for home (max 4 here; dashboards show up to 6)
+  // 6. leakage findings (Phase 2)
+  let fsum = null;
+  try { fsum = getFindingsSummary(req.user.companyId, req.user); } catch (e) { fsum = null; }
+  if (fsum) {
+    if (fsum.lastRun && fsum.dataChangedSinceRun) {
+      items.push({
+        id: 'detect-stale', severity: 'medium', icon: 'alert',
+        title: 'Data changed since the last detection run',
+        body: 'New or updated data has arrived. Run detection again so findings reflect the latest rows.',
+        cta: { label: 'Open Findings', href: '#/findings' },
+        category: 'findings',
+      });
+    } else if (!fsum.lastRun && !health.insufficient) {
+      items.push({
+        id: 'detect-none', severity: 'medium', icon: 'rocket',
+        title: 'Run leakage detection',
+        body: 'Your data is imported but no rules have run yet. Detection scans for overdue invoices, discounts below customer norms, contract gaps and more.',
+        cta: { label: 'Run detection', href: '#/findings' },
+        category: 'findings',
+      });
+    } else if (fsum.criticalHigh > 0) {
+      items.push({
+        id: 'findings-ch', severity: 'high', icon: 'alert',
+        title: `${fsum.criticalHigh} critical/high finding${fsum.criticalHigh === 1 ? '' : 's'} need review`,
+        body: `${fsum.identifiedCount} open finding(s) identify ${fmtMoney(fsum.identified, process.env.BASE_CURRENCY || 'NGN')} (rule-based, not yet recovered). Review the top ones and dismiss false positives with a reason.`,
+        cta: { label: 'Open Findings', href: '#/findings' },
+        category: 'findings',
+      });
+    }
+  }
+
+  // Headline figures for home (max 6; dashboards also cap at 6)
   let quick = null;
   if (!health.insufficient) {
     const a = aggregate(req.user.companyId, parseFilters({}, req.user));
@@ -92,6 +124,14 @@ router.get('/home', (req, res) => {
       { label: 'Collection rate', value: a.collectionRate === null ? 'n/a' : a.collectionRate + '%' },
       { label: 'Health score', value: health.score + ' / 100', tone: health.score >= 80 ? 'good' : 'warn' },
     ];
+    if (fsum && fsum.lastRun) {
+      quick.push({
+        label: 'Leakage identified',
+        value: fmtMoney(fsum.identified, process.env.BASE_CURRENCY || 'NGN'),
+        hint: `${fsum.identifiedCount} open finding(s) - identified, not recovered`,
+        tone: fsum.identified > 0 ? 'bad' : 'good',
+      });
+    }
   }
 
   res.json({
@@ -100,8 +140,8 @@ router.get('/home', (req, res) => {
       return rank[a.severity] - rank[b.severity];
     }),
     quick,
-    phase: 1,
-    phaseNote: 'Phase 1 is live: login, roles, isolation, audit, upload, cleaning and first dashboards. Findings, actions, reports, chat and forecasts arrive in Phases 2-4.',
+    phase: 2,
+    phaseNote: 'Phases 1-2 are live: secure login, roles, isolation, audit, upload, cleaning, dashboards + leakage rules, findings with explanations. Actions/approvals/ledger (Phase 3) and chat/forecasting/alerts (Phase 4) come next.',
   });
 });
 
@@ -141,6 +181,7 @@ router.get('/search', (req, res) => {
 
   const pages = [
     { title: 'Home', href: '#/home', keywords: 'home attention setup' },
+    { title: 'Findings', href: '#/findings', keywords: 'findings leakage detect rules overdue discount contract evidence' },
     { title: 'Data & uploads', href: '#/data', keywords: 'data upload csv excel map clean import' },
     { title: 'Executive dashboard', href: '#/dashboards/executive', keywords: 'dashboard executive kpi revenue' },
     { title: 'Finance dashboard', href: '#/dashboards/finance', keywords: 'finance invoices outstanding overdue' },
@@ -210,7 +251,7 @@ router.get('/phase-status', (req, res) => {
   res.json({
     phases: [
       { n: 1, title: 'Secure foundation', status: 'live', includes: 'Login, MFA, roles, data isolation, audit log, upload, cleaning, first dashboards' },
-      { n: 2, title: 'Leakage detection', status: 'next', includes: 'Leakage rules, findings with value/severity/source rows, plain-language explanations' },
+      { n: 2, title: 'Leakage detection', status: 'live', includes: 'Leakage rules, findings with value/severity/source rows, plain-language explanations' },
       { n: 3, title: 'Decisions & proof', status: 'planned', includes: 'Actions, approvals, Decision Ledger, Stakeholder Report, presentations' },
       { n: 4, title: 'Intelligence & alerts', status: 'planned', includes: 'Chat with citations, cash-flow forecasting, what-if scenarios, alerts, scheduled emails' },
     ],

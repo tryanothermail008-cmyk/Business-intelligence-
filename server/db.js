@@ -235,6 +235,76 @@ CREATE TABLE IF NOT EXISTS backup_log (
   created_by INTEGER,
   created_at TEXT NOT NULL
 );
+
+-- Phase 2: leakage rule configuration (logic lives in code; this stores
+-- per-company enable/disable and thresholds so rules stay transparent)
+CREATE TABLE IF NOT EXISTS rules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  code TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  thresholds_json TEXT,
+  updated_by INTEGER,
+  updated_at TEXT NOT NULL,
+  UNIQUE (company_id, code)
+);
+
+-- Phase 2: findings - each has value, severity, plain-language explanation
+-- and evidence (source rows). identified != approved != recovered: statuses
+-- start at 'new'; Phase 3 adds approval/action states.
+CREATE TABLE IF NOT EXISTS findings (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  rule_code TEXT NOT NULL,
+  title TEXT NOT NULL,
+  severity TEXT NOT NULL CHECK (severity IN ('critical','high','medium','low')),
+  value REAL NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'NGN',
+  value_base REAL,
+  status TEXT NOT NULL DEFAULT 'new',
+  explanation TEXT NOT NULL,
+  evidence_json TEXT NOT NULL DEFAULT '[]',
+  subject_type TEXT,
+  subject_key TEXT NOT NULL,
+  subject_label TEXT,
+  unit TEXT,
+  region TEXT,
+  first_detected_at TEXT NOT NULL,
+  last_detected_at TEXT NOT NULL,
+  resolved_at TEXT,
+  dismissed_at TEXT,
+  dismissed_by INTEGER,
+  dismiss_reason TEXT,
+  run_id INTEGER,
+  created_at TEXT NOT NULL,
+  UNIQUE (company_id, rule_code, subject_key)
+);
+CREATE INDEX IF NOT EXISTS idx_findings_company_status ON findings(company_id, status, severity);
+CREATE INDEX IF NOT EXISTS idx_findings_rule ON findings(company_id, rule_code);
+
+CREATE TABLE IF NOT EXISTS detection_runs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  started_at TEXT NOT NULL,
+  finished_at TEXT NOT NULL,
+  duration_ms INTEGER NOT NULL,
+  triggered_by INTEGER,
+  new_count INTEGER NOT NULL DEFAULT 0,
+  updated_count INTEGER NOT NULL DEFAULT 0,
+  resolved_count INTEGER NOT NULL DEFAULT 0,
+  open_count INTEGER NOT NULL DEFAULT 0,
+  identified_base REAL NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_runs_company ON detection_runs(company_id, finished_at);
+
+-- Baseline captured on first detection run - outcomes are measured against it
+CREATE TABLE IF NOT EXISTS baselines (
+  company_id INTEGER PRIMARY KEY REFERENCES companies(id),
+  captured_at TEXT NOT NULL,
+  identified_base REAL NOT NULL,
+  findings_count INTEGER NOT NULL,
+  run_id INTEGER
+);
 `);
 }
 

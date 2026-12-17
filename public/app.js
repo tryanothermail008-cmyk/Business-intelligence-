@@ -391,7 +391,9 @@ const routes = [
   [/^#\/data$/, viewDataList],
   [/^#\/data\/(\d+)$/, (m) => viewDataset(Number(m[1]))],
   [/^#\/dashboards\/([\w-]+)$/, (m) => viewDashboard(m[1])],
-  [/^#\/findings$/, () => placeholder('Findings', 2, 'Leakage rules scan your data for underbilling, unapproved discounts, unpaid invoices and contract terms that are not enforced. Each finding shows its value, severity and the source rows behind it.', '🔎')],
+  [/^#\/findings$/, viewFindings],
+  [/^#\/findings\/rules$/, viewFindingsRules],
+  [/^#\/findings\/(\d+)$/, (m) => viewFindingDetail(Number(m[1]))],
   [/^#\/actions$/, () => placeholder('Actions', 3, 'Assign an owner, require approval, then track status. Nothing is ever executed without approval - and every decision lands in the Decision Ledger with expected vs actual value.', '✅')],
   [/^#\/reports$/, () => placeholder('Reports', 3, 'Stakeholder reports tailored to CEO/Board, CFO, COO, CIO/Security and department heads - plus one-click presentations with sources and assumptions noted.', '📊')],
   [/^#\/ask$/, () => placeholder('Ask', 4, 'Plain-English questions answered ONLY from data you are permitted to see, with citations to the exact rows used.', '💬')],
@@ -474,6 +476,7 @@ function renderHome(data) {
             <div class="kpi ${k.tone || ''}">
               <div class="kpi-label">${esc(k.label)}</div>
               <div class="kpi-value">${esc(k.value)}</div>
+              ${k.hint ? `<div class="kpi-hint">${esc(k.hint)}</div>` : ''}
             </div>`).join('')}
         </div>
       </div>` : `
@@ -1448,6 +1451,467 @@ async function showEvidence(dashName, entityId, kind) {
         <button class="btn btn-primary" onclick="document.getElementById('modal-backdrop').hidden=true">Close</button>
       </div>`, { wide: true });
   } catch (e) { toast(e.message, 'bad'); }
+}
+
+/* ============================================================
+   FINDINGS (Phase 2) - leakage rules, values, explanations, evidence
+   ============================================================ */
+const SEV_BADGE = { critical: 'badge-bad', high: 'badge-bad', medium: 'badge-warn', low: 'badge-info' };
+const STATUS_BADGE = {
+  new: ['badge-warn', 'Open'], dismissed: ['badge-neutral', 'Dismissed'],
+  resolved: ['badge-good', 'Resolved'],
+};
+state.findingFilters = { severity: '', status: '', rule: '', q: '', unit: '', page: 1 };
+state.findingsTab = 'list';
+
+function findingsShell(activeTab) {
+  return `
+    <div class="spread no-print">
+      <div>
+        <h1>Findings</h1>
+        <p class="page-sub">Revenue leakage found by clear, code-executed rules - each with value, severity, plain-language cause and the source rows behind it.</p>
+      </div>
+      <div class="row" id="findings-actions"></div>
+    </div>
+    <div class="tabs no-print" role="tablist">
+      <button class="tab ${activeTab === 'list' ? 'active' : ''}" data-ftab="list" role="tab" aria-selected="${activeTab === 'list'}">Findings</button>
+      <button class="tab ${activeTab === 'rules' ? 'active' : ''}" data-ftab="rules" role="tab" aria-selected="${activeTab === 'rules'}">Rules &amp; thresholds</button>
+    </div>
+    <div id="findings-panel"></div>`;
+}
+
+function wireFindingTabs() {
+  $$('[data-ftab]').forEach(t => t.onclick = () => {
+    if (t.dataset.ftab === 'rules') location.hash = '#/findings/rules';
+    else location.hash = '#/findings';
+  });
+}
+
+function runDetectionButton(canRun, lastRun) {
+  if (!canRun) return '';
+  return `<button class="btn btn-primary btn-sm" id="run-detection">▶ Run detection</button>`;
+}
+
+async function wireRunDetection(rerender) {
+  const btn = $('#run-detection');
+  if (!btn) return;
+  btn.onclick = async () => {
+    btn.disabled = true;
+    btn.textContent = 'Scanning…';
+    try {
+      const r = await api('/api/findings/run', { method: 'POST', body: {} });
+      toast(r.message, r.new ? 'good' : '', 6500);
+      rerender();
+    } catch (e) {
+      toast(e.message, 'bad', 6000);
+      btn.disabled = false;
+      btn.textContent = '▶ Run detection';
+    }
+  };
+}
+
+async function viewFindings() {
+  setActiveNav('findings');
+  state.findingsTab = 'list';
+  const v = $('#view');
+  v.innerHTML = findingsShell('list') +
+    `<div class="skeleton" style="height:90px"></div><div class="skeleton" style="height:240px;margin-top:14px"></div>`;
+  wireFindingTabs();
+  try {
+    await renderFindingsList();
+  } catch (e) {
+    if (e.message === 'Signed out.') return;
+    $('#findings-panel').innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+  }
+}
+
+async function renderFindingsList() {
+  const panel = $('#findings-panel');
+  const f = state.findingFilters;
+  const qs2 = new URLSearchParams();
+  for (const [k, val] of Object.entries(f)) {
+    if (k === 'page') continue;
+    if (val) qs2.set(k, val);
+  }
+  if (f.page > 1) qs2.set('page', f.page);
+  const [data, rulesData] = await Promise.all([
+    api('/api/findings?' + qs2.toString()),
+    api('/api/findings/rules'),
+  ]);
+  const s = data.summary;
+  const ruleNames = Object.fromEntries(rulesData.rules.map(r => [r.code, r.name]));
+
+  $('#findings-actions').innerHTML =
+    runDetectionButton(data.canRun, s.lastRun) +
+    (s.lastRun
+      ? `<span class="small muted">Last run: ${fmtDateTime(s.lastRun.finishedAt)} · ${s.lastRun.newCount} new then</span>`
+      : `<span class="small muted">Detection has not run yet</span>`);
+
+  panel.innerHTML = `
+    ${s.dataChangedSinceRun ? `
+      <div class="alert alert-warn">Data changed since the last detection run -
+        <button class="btn btn-sm" id="rerun-inline" style="margin-left:6px">Run again</button></div>` : ''}
+    ${!s.lastRun ? `
+      <div class="alert alert-info">No detection has run yet. Run it to scan every enabled rule against your imported rows.</div>` : ''}
+
+    <div class="section card">
+      <div class="card-title">
+        <h2 style="margin:0">Outcomes so far</h2>
+        <span class="small muted">measured against the baseline of your first detection run</span>
+      </div>
+      <div class="outcomes row" style="gap:26px;flex-wrap:wrap">
+        <div><div class="small muted">Leakage identified</div>
+          <div style="font-size:19px;font-weight:700;color:var(--bad)">${money(s.identified, 'NGN')}</div>
+          <div class="small muted">${s.identifiedCount} open finding(s)</div></div>
+        <div><div class="small muted">Baseline</div>
+          <div style="font-size:19px;font-weight:700">${s.baseline ? money(s.baseline.identified, 'NGN') : '—'}</div>
+          <div class="small muted">${s.baseline ? 'captured ' + fmtDate(s.baseline.capturedAt) : 'set on first run'}</div></div>
+        <div><div class="small muted">Change vs baseline</div>
+          <div style="font-size:19px;font-weight:700">${s.baseline ? money(s.baseline.change, 'NGN') : '—'}</div>
+          <div class="small muted">new leakage minus resolved</div></div>
+        <div><div class="small muted">Approved for recovery</div>
+          <div style="font-size:19px;font-weight:700">${money(s.approved, 'NGN')}</div>
+          <div class="small muted">approvals start in Phase 3</div></div>
+        <div><div class="small muted">Money recovered</div>
+          <div style="font-size:19px;font-weight:700">${money(s.recovered, 'NGN')}</div>
+          <div class="small muted">recovery tracking starts in Phase 3</div></div>
+        <div><div class="small muted">Time to action</div>
+          <div style="font-size:19px;font-weight:700">—</div>
+          <div class="small muted">measured once Actions exist</div></div>
+        <div><div class="small muted">Manual work reduced</div>
+          <div style="font-size:19px;font-weight:700">—</div>
+          <div class="small muted">measured once Ask/search data exists</div></div>
+      </div>
+      <p class="conv-note" style="margin-bottom:0">${esc(s.trackingNote)}</p>
+    </div>
+
+    <div class="kpis section" aria-label="Leakage outcomes">
+      <div class="kpi ${s.identified > 0 ? 'bad' : 'good'}">
+        <div class="kpi-label">Leakage identified <span class="tooltip-term" title="Sum of open finding values computed by the rules. Not recovered, not approved.">ⓘ</span></div>
+        <div class="kpi-value">${money(s.identified, 'NGN')}</div>
+        <div class="kpi-hint">${s.identifiedCount} open finding(s) · identified, not recovered</div>
+      </div>
+      <div class="kpi ${s.criticalHigh ? 'warn' : 'good'}">
+        <div class="kpi-label">Critical + high</div>
+        <div class="kpi-value">${num(s.criticalHigh)}</div>
+        <div class="kpi-hint">of ${num(s.byStatus.new)} open</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">New this week</div>
+        <div class="kpi-value">${num(s.newThisWeek)}</div>
+        <div class="kpi-hint">first seen in last 7 days</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Baseline</div>
+        <div class="kpi-value" style="font-size:16px">${s.baseline ? money(s.baseline.identified, 'NGN') : 'not captured'}</div>
+        <div class="kpi-hint">${s.baseline ? 'captured ' + fmtDate(s.baseline.capturedAt) + ' · change ' + money(s.baseline.change, 'NGN') : 'set on first run'}</div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Rules active</div>
+        <div class="kpi-value">${s.rulesActive} / ${s.rulesTotal}</div>
+        <div class="kpi-hint"><a href="#/findings/rules">view catalogue</a></div>
+      </div>
+      <div class="kpi">
+        <div class="kpi-label">Dismissed</div>
+        <div class="kpi-value">${num(s.byStatus.dismissed)}</div>
+        <div class="kpi-hint">reviewed false positives</div>
+      </div>
+    </div>
+
+    <div class="filters no-print" role="group" aria-label="Finding filters">
+      <div class="field"><label for="ff-sev">Severity</label>
+        <select id="ff-sev"><option value="">All</option>
+          ${['critical', 'high', 'medium', 'low'].map(x => `<option ${f.severity === x ? 'selected' : ''}>${x}</option>`).join('')}</select></div>
+      <div class="field"><label for="ff-status">Status</label>
+        <select id="ff-status">
+          <option value="" ${!f.status ? 'selected' : ''}>Active (open + dismissed)</option>
+          <option value="new" ${f.status === 'new' ? 'selected' : ''}>Open only</option>
+          <option value="dismissed" ${f.status === 'dismissed' ? 'selected' : ''}>Dismissed</option>
+          <option value="resolved" ${f.status === 'resolved' ? 'selected' : ''}>Resolved</option>
+          <option value="all" ${f.status === 'all' ? 'selected' : ''}>All</option>
+        </select></div>
+      <div class="field"><label for="ff-rule">Rule</label>
+        <select id="ff-rule"><option value="">All rules</option>
+          ${rulesData.rules.map(r => `<option value="${r.code}" ${f.rule === r.code ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
+      ${state.user.role !== 'department' ? `
+      <div class="field"><label for="ff-unit">Business unit</label>
+        <select id="ff-unit"><option value="">All units</option>
+          ${(await safeOptions()).units.map(u => `<option ${f.unit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></div>` : ''}
+      <div class="field grow" style="min-width:180px"><label for="ff-q">Search</label>
+        <input type="search" id="ff-q" value="${esc(f.q)}" placeholder="invoice number, customer, text…"></div>
+      <button class="btn btn-primary btn-sm" id="ff-apply">Apply</button>
+      <button class="btn btn-sm" id="ff-reset">Reset</button>
+    </div>
+
+    ${data.items.length ? `
+    <div class="table-wrap"><table class="data">
+      <thead><tr><th>Severity</th><th>Finding</th><th>Rule</th><th class="num">Value</th><th>Unit</th><th>First seen</th><th>Status</th></tr></thead>
+      <tbody>${data.items.map(item => `
+        <tr class="clickable" data-fid="${item.id}">
+          <td><span class="badge ${SEV_BADGE[item.severity]}">${item.severity}</span></td>
+          <td><strong>${esc(item.title)}</strong><br><span class="small muted">${esc(item.subjectLabel || '')}</span></td>
+          <td class="small">${esc(ruleNames[item.ruleCode] || item.ruleCode)}</td>
+          <td class="num">${item.value > 0 ? money(item.value, item.currency) : '<span class="muted">—</span>'}
+            ${item.valueBase !== null && item.currency !== 'NGN' ? `<br><span class="small muted">≈ ${money(item.valueBase, 'NGN')}</span>` : ''}</td>
+          <td class="small">${esc(item.unit || '—')}</td>
+          <td class="small muted">${fmtDate(item.firstDetectedAt)}</td>
+          <td><span class="badge ${STATUS_BADGE[item.status][0]}">${STATUS_BADGE[item.status][1]}</span></td>
+        </tr>`).join('')}</tbody>
+    </table></div>
+    <div class="pagination">
+      <button class="btn btn-sm" id="fp-prev" ${data.page <= 1 ? 'disabled' : ''}>← Previous</button>
+      <span>Page ${data.page} of ${Math.max(1, Math.ceil(data.total / data.pageSize))} · ${num(data.total)} findings</span>
+      <button class="btn btn-sm" id="fp-next" ${data.page * data.pageSize >= data.total ? 'disabled' : ''}>Next →</button>
+    </div>` : `
+    <div class="card" style="text-align:center;padding:38px 18px">
+      <div style="font-size:34px">🎯</div>
+      <h2>${s.lastRun ? 'No findings match these filters' : 'No detection run yet'}</h2>
+      <p class="muted small">${s.lastRun
+        ? 'Clear filters, or the data genuinely has no matches for the enabled rules.'
+        : 'Run detection to scan your data with the leakage rules.'}</p>
+    </div>`}
+
+    <p class="conv-note">${esc(s.trackingNote)} ${s.missingRateCount ? `${s.missingRateCount} finding(s) are in a currency without a sample FX rate and are excluded from the NGN total.` : ''}</p>`;
+
+  // wire controls
+  $('#ff-apply').onclick = () => {
+    state.findingFilters = {
+      severity: $('#ff-sev').value, status: $('#ff-status').value,
+      rule: $('#ff-rule').value, unit: $('#ff-unit') ? $('#ff-unit').value : '',
+      q: $('#ff-q').value.trim(), page: 1,
+    };
+    renderFindingsList().catch(e => toast(e.message, 'bad'));
+  };
+  $('#ff-reset').onclick = () => {
+    state.findingFilters = { severity: '', status: '', rule: '', q: '', unit: '', page: 1 };
+    renderFindingsList().catch(e => toast(e.message, 'bad'));
+  };
+  $('#ff-q').onkeydown = (e) => { if (e.key === 'Enter') $('#ff-apply').click(); };
+  const prev = $('#fp-prev'); if (prev) prev.onclick = () => { f.page--; renderFindingsList().catch(() => {}); };
+  const next = $('#fp-next'); if (next) next.onclick = () => { f.page++; renderFindingsList().catch(() => {}); };
+  $$('tr[data-fid]').forEach(tr => tr.onclick = () => { location.hash = '#/findings/' + tr.dataset.fid; });
+  await wireRunDetection(() => renderFindingsList().catch(e => toast(e.message, 'bad')));
+  const rr = $('#rerun-inline');
+  if (rr) rr.onclick = () => $('#run-detection') && $('#run-detection').click();
+}
+
+async function safeOptions() {
+  try { return await api('/api/dashboards/options'); } catch (e) { return { units: [], regions: [], currencies: [] }; }
+}
+
+/* ---- rules catalogue ---- */
+async function viewFindingsRules() {
+  setActiveNav('findings');
+  state.findingsTab = 'rules';
+  const v = $('#view');
+  v.innerHTML = findingsShell('rules') +
+    `<div class="skeleton" style="height:160px"></div><div class="skeleton" style="height:220px;margin-top:14px"></div>`;
+  wireFindingTabs();
+  try {
+    const data = await api('/api/findings/rules');
+    $('#findings-panel').innerHTML = `
+      <div class="alert alert-info">${esc(data.note)}</div>
+      <div class="grid grid-2">
+        ${data.rules.map(r => `
+          <div class="card">
+            <div class="card-title">
+              <h3 style="margin:0">${esc(r.name)}</h3>
+              <span class="row">
+                <span class="badge ${r.enabled ? 'badge-good' : 'badge-neutral'}">${r.enabled ? 'enabled' : 'disabled'}</span>
+                <span class="chip">${esc(r.problem)}</span>
+              </span>
+            </div>
+            <p class="small" style="color:var(--ink-2)">${esc(r.description)}</p>
+            <table class="data" style="font-size:13px;background:transparent">
+              <tr><td class="muted" style="width:90px;border:0">Checks</td><td style="border:0">${esc(r.checks)}</td></tr>
+              <tr><td class="muted" style="border:0">Value</td><td style="border:0">${esc(r.valueMethod)}</td></tr>
+              <tr><td class="muted" style="border:0">Severity</td><td style="border:0">${esc(r.severityBasis)}</td></tr>
+            </table>
+            <p class="small muted" style="margin-top:8px">Open findings: <strong>${num(r.openFindings)}</strong> · code: <span class="code-inline">${esc(r.code)}</span></p>
+            ${data.canEdit && r.thresholdDefs.length ? `
+              <details style="margin-top:6px">
+                <summary class="small" style="cursor:pointer;font-weight:600">Thresholds (admin)</summary>
+                <div class="row" style="margin-top:10px">
+                  ${r.thresholdDefs.map(d => `
+                    <div class="field" style="margin:0;min-width:200px">
+                      <label for="th-${r.code}-${d.key}">${esc(d.label)}</label>
+                      <input type="number" id="th-${r.code}-${d.key}" data-rule="${r.code}" data-key="${d.key}"
+                        min="${d.min}" max="${d.max}" value="${r.thresholdValues[d.key] ?? ''}">
+                    </div>`).join('')}
+                </div>
+                <div class="row" style="margin-top:10px">
+                  <label class="issue-check" style="margin:0">
+                    <input type="checkbox" id="en-${r.code}" ${r.enabled ? 'checked' : ''}> Rule enabled
+                  </label>
+                  <button class="btn btn-primary btn-sm" data-save-rule="${r.code}">Save rule</button>
+                </div>
+              </details>` : ''}
+            ${data.canEdit && !r.thresholdDefs.length ? `
+              <div class="row" style="margin-top:6px">
+                <label class="issue-check" style="margin:0">
+                  <input type="checkbox" id="en-${r.code}" ${r.enabled ? 'checked' : ''}> Rule enabled
+                </label>
+                <button class="btn btn-sm" data-save-rule="${r.code}">Save</button>
+              </div>` : ''}
+          </div>`).join('')}
+      </div>
+      <p class="conv-note">Rules are executable code with fixed logic - no model writes or interprets them. Changing a threshold is audited; run detection afterwards to apply.</p>`;
+
+    $$('[data-save-rule]').forEach(btn => btn.onclick = async () => {
+      const code = btn.dataset.saveRule;
+      const thresholds = {};
+      $$(`input[data-rule="${code}"]`).forEach(inp => { thresholds[inp.dataset.key] = Number(inp.value); });
+      const en = $('#en-' + code);
+      try {
+        const r = await api('/api/findings/rules/' + code, {
+          method: 'PUT', body: { enabled: en ? en.checked : true, thresholds },
+        });
+        toast(r.message, 'good');
+        viewFindingsRules();
+      } catch (e) { toast(e.message, 'bad', 6000); }
+    });
+  } catch (e) {
+    if (e.message === 'Signed out.') return;
+    $('#findings-panel').innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+}
+
+/* ---- finding detail: explanation + evidence + dismiss ---- */
+async function viewFindingDetail(id) {
+  setActiveNav('findings');
+  const v = $('#view');
+  v.innerHTML = `<a class="small" href="#/findings">← Findings</a>
+    <div class="skeleton" style="height:32px;width:50%;margin-top:8px"></div>
+    <div class="skeleton" style="height:260px;margin-top:14px"></div>`;
+  try {
+    const data = await api('/api/findings/' + id);
+    const f = data.finding;
+    const rule = data.rule;
+    v.innerHTML = `
+      <a class="small" href="#/findings">← Findings</a>
+      <div class="spread" style="margin-top:6px">
+        <div>
+          <h1 style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            <span class="badge ${SEV_BADGE[f.severity]}">${f.severity}</span>
+            <span class="badge ${STATUS_BADGE[f.status][0]}">${STATUS_BADGE[f.status][1]}</span>
+            <span>${esc(f.title)}</span>
+          </h1>
+          <p class="page-sub">Rule <span class="code-inline">${esc(f.ruleCode)}</span> · first seen ${fmtDateTime(f.firstDetectedAt)} · last confirmed ${fmtDateTime(f.lastDetectedAt)}${f.unit ? ' · ' + esc(f.unit) : ''}</p>
+        </div>
+        <div class="row no-print" id="finding-actions"></div>
+      </div>
+
+      <div class="grid grid-3 section">
+        <div class="kpi ${f.value > 0 ? 'bad' : ''}">
+          <div class="kpi-label">Identified value</div>
+          <div class="kpi-value">${f.value > 0 ? money(f.value, f.currency) : '—'}</div>
+          <div class="kpi-hint">${f.value > 0 ? 'in ' + esc(f.currency) + (f.valueBase !== null && f.currency !== 'NGN' ? ' · ≈ ' + money(f.valueBase, data.baseCurrency) + ' base' : '') : 'no direct money value (compliance finding)'}
+            · <strong>not approved, not recovered</strong></div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Subject</div>
+          <div class="kpi-value" style="font-size:17px">${esc(f.subjectLabel || '—')}</div>
+          <div class="kpi-hint">${esc(f.subjectType || '')}${f.region ? ' · ' + esc(f.region) : ''}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Evidence rows</div>
+          <div class="kpi-value">${data.evidence.length}</div>
+          <div class="kpi-hint">exact source rows used</div>
+        </div>
+      </div>
+
+      <div class="card section">
+        <div class="card-title"><h2 style="margin:0">Why this was found</h2>
+          <span class="badge badge-info">plain language · code-generated</span></div>
+        <p style="font-size:15px;line-height:1.65;color:var(--ink-2);margin:0">${esc(f.explanation)}</p>
+        ${f.status === 'dismissed' ? `
+          <div class="alert alert-warn" style="margin-top:14px;margin-bottom:0">
+            Dismissed ${fmtDateTime(f.dismissedAt)}${f.dismissedBy ? ' by ' + esc(f.dismissedBy) : ''}:
+            “${esc(f.dismissReason || 'no reason recorded')}”</div>` : ''}
+        ${f.status === 'resolved' ? `
+          <div class="alert alert-good" style="margin-top:14px;margin-bottom:0">
+            Resolved ${fmtDateTime(f.resolvedAt)} - the rows that triggered this rule no longer match.</div>` : ''}
+      </div>
+
+      ${rule ? `
+      <div class="card section">
+        <div class="card-title"><h2 style="margin:0">How the rule works</h2>
+          <span class="badge badge-neutral">code, not AI</span></div>
+        <p class="small" style="color:var(--ink-2)"><strong>${esc(rule.name)}</strong> — ${esc(rule.description)}</p>
+        <table class="data" style="font-size:13.5px">
+          <tr><td class="muted" style="width:130px">Checks</td><td>${esc(rule.checks)}</td></tr>
+          <tr><td class="muted">Value method</td><td>${esc(rule.valueMethod)}</td></tr>
+          <tr><td class="muted">Severity basis</td><td>${esc(rule.severityBasis)}</td></tr>
+          <tr><td class="muted">Thresholds now</td><td class="mono">${esc(JSON.stringify(rule.config))}</td></tr>
+        </table>
+        <p class="small muted" style="margin-top:8px"><a href="#/findings/rules">Tune rules & thresholds →</a></p>
+      </div>` : ''}
+
+      <div class="card section">
+        <div class="card-title"><h2 style="margin:0">Evidence — source rows</h2>
+          <span class="small muted">values masked according to your role</span></div>
+        ${data.evidence.length ? data.evidence.map(ev => `
+          <div style="margin-bottom:14px">
+            <div class="row" style="margin-bottom:6px">
+              <span class="badge badge-info">${esc(ev.kind)}</span>
+              <strong class="small">${esc(ev.label)}</strong>
+              ${ev.dataset ? `<a class="small" href="#/data/${ev.dataset.id}">in dataset ${esc(ev.dataset.name)}${ev.dataset.is_sample ? ' (sample)' : ''} →</a>` : ''}
+            </div>
+            <div class="table-wrap"><table class="data">
+              <tbody>${Object.entries(ev.row).filter(([k]) => !['company_id', 'dataset_id', 'raw_row_id', 'created_at', 'id'].includes(k))
+                .map(([k, val]) => `<tr><td class="muted" style="width:170px">${esc(titleCase(k))}</td>
+                  <td class="mono">${val === null || val === '' ? '—' : esc(String(val))}</td></tr>`).join('')}</tbody>
+            </table></div>
+          </div>`).join('') : '<p class="muted small">Source rows are no longer stored (the dataset may have been deleted).</p>'}
+      </div>
+
+      <div class="card small muted">
+        ${esc(data.phaseNote)}
+      </div>`;
+
+    const actions = $('#finding-actions');
+    if (data.canDismiss && f.status !== 'resolved') {
+      if (f.status === 'dismissed') {
+        actions.innerHTML = `<button class="btn" id="undismiss-btn">↩ Restore to open</button>`;
+        $('#undismiss-btn').onclick = async () => {
+          try {
+            const r = await api(`/api/findings/${id}/undismiss`, { method: 'POST', body: {} });
+            toast(r.message, 'good'); viewFindingDetail(id);
+          } catch (e) { toast(e.message, 'bad'); }
+        };
+      } else {
+        actions.innerHTML = `<button class="btn" id="dismiss-btn">Dismiss (false positive)…</button>`;
+        $('#dismiss-btn').onclick = () => dismissModal(id, () => viewFindingDetail(id));
+      }
+    }
+  } catch (e) {
+    if (e.message === 'Signed out.') return;
+    v.innerHTML = `<a class="small" href="#/findings">← Findings</a>
+      <div class="alert alert-error" role="alert" style="margin-top:10px">${esc(e.message)}</div>`;
+  }
+}
+
+function dismissModal(id, done) {
+  const m = openModal(`
+    <h2 id="modal-title">Dismiss this finding?</h2>
+    <p class="small">Dismissed findings stop counting toward identified leakage. The decision and your reason are written to the audit log - and you can restore it later.</p>
+    <div class="field">
+      <label for="dm-reason">Reason (required)</label>
+      <textarea id="dm-reason" placeholder="e.g. Discount was approved by the commercial team - ref PO-2214"></textarea>
+    </div>
+    <div id="dm-msg"></div>
+    <div class="modal-actions">
+      <button class="btn" onclick="document.getElementById('modal-backdrop').hidden=true">Cancel</button>
+      <button class="btn btn-primary" id="dm-ok">Dismiss finding</button>
+    </div>`);
+  $('#dm-ok', m).onclick = async () => {
+    const reason = $('#dm-reason', m).value.trim();
+    if (reason.length < 3) { $('#dm-msg', m).innerHTML = `<div class="field-error">Please give a short reason.</div>`; return; }
+    try {
+      const r = await api(`/api/findings/${id}/dismiss`, { method: 'POST', body: { reason } });
+      closeModal(); toast(r.message, 'good'); done();
+    } catch (e) { $('#dm-msg', m).innerHTML = `<div class="field-error">${esc(e.message)}</div>`; }
+  };
 }
 
 /* ============================================================

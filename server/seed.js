@@ -55,6 +55,17 @@ function addDays(iso, n) {
   d.setUTCDate(d.getUTCDate() + n);
   return d.toISOString().slice(0, 10);
 }
+function addMonths(iso, n) {
+  const t = Date.parse(String(iso) + 'T00:00:00Z');
+  if (Number.isNaN(t)) return iso;
+  const d = new Date(t);
+  d.setUTCMonth(d.getUTCMonth() + n);
+  return d.toISOString().slice(0, 10);
+}
+function termsDays(t) {
+  const m = /Net\s*(\d+)/i.exec(String(t || ''));
+  return m ? Number(m[1]) : 30;
+}
 
 function csvEscape(v) {
   const s = v === null || v === undefined ? '' : String(v);
@@ -64,11 +75,67 @@ function toCsv(headers, rows) {
   return '﻿' + [headers.join(','), ...rows.map(r => headers.map(h => csvEscape(r[h])).join(','))].join('\r\n');
 }
 
-/* ---------- generate invoices ---------- */
-function genInvoices() {
+/* ============================================================
+   Coherent sample world (Phase 2):
+   customers have stable units, base prices and contract terms;
+   violations are DELIBERATE and rare so findings tell a real story
+   instead of flagging everything.
+   ============================================================ */
+function buildWorld() {
+  const customers = CUSTOMERS.map((name, i) => ({
+    name,
+    unit: UNITS[i % UNITS.length],
+    baseNgn: (180 + i * 145) * 10000,   // typical invoice value ₦1.8M – ₦4.55M
+    baseUsd: 6000 + i * 1600,           // USD invoices $6k – $36k
+    terms: TERMS[i % TERMS.length],
+  }));
+
+  const contracts = [];
+  let cseq = 300;
+  for (const c of customers) {
+    cseq++;
+    // Start Sep–Nov 2025 so the billing window matches the invoice window
+    const start = dateStr(2025, 9 + (cseq % 3), 1 + ((cseq * 7) % 20));
+    const months = cseq % 10 === 0 ? 12 : 24;   // ~15% end in 2026 (expired)
+    const end = addMonths(start, months);
+    const value = Math.round(c.baseNgn * months * (0.85 + rnd() * 0.3) / 10000) * 10000;
+    const row = {
+      contract_no: `CTR-${cseq}`, customer: c.name, start_date: start, end_date: end,
+      value, currency: 'NGN', billing_terms: c.terms, unit: c.unit,
+      region: REGIONS[c.unit], auto_renew: rnd() < 0.4 ? 'Yes' : 'No',
+    };
+    contracts.push(row);
+    c.contract = row;
+  }
+  // Active contracts with NO invoices at all -> CONTRACT_NOT_BILLED findings
+  for (const name of ['Brass Agro Mills', 'Sokoto Cotton Co', 'Aba Electronics Hub']) {
+    cseq++;
+    const unit = pick(UNITS);
+    contracts.push({
+      contract_no: `CTR-${cseq}`, customer: name, start_date: '2026-09-10', end_date: '2027-09-09',
+      value: int(25000, 40000) * 10000, currency: 'NGN', billing_terms: pick(TERMS),
+      unit, region: REGIONS[unit], auto_renew: 'No',
+    });
+  }
+  // Brand-new contracts still inside the rule's grace period (no finding)
+  for (const name of ['Yankari Agro Mills', 'Owerri Tech Park']) {
+    cseq++;
+    const unit = pick(UNITS);
+    contracts.push({
+      contract_no: `CTR-${cseq}`, customer: name, start_date: '2026-11-25', end_date: '2027-11-24',
+      value: int(8000, 15000) * 10000, currency: 'NGN', billing_terms: pick(TERMS),
+      unit, region: REGIONS[unit], auto_renew: 'Yes',
+    });
+  }
+  // duplicate contract row for the cleaning demo
+  contracts.push({ ...contracts[5] });
+  return { customers, contracts };
+}
+
+/* ---------- generate invoices (terms & amounts follow the contract) ---------- */
+function genInvoices(world) {
   const rows = [];
   let seq = 1000;
-  // 2025-11 .. 2026-12
   const months = [];
   for (let y = 2025; y <= 2026; y++) {
     for (let m = 1; m <= 12; m++) {
@@ -77,42 +144,46 @@ function genInvoices() {
     }
   }
   for (const [y, m] of months) {
-    const n = int(14, 24);
+    const n = int(15, 22);
     for (let i = 0; i < n; i++) {
       seq++;
-      const unit = pick(UNITS);
-      const usd = rnd() < 0.18;
-      const amount = usd ? (int(8, 60) * 1000).toFixed(2) : int(45, 980) * 10000;
-      const issue = dateStr(y, m, int(1, 28));
-      const termsDays = [15, 30, 45, 60][int(0, 3)];
+      const c = pick(world.customers);
+      const contract = c.contract;
+      let issue = dateStr(y, m, int(1, 28));
+      // 5%: issue BEFORE the contract starts -> NO_ACTIVE_CONTRACT finding
+      if (rnd() < 0.05) issue = addDays(contract.start_date, -int(1, 40));
+      const usd = rnd() < 0.15;
+      const base = usd ? c.baseUsd : c.baseNgn;
+      let amount = base * (0.9 + rnd() * 0.2);
+      if (rnd() < 0.04) amount = base * (0.4 + rnd() * 0.2); // deliberate deep discount
+      amount = usd ? Math.round(amount * 100) / 100 : Math.round(amount / 1000) * 1000;
+      // 92% of invoices enforce the contract's terms; the rest violate them
+      const terms = rnd() < 0.92
+        ? contract.billing_terms
+        : pick(TERMS.filter(t => t !== contract.billing_terms));
       rows.push({
         invoice_no: `INV-${seq}`,
-        customer: pick(CUSTOMERS),
-        amount: typeof amount === 'number' ? amount.toLocaleString('en-US') : amount,
+        customer: c.name,
+        amount: String(amount),
         currency: usd ? 'USD' : 'NGN',
         issue_date: issue,
-        due_date: addDays(issue, termsDays),
-        unit,
-        region: REGIONS[unit],
-        payment_terms: `Net ${termsDays}`,
-        contact_email: `ap@${pick(CUSTOMERS).toLowerCase().replace(/[^a-z]+/g, '').slice(0, 10)}.com`,
-        notes: rnd() < 0.15 ? 'Partial milestone billing' : '',
+        due_date: addDays(issue, termsDays(terms)),
+        unit: c.unit,
+        region: REGIONS[c.unit],
+        payment_terms: terms,
+        contact_email: `ap@${c.name.toLowerCase().replace(/[^a-z]+/g, '').slice(0, 10)}.com`,
+        notes: rnd() < 0.12 ? 'Milestone billing' : '',
       });
     }
   }
   // --- deliberate quality issues for the cleaning step (sample data) ---
-  // duplicates (same invoice_no again)
   for (const idx of [9, 54, 119, 179]) {
     if (rows[idx]) rows.push({ ...rows[idx], notes: 'DUPLICATE row (sample)' });
   }
-  // missing amount
   if (rows[21]) rows[21].amount = '';
   if (rows[98]) rows[98].amount = '';
-  // invalid date
   if (rows[39]) rows[39].issue_date = '31-13-2026';
-  // missing key
   if (rows[65]) rows[65].invoice_no = '';
-  // missing optional email (non-blocking)
   if (rows[30]) rows[30].contact_email = '';
   return rows;
 }
@@ -123,9 +194,9 @@ function genPayments(invoices) {
   let seq = 5000;
   for (const inv of invoices) {
     if (!inv.invoice_no || !inv.amount || !inv.issue_date) continue;
-    if (rnd() < 0.28) continue; // ~28% stay unpaid -> outstanding/overdue
+    if (rnd() < 0.22) continue;               // ~22% stay unpaid -> outstanding/overdue
     seq++;
-    const paidDate = addDays(inv.issue_date, int(5, 75));
+    const paidDate = addDays(inv.issue_date, int(5, 55));
     if (paidDate > '2026-12-17') continue;
     rows.push({
       payment_no: `PMT-${seq}`,
@@ -137,44 +208,35 @@ function genPayments(invoices) {
       unit: inv.unit,
       region: inv.region,
     });
-    // ~8% get a second partial payment later? keep simple: single payment
   }
-  // one duplicate payment row (sample issue)
-  if (rows[40]) rows.push({ ...rows[40], payment_no: rows[40].payment_no, notes: undefined });
-  // one payment missing amount
+  // Deliberate leakage cases for the rule catalogue:
+  // 1) duplicate payment on one invoice -> OVERPAYMENT finding
+  const paid = rows.filter(r => r.currency === 'NGN');
+  if (paid[15]) {
+    seq++;
+    rows.push({ ...paid[15], payment_no: `PMT-${seq}` }); // same invoice, different ref
+  }
+  // 2) payments referencing an invoice that does not exist -> PAYMENT_WITHOUT_INVOICE
+  for (const ref of ['INV-9001', 'INV-9002']) {
+    seq++;
+    rows.push({
+      payment_no: `PMT-${seq}`, invoice_no: ref, amount: String(int(150, 900) * 10000),
+      currency: 'NGN', paid_date: addDays('2026-11-10', int(0, 20)), method: pick(METHODS),
+      unit: pick(UNITS), region: null,
+    });
+  }
+  rows[rows.length - 1].region = REGIONS[rows[rows.length - 1].unit];
+  rows[rows.length - 2].region = REGIONS[rows[rows.length - 2].unit];
+  // duplicate payment_no row (cleaning demo - excluded before import)
+  if (rows[40]) rows.push({ ...rows[40] });
+  // payment missing amount (cleaning demo)
   if (rows[70]) rows[70].amount = '';
   return rows;
 }
 
-/* ---------- generate contracts ---------- */
-function genContracts() {
-  const rows = [];
-  let seq = 300;
-  for (let i = 0; i < 46; i++) {
-    seq++;
-    const unit = pick(UNITS);
-    const usd = rnd() < 0.22;
-    const startYear = pick([2025, 2026]);
-    const startMonth = int(1, 12);
-    const start = dateStr(startYear, startMonth, int(1, 28));
-    const monthsLen = pick([6, 12, 12, 24, 36]);
-    const end = addDays(start, monthsLen * 30);
-    rows.push({
-      contract_no: `CTR-${seq}`,
-      customer: pick(CUSTOMERS),
-      start_date: start,
-      end_date: end,
-      value: usd ? (int(20, 250) * 1000).toFixed(2) : int(120, 4500) * 10000,
-      currency: usd ? 'USD' : 'NGN',
-      billing_terms: pick(TERMS),
-      unit,
-      region: REGIONS[unit],
-      auto_renew: rnd() < 0.4 ? 'Yes' : 'No',
-    });
-  }
-  // one duplicate contract number (sample issue)
-  if (rows[12]) rows.push({ ...rows[12] });
-  return rows;
+/* ---------- contracts are generated from the world ---------- */
+function genContracts(world) {
+  return world.contracts;
 }
 
 /* ---------- load a CSV into the full pipeline ---------- */
@@ -295,9 +357,10 @@ function main() {
   for (const m of metrics) mIns.run(auroraId, ...m, 'seed', ts, ts);
 
   /* ===== sample CSVs (also saved to data/samples/ for re-runs) ===== */
-  const invRows = genInvoices();
+  const world = buildWorld();
+  const conRows = genContracts(world);
+  const invRows = genInvoices(world);
   const payRows = genPayments(invRows);
-  const conRows = genContracts();
 
   const invHeaders = ['invoice_no', 'customer', 'amount', 'currency', 'issue_date', 'due_date', 'unit', 'region', 'payment_terms', 'contact_email', 'notes'];
   const payHeaders = ['payment_no', 'invoice_no', 'amount', 'currency', 'paid_date', 'method', 'unit', 'region'];
@@ -331,12 +394,18 @@ function main() {
   fs.writeFileSync(path.join(SAMPLES_DIR, 'SAMPLE_zenith_invoices.csv'), zCsv, 'utf8');
   loadSampleDataset(zenId, zenAdmin, 'invoices', 'SAMPLE_zenith_invoices.csv', zCsv, { excludeDuplicates: false });
 
+  /* ===== Phase 2: run leakage detection (findings + baseline for outcomes) ===== */
+  const { runDetection } = require('./detect');
+  const det1 = runDetection(auroraId, { id: userIds['admin@aurora-demo.com'] });
+  const det2 = runDetection(zenId, { id: zenAdmin });
+
   console.log('Seed complete.');
   console.log('  Company A: Aurora Industrial Group (demo tenants)');
   console.log('  Company B: Zenith Trading Ltd (isolation check)');
   console.log(`  Password for all demo accounts: ${SEED_PASSWORD}`);
   console.log('  Samples written to data/samples/');
   console.log(`  Aurora import: invoices=${r1.imported}, payments=${r2.imported}, contracts=${r3.imported}`);
+  console.log(`  Detection: Aurora ${det1.new} new findings (identified ${det1.identified}), Zenith ${det2.new}`);
 }
 
 main();

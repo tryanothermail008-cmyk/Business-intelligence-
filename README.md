@@ -4,12 +4,13 @@
 existing data and BI tools — it does not replace them. It finds revenue leakage,
 explains it in plain language, and proves what every decision delivered.
 
-> **This repository is Phase 1 of 4** (per the build plan): secure login, roles,
-> data isolation, tamper-evident audit log, upload, cleaning, and the first
-> dashboards. Findings/leakage rules (Phase 2), actions/approvals/Decision
-> Ledger/reports (Phase 3), and chat/forecasting/alerts/presentations (Phase 4)
-> come next — they are shown in the app as clearly-labelled placeholders, with
-> no invented numbers anywhere.
+> **This repository is Phase 2 of 4** (per the build plan): secure login, roles,
+> data isolation, tamper-evident audit log, upload, cleaning, first dashboards,
+> and — new in Phase 2 — leakage **rules and findings** with values,
+> severities, plain-language causes, source-row evidence, baselines and
+> outcomes tracking. Actions/approvals/Decision Ledger/reports (Phase 3) and
+> chat/forecasting/alerts/presentations (Phase 4) come next — they are shown in
+> the app as clearly-labelled placeholders, with no invented numbers anywhere.
 
 ---
 
@@ -119,6 +120,58 @@ user/metric/settings changes, dataset lifecycle, backups. Admin screen has a
 
 ---
 
+## What Phase 2 adds (mapped to the spec)
+
+### Leakage rules — executable code, not AI
+
+`server/detect.js` holds a fixed catalogue of rules. Each rule states, in
+plain language: **what it checks**, **how the value is computed**, and
+**how severity is derived**. The catalogue maps to the four named problems:
+
+| Problem | Rule | What it flags | Value |
+|---|---|---|---|
+| Unpaid invoices | `OVERDUE_INVOICE` | Open invoices past due (severity by days overdue) | Outstanding amount |
+| | `OVERPAYMENT` | Payments exceeding the invoice total | Excess paid |
+| | `PAYMENT_WITHOUT_INVOICE` | Payments with no matching invoice (unapplied cash) | Payment amount |
+| Underbilling | `CONTRACT_NOT_BILLED` | Active contracts trailing a straight-line billing schedule (assumption stated in every explanation) | Expected-to-date minus invoiced |
+| Unapproved discounts | `UNAPPROVED_DISCOUNT` | Invoices ≥20% below the customer's own median (same currency, ≥4 other invoices) | Gap to median |
+| Contract terms | `TERMS_NOT_ENFORCED` | Invoice terms that differ from the covering contract's terms | 0 (compliance) |
+| | `NO_ACTIVE_CONTRACT` | Invoice issued with no contract covering the date | Invoice amount |
+
+Detection (`POST /api/findings/run`) is **idempotent**: re-running refreshes
+findings, resolves ones that no longer match, and re-opens resolved ones that
+come back. The first run captures a **baseline**; later runs report the change
+against it. Every run writes an audit event.
+
+### Findings (value · severity · source rows · plain language)
+
+- `GET /api/findings` — filter by severity/status/rule/unit/date/search;
+  department users are forced server-side to their own business unit.
+- `GET /api/findings/:id` — the finding, its explanation (generated from the
+  rule's own calculations, with the numbers spelled out), the rule's logic and
+  thresholds, and the **exact masked source rows** used as evidence.
+- **Dismiss** (with a required reason, audited, reversible) / **undismiss**.
+- `GET /api/findings/summary` — identified vs approved vs recovered kept
+  **separate** (approved/recovered stay at 0 until Phase 3), baseline +
+  change, counts by severity/status/rule, data-changed-since-run flag.
+- `GET /api/findings/rules` — the full catalogue; admins can toggle a rule or
+  edit its thresholds (`PUT`), each edit audited. Rules and thresholds are
+  labelled in the UI as *code, not AI*.
+
+### Outcomes tracking with baseline
+
+Home and Findings show: leakage identified, baseline captured at first run,
+change vs baseline, approved (Phase 3), recovered (Phase 3), time-to-action
+and manual-work (once Actions/Ask exist) — each labelled with when it starts
+being measured. Nothing is estimated; missing pieces show `—`.
+
+### Home = "What needs my attention today"
+
+Findings flow into Home as attention items (detection stale, new critical
+findings, changed data) plus a **Leakage identified** quick card.
+
+---
+
 ## Testing
 
 ```bash
@@ -131,6 +184,8 @@ node --experimental-sqlite scripts/ui-smoke.js   # full UI smoke test (jsdom)
 - **`scripts/ui-smoke.js`** drives the real `public/app.js` in jsdom against the
   live server: login, all five dashboards (asserts 1–6 KPIs), evidence modal,
   dataset tabs, profile, all admin pages, audit-chain verification in the UI,
+  **Findings (Phase 2): list, detail with explanation + evidence, dismiss with
+  reason validation, restore, rules catalogue, idempotent detection re-run**,
   search, logout — failing on any JS runtime error.
 - `npm run seed` is idempotent (skips if the demo company exists). To start
   fresh: stop the server, `rm -f data/decisionlayer.db*`, then `npm run seed`.
@@ -150,8 +205,9 @@ server/
   ingest.js       CSV/Excel parsing + upload validation + injection safety
   mapping.js      auto column mapping, cleaning rules, dataset import
   metrics.js      ALL dashboard arithmetic (aggregates, FX, trend, what-changed)
+  detect.js       Phase 2: leakage rule catalogue + detection engine (idempotent)
   seed.js         two demo companies, sample CSVs, FX rates, metric definitions
-  routes/         auth · datasets · dashboards · admin · misc (home/search/samples)
+  routes/         auth · datasets · dashboards · admin · findings · misc (home/search/samples)
 public/
   index.html · styles.css · app.js     vanilla SPA, no build step
 scripts/
@@ -190,6 +246,6 @@ Copy `.env.example` → `.env` (a key is auto-generated on first run if unset):
 | Phase | Status | Contents |
 |---|---|---|
 | 1 | ✅ **live** | Login, roles, isolation, audit, upload, cleaning, dashboards |
-| 2 | next | Leakage rules (underbilling, unapproved discounts, unpaid invoices, contract terms), findings with value/severity/source rows, plain-language explanations |
+| 2 | ✅ **live** | Leakage rules (underbilling, unapproved discounts, unpaid invoices, contract terms), findings with value/severity/source rows, plain-language explanations, baseline + outcomes tracking |
 | 3 | planned | Actions, approvals (never act without approval), Decision Ledger, Stakeholder Report, presentations |
 | 4 | planned | Chat with row citations, cash-flow forecast + what-if scenarios with assumptions, alerts, scheduled emails |

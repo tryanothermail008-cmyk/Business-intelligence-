@@ -168,12 +168,56 @@ async function main() {
   await waitFor(() => text('#view').includes('Security'), 9000, 'security');
   check('FX rates shown as sample', text('#view').includes('SAMPLE'));
 
-  console.log('8. Phase placeholders & search');
+  console.log('8. Findings (Phase 2)');
   window.location.hash = '#/findings';
-  await waitFor(() => text('#view').includes('Phase 2'), 8000, 'findings placeholder');
-  check('findings placeholder honest', text('#view').includes('coming in Phase 2'));
+  await waitFor(() => text('#view').includes('Leakage identified'), 10000, 'findings list');
+  check('identified KPI labelled honestly', text('#view').includes('identified, not recovered'));
+  check('findings table has rows', $$('tr[data-fid]', window.document).length > 0);
+  check('run detection button (admin)', !!$('#run-detection'));
+  check('last run shown', text('#view').includes('Last run'));
+
+  // --- detail: explanation, rule, evidence ---
+  $$('tr[data-fid]', window.document)[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => text('#view').includes('Why this was found'), 10000, 'finding detail');
+  check('plain-language explanation', text('#view').includes('was found') || text('#view').includes('due'));
+  check('rule logic shown (code not AI)', text('#view').includes('How the rule works') && text('#view').includes('code, not AI'));
+  check('value marked not recovered', text('#view').includes('not approved, not recovered'));
+  check('evidence section present', text('#view').includes('Evidence'));
+  check('evidence rows rendered', $$('table.data', window.document).length >= 2);
+
+  // --- dismiss flow with reason validation ---
+  check('dismiss button (admin)', !!$('#dismiss-btn'));
+  $('#dismiss-btn').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => !$('#modal-backdrop').hidden, 5000, 'dismiss modal open');
+  check('dismiss modal asks for reason', text('#modal').includes('Reason'));
+  $('#dm-ok').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => text('#dm-msg').includes('reason'), 3000, 'reason required');
+  check('empty reason rejected', text('#dm-msg').includes('reason'));
+  $('#dm-reason').value = 'Smoke test dismissal - restoring right away';
+  $('#dm-ok').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => text('#view').includes('Dismissed'), 10000, 'dismissed state');
+  check('finding dismissed', text('#view').includes('Dismissed') && !!$('#undismiss-btn'));
+  $('#undismiss-btn').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => !!$('#dismiss-btn'), 10000, 'restored');
+  check('dismissal reversible (restore works)', !!$('#dismiss-btn'));
+
+  // --- rules catalogue ---
+  window.location.hash = '#/findings/rules';
+  await waitFor(() => text('#view').includes('Rules & thresholds') && text('#view').includes('executable code'), 10000, 'rules catalogue');
+  check('all rules listed', $$('input[data-rule]', window.document).length >= 7);
+  check('rule catalogue honest note', text('#view').includes('no model writes'));
+
+  // --- re-run detection (idempotent) ---
+  window.location.hash = '#/findings';
+  await waitFor(() => !!$('#run-detection'), 10000, 'findings back for rerun');
+  $('#run-detection').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => text('#toasts').includes('Detection complete'), 12000, 'run toast');
+  check('re-run completes idempotently', text('#toasts').includes('Detection complete'));
+
+  console.log('9. Search');
   window.location.hash = '#/home';
   await waitFor(() => text('#view').includes('Attention'), 8000, 'home again');
+  check('home attention present (Phase 2)', $$('.attention', window.document).length > 0);
   $('#search-trigger').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await waitFor(() => !$('#search-overlay').hidden, 5000, 'search open');
   $('#search-input').value = 'dash';
@@ -182,12 +226,12 @@ async function main() {
   check('global search returns results', $$('.search-item', window.document).length > 0);
   $('#search-close').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 
-  console.log('9. Logout');
+  console.log('10. Logout');
   $('#menu-logout').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await waitFor(() => $('#login-form'), 8000, 'login after logout');
   check('logout returns to login', !!$('#login-form'));
 
-  console.log('10. Runtime errors');
+  console.log('11. Runtime errors');
   const realErrors = errors.filter(e => !e.includes('Could not parse CSS') && !e.includes('css'));
   check('no JS runtime errors', realErrors.length === 0, JSON.stringify(realErrors.slice(0, 5)));
 

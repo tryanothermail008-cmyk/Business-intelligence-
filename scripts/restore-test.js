@@ -49,13 +49,16 @@ function main() {
 
   console.log('4. Row counts…');
   const counts = {};
-  for (const t of ['companies', 'users', 'datasets', 'invoices', 'payments', 'contracts', 'audit_log']) {
+  for (const t of ['companies', 'users', 'datasets', 'invoices', 'payments', 'contracts', 'findings', 'rules', 'detection_runs', 'baselines', 'audit_log']) {
     counts[t] = db.prepare(`SELECT COUNT(*) AS c FROM ${t}`).get().c;
   }
   console.log('   ' + JSON.stringify(counts));
   if (counts.companies < 1) fail('no companies in backup');
   if (counts.invoices < 1) fail('no invoices in backup - dashboards would be empty');
   if (counts.audit_log < 1) fail('no audit entries in backup');
+  if (counts.findings < 1) fail('no findings in backup - Phase 2 detection never ran');
+  if (counts.baselines < 1) fail('no baseline captured - Phase 2 outcomes tracking missing');
+  console.log('   ✓ Phase 2 findings + baseline present in backup');
 
   console.log('5. Audit chain verification on the restored copy…');
   // Re-implement the chain check inline so the test does not depend on app state

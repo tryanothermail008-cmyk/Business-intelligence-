@@ -46,6 +46,9 @@ and are labelled `SAMPLE_*` everywhere in the UI.
 
 ### Deploying to Vercel
 
+**Live demo:** https://decision-layer-green.vercel.app (sample data, password
+`ChangeMe!2026` — see the login screen for accounts).
+
 The app ships with `vercel.json` + `api/index.js` so the same code runs as a
 serverless function:
 

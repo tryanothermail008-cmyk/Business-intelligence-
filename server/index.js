@@ -59,6 +59,15 @@ app.use((req, res, next) => {
   next();
 });
 
+// Public health probe for uptime checks: no auth, no secrets, no data.
+app.get('/api/health', (req, res) => {
+  let seeded = false;
+  try {
+    seeded = !!getDb().prepare('SELECT id FROM companies WHERE slug = ?').get('aurora-demo');
+  } catch (e) { /* db not ready */ }
+  res.json({ ok: true, app: 'decision-layer', phase: 2, seeded, node: process.version });
+});
+
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/datasets', require('./routes/datasets'));
 app.use('/api/dashboards', require('./routes/dashboards'));

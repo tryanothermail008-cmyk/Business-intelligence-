@@ -292,7 +292,7 @@ router.put('/security', (req, res) => {
 router.post('/backups', (req, res) => {
   try {
     const db = getDb();
-    const backupDir = path.join(__dirname, '..', '..', 'backups');
+    const backupDir = require('../paths').BACKUP_DIR;
     if (!fs.existsSync(backupDir)) fs.mkdirSync(backupDir, { recursive: true });
     const ts = new Date().toISOString().replace(/[:.]/g, '-');
     const filename = `decision-layer-backup-${ts}.db`;

@@ -9,8 +9,7 @@ const crypto = require('crypto');
 const fs = require('fs');
 const path = require('path');
 const bcrypt = require('bcryptjs');
-
-const DATA_DIR = path.join(__dirname, '..', 'data');
+const { DATA_DIR, ensureDirs } = require('./paths');
 
 function loadKey() {
   let keyB64 = process.env.APP_ENCRYPTION_KEY || '';
@@ -22,7 +21,7 @@ function loadKey() {
       keyB64 = fs.readFileSync(keyFile, 'utf8').trim();
     } else {
       keyB64 = crypto.randomBytes(32).toString('base64');
-      if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+      ensureDirs();
       fs.writeFileSync(keyFile, keyB64, { mode: 0o600 });
       console.warn('[crypto] APP_ENCRYPTION_KEY not set - generated a key at data/.app_key. Set APP_ENCRYPTION_KEY in .env for production.');
     }

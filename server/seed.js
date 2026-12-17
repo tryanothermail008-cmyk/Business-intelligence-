@@ -17,7 +17,7 @@ const { audit } = require('./audit');
 const { KINDS, autoMap, runCleaning, bulkExclude, importDataset } = require('./mapping');
 
 const SEED_PASSWORD = process.env.SEED_PASSWORD || 'ChangeMe!2026';
-const SAMPLES_DIR = path.join(__dirname, '..', 'data', 'samples');
+const { SAMPLES_DIR, ensureDirs } = require('./paths');
 
 /* ---------- deterministic PRNG ---------- */
 function mulberry32(a) {
@@ -290,7 +290,7 @@ function main() {
     return;
   }
 
-  fs.mkdirSync(SAMPLES_DIR, { recursive: true });
+  ensureDirs();
 
   /* ===== Company 1: Aurora Industrial Group (main demo) ===== */
   const ts = nowIso();

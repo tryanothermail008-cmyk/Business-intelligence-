@@ -1,13 +1,17 @@
 {
   "name": "decision-layer",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "private": true,
-  "description": "Decision Layer - decision intelligence platform for large companies (Phase 1)",
+  "description": "Decision Layer - decision intelligence platform for large companies (Phases 1-2)",
   "main": "server/index.js",
+  "engines": {
+    "node": "22.x"
+  },
   "scripts": {
     "start": "node --experimental-sqlite server/index.js",
     "dev": "node --experimental-sqlite --watch server/index.js",
     "seed": "node --experimental-sqlite server/seed.js",
+    "build": "node --check server/index.js && node --check api/index.js && node --check public/app.js",
     "restore-test": "node --experimental-sqlite scripts/restore-test.js"
   },
   "dependencies": {

@@ -7,11 +7,10 @@
  * MUST filter on it. This is the tenant boundary - enforced server-side.
  */
 const { DatabaseSync } = require('node:sqlite');
-const fs = require('fs');
 const path = require('path');
+const { DATA_DIR, ensureDirs } = require('./paths');
 
-const DATA_DIR = path.join(__dirname, '..', 'data');
-if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+ensureDirs();
 
 const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'decisionlayer.db');
 

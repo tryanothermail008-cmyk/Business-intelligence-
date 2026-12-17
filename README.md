@@ -44,6 +44,21 @@ and are labelled `SAMPLE_*` everywhere in the UI.
   compilation needed)
 - No external services: SQLite file, local uploads, in-process app
 
+### Deploying to Vercel
+
+The app ships with `vercel.json` + `api/index.js` so the same code runs as a
+serverless function:
+
+- Static assets (`public/`) are served by Vercel's CDN; `/api/*` is rewritten
+  to the Express app.
+- The serverless filesystem is read-only, so the SQLite DB, encryption key and
+  sample CSVs live in `/tmp` (`server/paths.js`). Each function instance
+  auto-seeds the labelled sample data on first wake-up — **data is per-instance
+  and resets if the instance is recycled** (fine for testing; use the local
+  `npm start` setup for a persistent database).
+- `NODE_OPTIONS=--experimental-sqlite` is set as a project env var for the
+  `node:sqlite` built-in.
+
 ---
 
 ## What Phase 1 delivers (mapped to the spec)

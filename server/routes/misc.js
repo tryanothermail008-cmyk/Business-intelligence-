@@ -147,7 +147,7 @@ router.get('/home', (req, res) => {
 
 /* ---- clearly-labelled sample files for guided setup / re-runs ---- */
 router.get('/samples', (req, res) => {
-  const dir = path.join(__dirname, '..', '..', 'data', 'samples');
+  const dir = require('../paths').SAMPLES_DIR;
   if (!fs.existsSync(dir)) return res.json({ samples: [] });
   const files = fs.readdirSync(dir).filter(f => f.toUpperCase().startsWith('SAMPLE_') && /\.(csv|xlsx)$/i.test(f));
   res.json({
@@ -164,7 +164,7 @@ router.get('/samples/:name', (req, res) => {
   if (!name.toUpperCase().startsWith('SAMPLE_') || !/^[\w.-]+$/.test(name)) {
     return res.status(400).json({ error: 'Unknown sample file.' });
   }
-  const dir = path.join(__dirname, '..', '..', 'data', 'samples');
+  const dir = require('../paths').SAMPLES_DIR;
   const file = path.join(dir, name);
   if (!fs.existsSync(file)) return res.status(404).json({ error: 'Sample file not found. Run npm run seed.' });
   res.setHeader('Content-Type', 'text/csv; charset=utf-8');

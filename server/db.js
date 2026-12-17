@@ -1,0 +1,257 @@
+'use strict';
+/**
+ * Decision Layer - database layer (Phase 1)
+ * Uses Node's built-in SQLite (node:sqlite). Run node with --experimental-sqlite.
+ *
+ * Data isolation rule: every business table carries company_id and every query
+ * MUST filter on it. This is the tenant boundary - enforced server-side.
+ */
+const { DatabaseSync } = require('node:sqlite');
+const fs = require('fs');
+const path = require('path');
+
+const DATA_DIR = path.join(__dirname, '..', 'data');
+if (!fs.existsSync(DATA_DIR)) fs.mkdirSync(DATA_DIR, { recursive: true });
+
+const DB_PATH = process.env.DB_PATH || path.join(DATA_DIR, 'decisionlayer.db');
+
+let db = null;
+
+function getDb() {
+  if (db) return db;
+  db = new DatabaseSync(DB_PATH);
+  db.exec('PRAGMA journal_mode = WAL');
+  db.exec('PRAGMA foreign_keys = ON');
+  db.exec('PRAGMA busy_timeout = 5000');
+  migrate(db);
+  return db;
+}
+
+function migrate(db) {
+  db.exec(`
+CREATE TABLE IF NOT EXISTS companies (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  name TEXT NOT NULL,
+  slug TEXT NOT NULL UNIQUE,
+  base_currency TEXT NOT NULL DEFAULT 'NGN',
+  is_sample INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL
+);
+
+CREATE TABLE IF NOT EXISTS users (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  email TEXT NOT NULL,
+  name TEXT NOT NULL,
+  role TEXT NOT NULL CHECK (role IN ('admin','analyst','executive','department')),
+  business_unit TEXT,
+  password_hash TEXT NOT NULL,
+  must_change_password INTEGER NOT NULL DEFAULT 0,
+  mfa_secret_enc TEXT,
+  mfa_enabled INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'active' CHECK (status IN ('active','disabled')),
+  failed_attempts INTEGER NOT NULL DEFAULT 0,
+  locked_until TEXT,
+  last_login_at TEXT,
+  created_at TEXT NOT NULL,
+  UNIQUE (company_id, email)
+);
+
+CREATE TABLE IF NOT EXISTS sessions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  mfa_pending INTEGER NOT NULL DEFAULT 0,
+  created_at TEXT NOT NULL,
+  last_seen TEXT NOT NULL,
+  expires_at TEXT NOT NULL,
+  ip TEXT,
+  user_agent TEXT,
+  revoked INTEGER NOT NULL DEFAULT 0
+);
+CREATE INDEX IF NOT EXISTS idx_sessions_user ON sessions(user_id);
+
+CREATE TABLE IF NOT EXISTS login_attempts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  email TEXT NOT NULL,
+  ip TEXT NOT NULL,
+  ts TEXT NOT NULL,
+  success INTEGER NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_login_attempts_email_ts ON login_attempts(email, ts);
+
+CREATE TABLE IF NOT EXISTS password_reset_tokens (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  token_hash TEXT NOT NULL UNIQUE,
+  expires_at TEXT NOT NULL,
+  used_at TEXT,
+  created_at TEXT NOT NULL
+);
+
+-- Tamper-evident, hash-chained audit log (one chain per company)
+CREATE TABLE IF NOT EXISTS audit_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  user_id INTEGER,
+  action TEXT NOT NULL,
+  entity_type TEXT,
+  entity_id TEXT,
+  detail TEXT,
+  ip TEXT,
+  ts TEXT NOT NULL,
+  prev_hash TEXT NOT NULL,
+  hash TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_audit_company_ts ON audit_log(company_id, ts);
+
+CREATE TABLE IF NOT EXISTS datasets (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('invoices','payments','contracts')),
+  filename TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'uploaded'
+    CHECK (status IN ('uploaded','mapped','cleaned','active','error')),
+  row_count INTEGER NOT NULL DEFAULT 0,
+  imported_rows INTEGER NOT NULL DEFAULT 0,
+  is_sample INTEGER NOT NULL DEFAULT 0,
+  mapping_json TEXT,
+  cleaning_json TEXT,
+  error TEXT,
+  uploaded_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_datasets_company ON datasets(company_id, status);
+
+-- Raw uploaded rows kept as evidence (text is DATA, never instructions)
+CREATE TABLE IF NOT EXISTS raw_rows (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  dataset_id INTEGER NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
+  company_id INTEGER NOT NULL,
+  row_no INTEGER NOT NULL,
+  data_json TEXT NOT NULL,
+  flags_json TEXT,
+  excluded INTEGER NOT NULL DEFAULT 0,
+  excluded_reason TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_raw_rows_dataset ON raw_rows(dataset_id);
+
+CREATE TABLE IF NOT EXISTS invoices (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL,
+  dataset_id INTEGER NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
+  raw_row_id INTEGER,
+  invoice_no TEXT NOT NULL,
+  customer TEXT,
+  amount REAL NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'NGN',
+  issue_date TEXT,
+  due_date TEXT,
+  unit TEXT,
+  region TEXT,
+  payment_terms TEXT,
+  contact_email TEXT,
+  notes TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_invoices_company_date ON invoices(company_id, issue_date);
+CREATE INDEX IF NOT EXISTS idx_invoices_no ON invoices(company_id, invoice_no);
+
+CREATE TABLE IF NOT EXISTS payments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL,
+  dataset_id INTEGER NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
+  raw_row_id INTEGER,
+  payment_no TEXT NOT NULL,
+  invoice_no TEXT,
+  amount REAL NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'NGN',
+  paid_date TEXT,
+  method TEXT,
+  unit TEXT,
+  region TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_payments_company_date ON payments(company_id, paid_date);
+CREATE INDEX IF NOT EXISTS idx_payments_invoice ON payments(company_id, invoice_no);
+
+CREATE TABLE IF NOT EXISTS contracts (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL,
+  dataset_id INTEGER NOT NULL REFERENCES datasets(id) ON DELETE CASCADE,
+  raw_row_id INTEGER,
+  contract_no TEXT NOT NULL,
+  customer TEXT,
+  start_date TEXT,
+  end_date TEXT,
+  value REAL NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'NGN',
+  billing_terms TEXT,
+  unit TEXT,
+  region TEXT,
+  auto_renew TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_contracts_company ON contracts(company_id, start_date);
+
+-- One definition per metric (enforced by UNIQUE per company)
+CREATE TABLE IF NOT EXISTS metric_definitions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  name TEXT NOT NULL,
+  description TEXT NOT NULL,
+  formula_note TEXT NOT NULL,
+  owner TEXT,
+  created_by INTEGER,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  UNIQUE (company_id, name)
+);
+
+-- Sample FX rates (clearly labelled; used only to aggregate multi-currency totals)
+CREATE TABLE IF NOT EXISTS fx_rates (
+  currency TEXT NOT NULL,
+  rate_to_base REAL NOT NULL,
+  as_of TEXT NOT NULL,
+  is_sample INTEGER NOT NULL DEFAULT 1,
+  PRIMARY KEY (currency)
+);
+
+CREATE TABLE IF NOT EXISTS settings (
+  company_id INTEGER NOT NULL,
+  key TEXT NOT NULL,
+  value TEXT NOT NULL,
+  PRIMARY KEY (company_id, key)
+);
+
+CREATE TABLE IF NOT EXISTS backup_log (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL,
+  filename TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL,
+  created_by INTEGER,
+  created_at TEXT NOT NULL
+);
+`);
+}
+
+function nowIso() { return new Date().toISOString(); }
+
+/** Run fn inside a transaction (node:sqlite has no automatic tx helper). */
+function tx(fn) {
+  const d = getDb();
+  d.exec('BEGIN');
+  try {
+    const r = fn(d);
+    d.exec('COMMIT');
+    return r;
+  } catch (e) {
+    try { d.exec('ROLLBACK'); } catch (_) { /* ignore */ }
+    throw e;
+  }
+}
+
+module.exports = { getDb, nowIso, tx, DB_PATH, DATA_DIR };

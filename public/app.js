@@ -1,0 +1,2011 @@
+/* ============================================================
+   Decision Layer - Phase 1 frontend
+   Vanilla JS SPA: hash router, no build step, works on slow links.
+   All figures come from the server (computed by code). The UI only
+   renders what the API returns - it never invents numbers.
+   ============================================================ */
+'use strict';
+(() => {
+
+/* ---------------- tiny helpers ---------------- */
+const $ = (s, r = document) => r.querySelector(s);
+const $$ = (s, r = document) => [...r.querySelectorAll(s)];
+const esc = (v) => String(v ?? '').replace(/[&<>"']/g, c =>
+  ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+
+const state = {
+  user: null,
+  glossary: null,
+  dashFilters: {},
+  currentDatasetTab: 'preview',
+};
+
+// Navigation sequence: every async view bumps it on start and re-checks after
+// each await, so a slow response can never overwrite a newer view.
+let viewSeq = 0;
+
+function money(n, ccy) {
+  if (n === null || n === undefined || Number.isNaN(Number(n))) return 'n/a';
+  try {
+    return new Intl.NumberFormat('en-NG', { style: 'currency', currency: ccy || 'NGN', maximumFractionDigits: 0 }).format(n);
+  } catch (e) {
+    return `${ccy || 'NGN'} ${Number(n).toLocaleString()}`;
+  }
+}
+function fmtDate(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso.length === 10 ? iso + 'T00:00:00' : iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+}
+function fmtDateTime(iso) {
+  if (!iso) return '—';
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return String(iso);
+  return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
+}
+function num(n) { return Number(n || 0).toLocaleString(); }
+
+/* ---------------- toasts ---------------- */
+function toast(message, kind = '', ms = 4200) {
+  const wrap = $('#toasts');
+  const t = document.createElement('div');
+  t.className = 'toast ' + kind;
+  t.setAttribute('role', kind === 'bad' ? 'alert' : 'status');
+  t.innerHTML = `<span>${esc(message)}</span><button aria-label="Dismiss">×</button>`;
+  t.querySelector('button').onclick = () => t.remove();
+  wrap.appendChild(t);
+  setTimeout(() => t.remove(), ms);
+}
+
+/* ---------------- modal ---------------- */
+let lastFocus = null;
+function openModal(html, { wide = false } = {}) {
+  lastFocus = document.activeElement;
+  const bd = $('#modal-backdrop');
+  const m = $('#modal');
+  m.className = 'modal' + (wide ? ' wide' : '');
+  m.innerHTML = html;
+  bd.hidden = false;
+  const focusable = m.querySelector('input, select, textarea, button');
+  if (focusable) focusable.focus();
+  return m;
+}
+function closeModal() {
+  $('#modal-backdrop').hidden = true;
+  $('#modal').innerHTML = '';
+  if (lastFocus && lastFocus.focus) lastFocus.focus();
+}
+$('#modal-backdrop').addEventListener('click', (e) => { if (e.target.id === 'modal-backdrop') closeModal(); });
+document.addEventListener('keydown', (e) => {
+  if (e.key === 'Escape') {
+    if (!$('#modal-backdrop').hidden) closeModal();
+    else if (!$('#search-overlay').hidden) closeSearch();
+  }
+});
+
+function confirmDialog({ title, message, confirmLabel = 'Confirm', danger = false, requireText = null }) {
+  return new Promise((resolve) => {
+    const m = openModal(`
+      <h2 id="modal-title">${esc(title)}</h2>
+      <p class="small" style="color:var(--ink-2)">${message}</p>
+      ${requireText ? `<div class="field"><label for="cd-text">Type <span class="code-inline">${esc(requireText)}</span> to confirm</label>
+        <input type="text" id="cd-text" autocomplete="off"></div>` : ''}
+      <div class="modal-actions">
+        <button class="btn" id="cd-cancel">Cancel</button>
+        <button class="btn ${danger ? 'btn-danger' : 'btn-primary'}" id="cd-ok" ${requireText ? 'disabled' : ''}>${esc(confirmLabel)}</button>
+      </div>`);
+    $('#cd-cancel', m).onclick = () => { closeModal(); resolve(false); };
+    if (requireText) {
+      const inp = $('#cd-text', m);
+      inp.oninput = () => { $('#cd-ok', m).disabled = inp.value.trim() !== requireText; };
+    }
+    $('#cd-ok', m).onclick = () => { closeModal(); resolve(true); };
+  });
+}
+
+/* ---------------- api ---------------- */
+async function api(path, { method = 'GET', body, raw = false, headers = {} } = {}) {
+  const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
+  if (body !== undefined && !(body instanceof Blob) && !(body instanceof File) && typeof body !== 'string') {
+    opts.headers['Content-Type'] = 'application/json';
+    opts.body = JSON.stringify(body);
+  } else if (body !== undefined) {
+    opts.body = body;
+  }
+  let res;
+  try {
+    res = await fetch(path, opts);
+  } catch (e) {
+    throw new Error('Cannot reach the server. Check your connection and try again.');
+  }
+  if (res.status === 401) {
+    showLogin('Your session ended. Sign in again to continue.');
+    throw new Error('Signed out.');
+  }
+  let data = null;
+  const ct = res.headers.get('content-type') || '';
+  if (ct.includes('application/json')) data = await res.json();
+  if (!res.ok) {
+    if (data && data.error === 'password_change_required') {
+      forcePasswordChange();
+      throw new Error(data.message || 'Set a new password to continue.');
+    }
+    const msg = (data && (data.error || data.message)) || `Request failed (${res.status}).`;
+    const err = new Error(msg);
+    err.status = res.status;
+    err.data = data;
+    throw err;
+  }
+  if (raw) return res;
+  return data;
+}
+
+/* ---------------- auth screens ---------------- */
+function authShell(inner) {
+  const root = $('#auth-root');
+  root.hidden = false;
+  $('#app-root').hidden = true;
+  root.innerHTML = `
+    <div class="auth-side">
+      <div>
+        <div class="brand" style="margin-bottom:30px">
+          <span class="brand-mark"><svg width="26" height="26" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
+          <span class="brand-name" style="color:#fff;font-size:18px">Decision Layer</span>
+        </div>
+        <h1>Find the money your data already knows about.</h1>
+        <p>Decision Layer sits on top of your existing data and BI tools - it doesn't replace them. It finds revenue leakage, explains it in plain language, and proves what every decision delivered.</p>
+        <ul class="auth-points">
+          <li>Role-based access down to business unit, enforced on the server</li>
+          <li>Tamper-resistant audit log of every login, view, export and change</li>
+          <li>Each company's data fully isolated - encrypted in transit and at rest</li>
+          <li>Every figure calculated by code, never guessed</li>
+        </ul>
+      </div>
+      <p class="small" style="color:#64748b">Phase 1: secure login, roles, isolation, audit, upload, cleaning, first dashboards.</p>
+    </div>
+    <div class="auth-panel"><div class="auth-card">${inner}</div></div>`;
+  return root;
+}
+
+const DEMO_ACCOUNTS = [
+  { email: 'admin@aurora-demo.com', role: 'Admin - users, data, security' },
+  { email: 'analyst@aurora-demo.com', role: 'Analyst - investigates findings' },
+  { email: 'exec@aurora-demo.com', role: 'Executive - impact & approvals' },
+  { email: 'ops@aurora-demo.com', role: 'Department - Lagos Operations only' },
+  { email: 'admin@zenith-demo.com', role: 'Admin of a SECOND company (isolation)' },
+];
+
+function showLogin(message = '', opts = {}) {
+  const mfa = opts.mfa;
+  authShell(`
+    <div class="brand">
+      <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
+      <span class="brand-name">Decision Layer</span>
+    </div>
+    <h2>${mfa ? 'Two-factor check' : 'Sign in'}</h2>
+    <p class="small muted" style="margin-top:-4px">${mfa
+      ? 'Enter the 6-digit code from your authenticator app.'
+      : 'Decision intelligence for large companies.'}</p>
+    ${message ? `<div class="alert alert-error" role="alert">${esc(message)}</div>` : ''}
+    ${mfa ? `
+      <form id="mfa-form">
+        <div class="field">
+          <label for="mfa-code">Authentication code</label>
+          <input id="mfa-code" inputmode="numeric" autocomplete="one-time-code" pattern="[0-9]*" maxlength="8" required autofocus placeholder="123456">
+        </div>
+        <button class="btn btn-primary" style="width:100%" type="submit">Verify &amp; sign in</button>
+      </form>
+      <p class="small muted" style="margin-top:14px"><a href="#" id="mfa-back">← Use a different account</a></p>
+    ` : `
+      <form id="login-form">
+        <div class="field">
+          <label for="login-email">Work email</label>
+          <input id="login-email" type="email" autocomplete="username" required autofocus placeholder="you@company.com">
+        </div>
+        <div class="field">
+          <label for="login-password">Password</label>
+          <input id="login-password" type="password" autocomplete="current-password" required placeholder="••••••••••">
+        </div>
+        <button class="btn btn-primary" style="width:100%" type="submit">Sign in</button>
+        <p class="small" style="margin-top:12px"><a href="#/forgot">Forgot your password?</a></p>
+      </form>
+      <div class="demo-box">
+        <strong>DEMO ACCOUNTS</strong> - sample environment, all share password <span class="code-inline">ChangeMe!2026</span>
+        <table><tbody>
+          ${DEMO_ACCOUNTS.map(a => `<tr>
+            <td>${esc(a.email)}</td><td class="muted">${esc(a.role)}</td>
+            <td><button type="button" data-fill="${esc(a.email)}">fill</button></td></tr>`).join('')}
+        </tbody></table>
+      </div>
+    `}`);
+
+  if (mfa) {
+    $('#mfa-form').onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        const r = await api('/api/auth/mfa/verify', { method: 'POST', body: { code: $('#mfa-code').value } });
+        enterApp(r.user);
+      } catch (err) { showLogin(err.message, { mfa: true }); }
+    };
+    $('#mfa-back').onclick = (e) => { e.preventDefault(); showLogin(); };
+    return;
+  }
+
+  $$('[data-fill]').forEach(b => b.onclick = () => {
+    $('#login-email').value = b.dataset.fill;
+    $('#login-password').value = 'ChangeMe!2026';
+    $('#login-password').focus();
+  });
+
+  $('#login-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const btn = e.target.querySelector('button[type=submit]');
+    btn.disabled = true; btn.textContent = 'Signing in…';
+    try {
+      const r = await api('/api/auth/login', {
+        method: 'POST',
+        body: { email: $('#login-email').value, password: $('#login-password').value },
+      });
+      if (r.mfaRequired) return showLogin('', { mfa: true });
+      enterApp(r.user);
+    } catch (err) {
+      showLogin(err.message);
+    }
+  };
+}
+
+function showForgot() {
+  authShell(`
+    <h2>Reset your password</h2>
+    <p class="small muted">We'll send a link that expires in 30 minutes.</p>
+    <div id="forgot-msg"></div>
+    <form id="forgot-form">
+      <div class="field">
+        <label for="forgot-email">Work email</label>
+        <input id="forgot-email" type="email" required autofocus>
+      </div>
+      <button class="btn btn-primary" style="width:100%" type="submit">Send reset link</button>
+      <p class="small" style="margin-top:14px"><a href="#/login">← Back to sign in</a></p>
+    </form>`);
+  $('#forgot-form').onsubmit = async (e) => {
+    e.preventDefault();
+    try {
+      const r = await api('/api/auth/password/forgot', { method: 'POST', body: { email: $('#forgot-email').value } });
+      let html = `<div class="alert alert-good" role="status">${esc(r.message)}</div>`;
+      if (r.simulatedEmail) {
+        html += `<div class="alert alert-warn"><strong>DEMO MODE</strong> - no mail server is configured, so the reset link is shown here instead of being emailed.<br>
+          <a href="#/reset?token=${esc(r.simulatedEmail.token)}">Open reset link</a><br>
+          <span class="mono">${esc(r.simulatedEmail.body)}</span></div>`;
+      }
+      $('#forgot-msg').innerHTML = html;
+    } catch (err) {
+      $('#forgot-msg').innerHTML = `<div class="alert alert-error" role="alert">${esc(err.message)}</div>`;
+    }
+  };
+}
+
+function showReset(token) {
+  authShell(`
+    <h2>Choose a new password</h2>
+    <p class="small muted">At least 10 characters with upper, lower, number and symbol.</p>
+    <div id="reset-msg"></div>
+    <form id="reset-form">
+      <div class="field">
+        <label for="reset-pw">New password</label>
+        <input id="reset-pw" type="password" required autofocus autocomplete="new-password">
+      </div>
+      <div class="field">
+        <label for="reset-pw2">Repeat new password</label>
+        <input id="reset-pw2" type="password" required autocomplete="new-password">
+      </div>
+      <button class="btn btn-primary" style="width:100%" type="submit">Set new password</button>
+      <p class="small" style="margin-top:14px"><a href="#/login">← Back to sign in</a></p>
+    </form>`);
+  $('#reset-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const a = $('#reset-pw').value, b = $('#reset-pw2').value;
+    if (a !== b) { $('#reset-msg').innerHTML = `<div class="alert alert-error">Passwords don't match.</div>`; return; }
+    try {
+      await api('/api/auth/password/reset', { method: 'POST', body: { token, newPassword: a } });
+      location.hash = '#/login';
+      showLogin('Password updated. Sign in with your new password.');
+    } catch (err) {
+      $('#reset-msg').innerHTML = `<div class="alert alert-error" role="alert">${esc(err.message)}</div>`;
+    }
+  };
+}
+
+function forcePasswordChange() {
+  const m = openModal(`
+    <h2 id="modal-title">Set a new password</h2>
+    <p class="small">You're signing in with a temporary password. Choose a new one to keep your account safe.</p>
+    <div class="field"><label for="fcp-old">Temporary password</label>
+      <input id="fcp-old" type="password" required autocomplete="current-password"></div>
+    <div class="field"><label for="fcp-new">New password</label>
+      <input id="fcp-new" type="password" required autocomplete="new-password">
+      <div class="field-hint">10+ characters, upper &amp; lower case, number, symbol.</div></div>
+    <div class="field"><label for="fcp-new2">Repeat new password</label>
+      <input id="fcp-new2" type="password" required autocomplete="new-password"></div>
+    <div id="fcp-err"></div>
+    <div class="modal-actions">
+      <button class="btn btn-primary" id="fcp-save">Save &amp; continue</button>
+      <button class="btn btn-ghost" id="fcp-logout">Sign out</button>
+    </div>`);
+  $('#fcp-save', m).onclick = async () => {
+    if ($('#fcp-new').value !== $('#fcp-new2').value) {
+      $('#fcp-err', m).innerHTML = `<div class="field-error">Passwords don't match.</div>`; return;
+    }
+    try {
+      await api('/api/auth/password/change', {
+        method: 'POST',
+        body: { currentPassword: $('#fcp-old').value, newPassword: $('#fcp-new').value },
+      });
+      closeModal();
+      toast('Password updated. Welcome!', 'good');
+      boot();
+    } catch (err) {
+      $('#fcp-err', m).innerHTML = `<div class="field-error">${esc(err.message)}</div>`;
+    }
+  };
+  $('#fcp-logout', m).onclick = async () => { await api('/api/auth/logout', { method: 'POST' }); location.reload(); };
+}
+
+/* ---------------- app shell ---------------- */
+function enterApp(user) {
+  state.user = user;
+  $('#auth-root').hidden = true;
+  $('#auth-root').innerHTML = '';
+  $('#app-root').hidden = false;
+  $('#company-name').textContent = user.companyName || '';
+  $('#company-sample-badge').hidden = !user.companyIsSample;
+  $('#user-name').textContent = user.name;
+  $('#user-role').textContent = roleLabel(user.role) + (user.businessUnit ? ' · ' + user.businessUnit : '');
+  $('#user-avatar').textContent = (user.name || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
+  $('#nav-admin').hidden = user.role !== 'admin';
+  // Change the hash (which triggers route via hashchange) or route directly -
+  // never both, or views render twice and race each other.
+  if (!location.hash || location.hash === '#/login' || location.hash === '#/forgot') {
+    location.hash = '#/home';
+  } else {
+    route();
+  }
+}
+
+function roleLabel(r) {
+  return { admin: 'Admin', analyst: 'Analyst', executive: 'Executive', department: 'Department user' }[r] || r;
+}
+
+async function logout() {
+  try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
+  state.user = null;
+  showLogin('You have been signed out.');
+}
+
+/* ---------------- router ---------------- */
+const routes = [
+  [/^#\/login$/, () => showLogin()],
+  [/^#\/forgot$/, () => showForgot()],
+  [/^#\/reset\?token=(.+)$/, (m) => showReset(m[1])],
+  [/^#\/home$/, viewHome],
+  [/^#\/data$/, viewDataList],
+  [/^#\/data\/(\d+)$/, (m) => viewDataset(Number(m[1]))],
+  [/^#\/dashboards\/([\w-]+)$/, (m) => viewDashboard(m[1])],
+  [/^#\/findings$/, () => placeholder('Findings', 2, 'Leakage rules scan your data for underbilling, unapproved discounts, unpaid invoices and contract terms that are not enforced. Each finding shows its value, severity and the source rows behind it.', '🔎')],
+  [/^#\/actions$/, () => placeholder('Actions', 3, 'Assign an owner, require approval, then track status. Nothing is ever executed without approval - and every decision lands in the Decision Ledger with expected vs actual value.', '✅')],
+  [/^#\/reports$/, () => placeholder('Reports', 3, 'Stakeholder reports tailored to CEO/Board, CFO, COO, CIO/Security and department heads - plus one-click presentations with sources and assumptions noted.', '📊')],
+  [/^#\/ask$/, () => placeholder('Ask', 4, 'Plain-English questions answered ONLY from data you are permitted to see, with citations to the exact rows used.', '💬')],
+  [/^#\/profile$/, viewProfile],
+  [/^#\/admin\/users$/, viewAdminUsers],
+  [/^#\/admin\/metrics$/, viewAdminMetrics],
+  [/^#\/admin\/audit$/, viewAdminAudit],
+  [/^#\/admin\/security$/, viewAdminSecurity],
+  [/^#\/admin$/, () => { location.hash = '#/admin/users'; }],
+];
+
+function setActiveNav(key) {
+  $$('.nav-list a, .foot-link').forEach(a => {
+    const on = a.dataset.nav === key;
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
+}
+
+function route() {
+  if (!state.user) return;
+  const hash = location.hash || '#/home';
+  $('#sidebar').classList.remove('open');
+  for (const [re, fn] of routes) {
+    const m = hash.match(re);
+    if (m) { fn(m); return; }
+  }
+  viewHome();
+}
+
+window.addEventListener('hashchange', route);
+
+/* ============================================================
+   HOME
+   ============================================================ */
+async function viewHome() {
+  const seq = ++viewSeq;
+  setActiveNav('home');
+  const v = $('#view');
+  v.innerHTML = `<h1>What needs my attention today</h1>
+    <p class="page-sub">Good ${greeting()}, ${esc((state.user.name || '').split(' ')[0])}.</p>
+    <div class="grid" id="home-loading">
+      <div class="skeleton" style="height:70px"></div>
+      <div class="skeleton" style="height:70px"></div>
+      <div class="skeleton" style="height:70px"></div>
+    </div>`;
+  try {
+    const data = await api('/api/home');
+    if (seq !== viewSeq) return;
+    renderHome(data);
+  } catch (e) {
+    if (e.message === 'Signed out.' || seq !== viewSeq) return;
+    v.innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+  }
+}
+
+function greeting() {
+  const h = new Date().getHours();
+  return h < 12 ? 'morning' : h < 18 ? 'afternoon' : 'evening';
+}
+
+const ICONS = { upload: '⬆', alert: '⚠', rocket: '🚀', shield: '🛡', info: 'ℹ' };
+
+function renderHome(data) {
+  const v = $('#view');
+  const needsSetup = !data.quick;
+  v.innerHTML = `
+    <div class="spread">
+      <div>
+        <h1>What needs my attention today</h1>
+        <p class="page-sub">Good ${greeting()}, ${esc((state.user.name || '').split(' ')[0])}. Everything here is computed from your data.</p>
+      </div>
+      <a class="btn btn-primary no-print" href="#/dashboards/executive">Open dashboards →</a>
+    </div>
+
+    ${data.quick ? `
+      <div class="section">
+        <div class="kpis">
+          ${data.quick.map(k => `
+            <div class="kpi ${k.tone || ''}">
+              <div class="kpi-label">${esc(k.label)}</div>
+              <div class="kpi-value">${esc(k.value)}</div>
+            </div>`).join('')}
+        </div>
+      </div>` : `
+      <div class="section">${setupWizardHtml()}</div>`}
+
+    <div class="section">
+      <div class="spread" style="margin-bottom:10px">
+        <h2 style="margin:0">Attention</h2>
+        <span class="badge badge-neutral">${data.items.length} item${data.items.length === 1 ? '' : 's'}</span>
+      </div>
+      <div class="attention-list">
+        ${data.items.length ? data.items.map(i => `
+          <div class="attention ${i.severity}">
+            <div class="attention-icon" aria-hidden="true">${ICONS[i.icon] || '•'}</div>
+            <div class="attention-body">
+              <strong>${esc(i.title)}</strong>
+              <p>${esc(i.body)}</p>
+            </div>
+            ${i.cta ? `<a class="btn btn-sm" href="${esc(i.cta.href)}">${esc(i.cta.label)}</a>` : ''}
+          </div>`).join('') : `
+          <div class="attention info"><div class="attention-icon">✓</div>
+            <div class="attention-body"><strong>Nothing needs you right now</strong>
+            <p>New data issues, security nudges and pending items will appear here.</p></div></div>`}
+      </div>
+    </div>
+
+    <div class="card small muted">
+      <strong>Phase status:</strong> ${esc(data.phaseNote)}
+    </div>`;
+
+  if (needsSetup) wireSetupWizard();
+}
+
+/* ---------------- guided setup wizard ---------------- */
+function setupWizardHtml() {
+  return `
+    <div class="card">
+      <div class="card-title"><h2>Guided setup - your first dashboard in 4 steps</h2>
+        <span class="badge badge-info">No training needed</span></div>
+      <div class="steps" id="setup-steps">
+        <span class="step active" data-step="1"><span class="n">1</span> Upload</span>
+        <span class="step" data-step="2"><span class="n">2</span> Map columns</span>
+        <span class="step" data-step="3"><span class="n">3</span> Check quality</span>
+        <span class="step" data-step="4"><span class="n">4</span> View findings</span>
+      </div>
+      <p class="small muted">Upload contracts, invoices and payments as CSV or Excel - or use our clearly-labelled sample data to see it working immediately.</p>
+      <div class="row" style="margin-top:12px">
+        <label class="btn btn-primary" style="margin:0">
+          Choose file… <input type="file" id="setup-file" accept=".csv,.xlsx,.xls" hidden>
+        </label>
+        <button class="btn" id="setup-sample">Load sample data (3 files)</button>
+        <a class="btn btn-ghost" href="#/data">Go to Data page</a>
+      </div>
+      <div id="setup-progress" hidden style="margin-top:14px">
+        <div class="progress-line"><i id="setup-bar" style="width:5%"></i></div>
+        <div class="setup-log" id="setup-log" style="margin-top:10px"></div>
+      </div>
+    </div>`;
+}
+
+function setupLog(msg) {
+  const el = $('#setup-log');
+  if (el) { el.textContent += msg + '\n'; el.scrollTop = el.scrollHeight; }
+}
+function setupStep(n) {
+  $$('#setup-steps .step').forEach(s => {
+    const i = Number(s.dataset.step);
+    s.classList.toggle('active', i === n);
+    s.classList.toggle('done', i < n);
+  });
+}
+function setupBar(pct) { const b = $('#setup-bar'); if (b) b.style.width = pct + '%'; }
+
+function wireSetupWizard() {
+  const fileInput = $('#setup-file');
+  if (fileInput) {
+    fileInput.onchange = async () => {
+      const f = fileInput.files[0];
+      if (!f) return;
+      $('#setup-progress').hidden = false;
+      setupStep(1); setupBar(15);
+      try {
+        setupLog(`Uploading ${f.name} (${num(f.size)} bytes)…`);
+        const r = await uploadFile(f);
+        setupLog(`✓ ${num(r.rows)} rows received. Suggested type: ${r.suggestedKind}.`);
+        setupStep(2); setupBar(40);
+        location.hash = '#/data/' + r.datasetId;
+        toast('File uploaded. Confirm the column mapping next.', 'good');
+      } catch (err) {
+        setupLog('✗ ' + err.message);
+        toast(err.message, 'bad', 6000);
+      }
+    };
+  }
+  const sampleBtn = $('#setup-sample');
+  if (sampleBtn) sampleBtn.onclick = () => runSampleSetup();
+}
+
+async function uploadFile(file) {
+  return api(`/api/datasets/upload?filename=${encodeURIComponent(file.name)}`, {
+    method: 'POST',
+    body: file,
+    headers: { 'Content-Type': 'application/octet-stream' },
+  });
+}
+
+async function runSampleSetup() {
+  $('#setup-progress').hidden = false;
+  const log = (m) => setupLog(m);
+  try {
+    log('Fetching clearly-labelled SAMPLE files…');
+    const { samples } = await api('/api/samples');
+    const wanted = ['SAMPLE_contracts.csv', 'SAMPLE_invoices.csv', 'SAMPLE_payments.csv']
+      .map(n => samples.find(s => s.name === n)).filter(Boolean);
+    if (!wanted.length) throw new Error('Sample files missing. Run: npm run seed');
+    let done = 0;
+    for (const s of wanted) {
+      setupStep(1);
+      log(`→ ${s.name}`);
+      const text = await (await fetch('/api/samples/' + s.name)).text();
+      const blob = new Blob([text], { type: 'text/csv' });
+      const r = await uploadFile(new File([blob], s.name));
+      log(`  ✓ ${num(r.rows)} rows. Mapping columns…`);
+      setupStep(2); setupBar(20 + done * 25);
+      await api(`/api/datasets/${r.datasetId}/mapping`, {
+        method: 'PUT', body: { kind: r.suggestedKind, mapping: r.autoMapping },
+      });
+      log(`  ✓ mapped. Running data-quality checks…`);
+      setupStep(3); setupBar(30 + done * 25);
+      const clean = await api(`/api/datasets/${r.datasetId}/clean`, { method: 'POST' });
+      const by = clean.report.byIssue;
+      const issues = Object.entries(by).filter(([, n]) => n > 0).map(([k, n]) => `${k}=${n}`).join(', ') || 'none';
+      log(`  ✓ checks done (${clean.report.flaggedRows} flagged: ${issues}). Excluding duplicates & invalid rows…`);
+      await api(`/api/datasets/${r.datasetId}/bulk-exclude`, {
+        method: 'POST', body: { issues: ['duplicate', 'blank_key', 'missing_required', 'invalid_date', 'invalid_amount'], excluded: true },
+      });
+      const imp = await api(`/api/datasets/${r.datasetId}/import`, { method: 'POST' });
+      log(`  ✓ imported ${num(imp.imported)} rows (${imp.skipped} held back).`);
+      setupBar(45 + done * 25);
+      done++;
+    }
+    setupStep(4); setupBar(100);
+    log('🎉 Setup complete. Opening your Executive dashboard…');
+    toast('Sample data loaded. Opening dashboards…', 'good');
+    setTimeout(() => { location.hash = '#/dashboards/executive'; }, 900);
+  } catch (err) {
+    log('✗ ' + err.message);
+    toast(err.message, 'bad', 7000);
+  }
+}
+
+/* ============================================================
+   DATA PAGE
+   ============================================================ */
+async function viewDataList() {
+  const seq = ++viewSeq;
+  setActiveNav('data');
+  const v = $('#view');
+  v.innerHTML = `<h1>Data</h1><p class="page-sub">Upload contracts, invoices and payments. Database and API connectors arrive in a later phase.</p>
+    <div class="skeleton" style="height:180px"></div>`;
+  try {
+    const data = await api('/api/datasets');
+    if (seq !== viewSeq) return;
+    const canUpload = state.user.role === 'admin' || state.user.role === 'analyst';
+    v.innerHTML = `
+      <div class="spread">
+        <div><h1>Data</h1><p class="page-sub">Upload contracts, invoices and payments. Files are validated, then you map columns and run quality checks. Database and API connectors arrive in a later phase.</p></div>
+      </div>
+
+      ${canUpload ? `
+      <div class="card section">
+        <div class="card-title"><h2>Upload a file</h2><span class="badge badge-neutral">CSV · XLSX · max ${'25'} MB</span></div>
+        <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Upload a CSV or Excel file">
+          <strong>Drop a CSV or Excel file here</strong>
+          <span>or click to choose · your file text is treated as data, never as instructions</span>
+          <input type="file" id="file-input" accept=".csv,.xlsx,.xls" hidden>
+        </div>
+        <div class="row" style="margin-top:12px">
+          <button class="btn btn-sm" id="load-sample">Load sample data instead</button>
+          <span class="small muted">Sample files are clearly labelled and use generated data.</span>
+        </div>
+        <div id="upload-progress" hidden style="margin-top:12px">
+          <div class="progress-line"><i style="width:40%"></i></div>
+          <p class="small muted" id="upload-status">Uploading…</p>
+        </div>
+      </div>` : `
+      <div class="alert alert-info">You can view datasets, but uploading and cleaning is for Admin and Analyst roles.</div>`}
+
+      <div class="card section">
+        <div class="card-title"><h2>Datasets</h2><span class="badge badge-neutral">${data.datasets.length} total</span></div>
+        ${data.datasets.length ? `
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>Name</th><th>Type</th><th>Status</th><th class="num">Rows</th><th class="num">Flagged</th><th>Uploaded</th><th></th></tr></thead>
+          <tbody>
+            ${data.datasets.map(d => `
+              <tr class="clickable" data-go="#/data/${d.id}">
+                <td><strong>${esc(d.name)}</strong>${d.isSample ? ' <span class="badge badge-sample">sample</span>' : ''}<br><span class="small muted mono">${esc(d.filename)}</span></td>
+                <td>${esc(d.kindLabel)}</td>
+                <td>${statusBadge(d.status)}</td>
+                <td class="num">${num(d.rowCount)}</td>
+                <td class="num">${d.flagged ? `<span class="row-flag">${num(d.flagged)}</span>` : '0'}</td>
+                <td class="small muted">${fmtDateTime(d.createdAt)}${d.uploadedBy ? '<br>by ' + esc(d.uploadedBy) : ''}</td>
+                <td><span class="btn btn-sm">Open</span></td>
+              </tr>`).join('')}
+          </tbody></table></div>` : `
+          <div class="empty" style="text-align:center;padding:30px 10px">
+            <div style="font-size:34px">📁</div>
+            <h3>No data yet</h3>
+            <p class="small muted">Upload a CSV/Excel file above, or load the sample data to explore Decision Layer in a minute.</p>
+          </div>`}
+      </div>
+
+      <div class="card small muted">
+        <strong>What happens next:</strong> map columns → quality checks (duplicates, missing values) → import → dashboards.
+        One definition per metric is kept in <a href="#/admin/metrics">Admin → Metrics</a>.
+      </div>`;
+
+    if (canUpload) wireUpload();
+    $$('tr[data-go]').forEach(tr => tr.onclick = () => { location.hash = tr.dataset.go; });
+  } catch (e) {
+    if (e.message === 'Signed out.' || seq !== viewSeq) return;
+    v.innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+  }
+}
+
+function statusBadge(s) {
+  const map = {
+    uploaded: ['badge-warn', 'Needs mapping'],
+    mapped: ['badge-warn', 'Needs checks'],
+    cleaned: ['badge-info', 'Ready to import'],
+    active: ['badge-good', 'Active'],
+    error: ['badge-bad', 'Error'],
+  };
+  const [cls, label] = map[s] || ['badge-neutral', s];
+  return `<span class="badge ${cls}">${label}</span>`;
+}
+
+function wireUpload() {
+  const dz = $('#dropzone');
+  const fi = $('#file-input');
+  if (!dz) return;
+  dz.onclick = () => fi.click();
+  dz.onkeydown = (e) => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); fi.click(); } };
+  dz.ondragover = (e) => { e.preventDefault(); dz.classList.add('drag'); };
+  dz.ondragleave = () => dz.classList.remove('drag');
+  dz.ondrop = (e) => {
+    e.preventDefault(); dz.classList.remove('drag');
+    if (e.dataTransfer.files[0]) doUpload(e.dataTransfer.files[0]);
+  };
+  fi.onchange = () => { if (fi.files[0]) doUpload(fi.files[0]); };
+  $('#load-sample').onclick = async () => {
+    try {
+      const { samples } = await api('/api/samples');
+      const f = samples.find(s => s.name === 'SAMPLE_invoices.csv');
+      if (!f) throw new Error('Sample files missing. Run npm run seed.');
+      const text = await (await fetch('/api/samples/' + f.name)).text();
+      doUpload(new File([new Blob([text])], f.name));
+    } catch (err) { toast(err.message, 'bad'); }
+  };
+}
+
+async function doUpload(file) {
+  $('#upload-progress').hidden = false;
+  $('#upload-status').textContent = `Uploading ${file.name}…`;
+  try {
+    const r = await uploadFile(file);
+    toast(`${num(r.rows)} rows uploaded. Map the columns next.`, 'good');
+    location.hash = '#/data/' + r.datasetId;
+  } catch (err) {
+    $('#upload-progress').hidden = true;
+    toast(err.message, 'bad', 6500);
+  }
+}
+
+/* ============================================================
+   DATASET DETAIL
+   ============================================================ */
+async function viewDataset(id, tab) {
+  const seq = ++viewSeq;
+  setActiveNav('data');
+  state.currentDatasetTab = tab || state.currentDatasetTab || 'preview';
+  const v = $('#view');
+  v.innerHTML = `<div class="skeleton" style="height:32px;width:40%"></div><div class="skeleton" style="height:240px;margin-top:14px"></div>`;
+  try {
+    const data = await api('/api/datasets/' + id);
+    if (seq !== viewSeq) return;
+    renderDataset(data, id);
+  } catch (e) {
+    if (e.message === 'Signed out.' || seq !== viewSeq) return;
+    v.innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>
+      <a class="btn" href="#/data">← Back to Data</a>`;
+  }
+}
+
+function canEditData() { return ['admin', 'analyst'].includes(state.user.role); }
+
+function renderDataset(data, id) {
+  const d = data.dataset;
+  const v = $('#view');
+  const tabs = [
+    ['preview', 'Preview rows'],
+    ['map', 'Map columns'],
+    ['clean', 'Quality checks'],
+    ['manage', 'Manage'],
+  ];
+  v.innerHTML = `
+    <div class="spread">
+      <div>
+        <a class="small" href="#/data">← Data</a>
+        <h1>${esc(d.name)} ${d.isSample ? '<span class="badge badge-sample">sample</span>' : ''}</h1>
+        <p class="page-sub" style="margin-bottom:8px">
+          ${esc(d.kindLabel)} · <span class="mono">${esc(d.filename)}</span> · ${num(d.rowCount)} rows ·
+          ${statusBadge(d.status)} · updated ${fmtDateTime(d.updatedAt)}
+        </p>
+      </div>
+      <div class="row no-print">
+        ${d.status === 'active'
+          ? `<span class="badge badge-good">✓ In dashboards</span>`
+          : d.importedRows > 0 ? `<span class="badge badge-neutral">Imported ${num(d.importedRows)} rows (inactive)</span>` : ''}
+      </div>
+    </div>
+    <div class="tabs no-print" role="tablist">
+      ${tabs.map(([k, label]) => `<button class="tab ${state.currentDatasetTab === k ? 'active' : ''}" data-tab="${k}" role="tab" aria-selected="${state.currentDatasetTab === k}">${label}</button>`).join('')}
+    </div>
+    <div id="ds-tab-panel"></div>`;
+
+  $$('.tab', v).forEach(t => t.onclick = () => {
+    state.currentDatasetTab = t.dataset.tab;
+    $$('.tab', v).forEach(x => { x.classList.toggle('active', x === t); x.setAttribute('aria-selected', x === t); });
+    renderTabPanel(data, id);
+  });
+  renderTabPanel(data, id);
+}
+
+function renderTabPanel(data, id) {
+  const panel = $('#ds-tab-panel');
+  const tab = state.currentDatasetTab;
+  if (tab === 'preview') return renderPreviewTab(panel, data, id);
+  if (tab === 'map') return renderMapTab(panel, data, id);
+  if (tab === 'clean') return renderCleanTab(panel, data, id);
+  if (tab === 'manage') return renderManageTab(panel, data, id);
+}
+
+/* ---- preview ---- */
+let previewPage = 1;
+async function renderPreviewTab(panel, data, id) {
+  const seq = ++viewSeq;
+  panel.innerHTML = `<div class="card"><div class="skeleton" style="height:200px"></div></div>`;
+  try {
+    const rows = await api(`/api/datasets/${id}/rows?page=${previewPage}&pageSize=50`);
+    if (seq !== viewSeq) return;
+    const headers = Object.keys(rows.rows[0]?.data || data.preview[0]?.data || {});
+    panel.innerHTML = `
+      <div class="card">
+        <div class="card-title">
+          <h2>Raw rows <span class="badge badge-neutral">evidence</span></h2>
+          <div class="row">
+            <span class="small muted">${num(rows.total)} rows · showing page ${rows.page}</span>
+            ${canEditData() ? `<button class="btn btn-sm" id="toggle-explain">How exclusions work</button>` : ''}
+          </div>
+        </div>
+        ${rows.rows.some(r => r.flags) ? `<div class="alert alert-warn small">Rows with an amber flag have quality issues (duplicate, missing or invalid values). They are kept as evidence; excluded rows never count in dashboards.</div>` : ''}
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>#</th>${headers.map(h => `<th>${esc(h)}</th>`).join('')}<th>Flags</th>${canEditData() ? '<th>Included</th>' : ''}</tr></thead>
+          <tbody>
+            ${rows.rows.map(r => `
+              <tr>
+                <td class="muted">${r.rowNo}</td>
+                ${headers.map(h => `<td>${r.data[h] === '' || r.data[h] == null ? '<span class="empty-cell">—</span>' : esc(r.data[h])}</td>`).join('')}
+                <td>${r.flags ? `<span class="badge badge-warn" title="${esc(r.flags.issues.join(', '))}">${esc(r.flags.issues.join(', '))}</span>` : '<span class="badge badge-good">clean</span>'}</td>
+                ${canEditData() ? `<td>${data.dataset.status === 'active'
+                  ? `<span class="small muted">${r.excluded ? 'excluded' : 'yes'}</span>`
+                  : `<input type="checkbox" ${r.excluded ? '' : 'checked'} data-row="${r.id}" aria-label="Include row ${r.rowNo}">`}</td>` : ''}
+              </tr>`).join('')}
+          </tbody></table></div>
+        <div class="pagination">
+          <button class="btn btn-sm" id="pg-prev" ${rows.page <= 1 ? 'disabled' : ''}>← Previous</button>
+          <span>Page ${rows.page} of ${Math.max(1, Math.ceil(rows.total / rows.pageSize))}</span>
+          <button class="btn btn-sm" id="pg-next" ${rows.page * rows.pageSize >= rows.total ? 'disabled' : ''}>Next →</button>
+        </div>
+      </div>`;
+    $('#pg-prev').onclick = () => { previewPage--; renderPreviewTab(panel, data, id); };
+    $('#pg-next').onclick = () => { previewPage++; renderPreviewTab(panel, data, id); };
+    $$('input[type=checkbox][data-row]', panel).forEach(cb => cb.onchange = async () => {
+      try {
+        await api(`/api/datasets/${id}/rows/${cb.dataset.row}/exclude`, {
+          method: 'POST', body: { excluded: !cb.checked },
+        });
+        toast(cb.checked ? 'Row included.' : 'Row excluded from dashboards. You can re-enable it.', 'good');
+      } catch (e) { toast(e.message, 'bad'); cb.checked = !cb.checked; }
+    });
+    const ex = $('#toggle-explain');
+    if (ex) ex.onclick = () => openModal(`
+      <h2 id="modal-title">Exclusions are safe & reversible</h2>
+      <p class="small">Flagged rows are never silently dropped. They stay visible here as evidence.</p>
+      <ul class="small" style="color:var(--ink-2);padding-left:18px">
+        <li><strong>Duplicate</strong> - same business key (invoice/payment/contract number) seen before.</li>
+        <li><strong>Missing required</strong> - a required value (amount, date, key) is blank.</li>
+        <li><strong>Invalid</strong> - a date or amount could not be parsed.</li>
+      </ul>
+      <p class="small">You choose what to exclude on the <em>Quality checks</em> tab. Changes work until the dataset is imported; after import you can deactivate the whole dataset instead (undo available).</p>
+      <div class="modal-actions"><button class="btn btn-primary" onclick="document.getElementById('modal-backdrop').hidden=true">Got it</button></div>`);
+  } catch (e) {
+    if (seq !== viewSeq) return;
+    panel.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+}
+
+/* ---- mapping ---- */
+function renderMapTab(panel, data, id) {
+  const editable = canEditData() && data.dataset.status !== 'active';
+  const mapping = data.mapping || {};
+  const fields = data.fields;
+  const headers = data.preview[0] ? Object.keys(data.preview[0].data) : [];
+  panel.innerHTML = `
+    <div class="card">
+      <div class="card-title"><h2>Map columns</h2>
+        ${data.dataset.status === 'active' ? '<span class="badge badge-good">Imported - mapping locked</span>' : ''}</div>
+      <p class="small muted">Tell Decision Layer which column means what. Required fields are marked *. One source column can only be used once.</p>
+      <div class="field" style="max-width:320px">
+        <label for="ds-kind">Dataset type</label>
+        <select id="ds-kind" ${editable ? '' : 'disabled'}>
+          ${['invoices', 'payments', 'contracts'].map(k => `<option value="${k}" ${data.dataset.kind === k ? 'selected' : ''}>${k[0].toUpperCase() + k.slice(1)}</option>`).join('')}
+        </select>
+      </div>
+      <div class="mapping-grid">
+        ${fields.map(f => `
+          <div class="mapping-item ${f.required ? 'required' : ''}">
+            <label for="map-${f.name}">${esc(f.label)}</label>
+            <select id="map-${f.name}" data-field="${f.name}" ${editable ? '' : 'disabled'}>
+              <option value="">— not mapped —</option>
+              ${headers.map(h => `<option value="${esc(h)}" ${mapping[f.name] === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}
+            </select>
+            ${f.sensitive ? '<span class="badge badge-info">masked by role</span>' : ''}
+            ${f.required ? '<span class="badge badge-warn">required</span>' : ''}
+          </div>`).join('')}
+      </div>
+      ${editable ? `<div class="row" style="margin-top:16px">
+        <button class="btn btn-primary" id="save-mapping">Save mapping &amp; run checks →</button>
+        <button class="btn" id="auto-mapping">Re-run auto-mapping</button>
+      </div>` : ''}
+      <div id="map-msg"></div>
+    </div>`;
+
+  if (!editable) return;
+  $('#auto-mapping').onclick = () => {
+    const auto = data.autoSuggestion || {};
+    fields.forEach(f => { const s = $('#map-' + f.name); if (s) s.value = auto[f.name] || ''; });
+    toast('Auto-mapping applied from header names. Review before saving.', 'good');
+  };
+  $('#save-mapping').onclick = async () => {
+    const mapping2 = {};
+    fields.forEach(f => { const s = $('#map-' + f.name); if (s && s.value) mapping2[f.name] = s.value; });
+    try {
+      await api(`/api/datasets/${id}/mapping`, {
+        method: 'PUT', body: { kind: $('#ds-kind').value, mapping: mapping2 },
+      });
+      toast('Mapping saved. Running quality checks…', 'good');
+      state.currentDatasetTab = 'clean';
+      const fresh = await api('/api/datasets/' + id);
+      renderDataset(fresh, id);
+    } catch (e) {
+      $('#map-msg').innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+    }
+  };
+}
+
+/* ---- clean ---- */
+async function renderCleanTab(panel, data, id) {
+  const seq = ++viewSeq;
+  const editable = canEditData() && data.dataset.status !== 'active';
+  panel.innerHTML = `<div class="card"><div class="skeleton" style="height:160px"></div></div>`;
+  let report = data.cleaning;
+  if (!report && data.dataset.status !== 'active' && editable) {
+    try {
+      const r = await api(`/api/datasets/${id}/clean`, { method: 'POST' });
+      if (seq !== viewSeq) return;
+      report = r.report;
+      data.cleaning = report;
+      toast(r.message, report.flaggedRows ? 'warn' : 'good');
+    } catch (e) {
+      if (seq !== viewSeq) return;
+      panel.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+      return;
+    }
+  }
+  if (!report) {
+    panel.innerHTML = `<div class="card"><p class="muted">No quality report yet. Save the column mapping first, then return here.</p></div>`;
+    return;
+  }
+  const by = report.byIssue;
+  const issueLabels = {
+    duplicate: 'Duplicates (same number again)',
+    missing_required: 'Missing required values',
+    invalid_date: 'Invalid dates',
+    invalid_amount: 'Invalid amounts',
+    blank_key: 'Missing key (invoice/payment/contract no)',
+  };
+  const activeIssues = Object.entries(by).filter(([, n]) => n > 0);
+
+  panel.innerHTML = `
+    <div class="card">
+      <div class="card-title"><h2>Quality checks</h2>
+        <button class="btn btn-sm" id="re-run" ${editable ? '' : 'disabled'}>Re-run checks</button></div>
+      <div class="check-summary">
+        <div class="check-item"><span class="n">${num(report.total)}</span><span class="l">Rows scanned</span></div>
+        <div class="check-item ${report.cleanRows === report.total ? 'goodish' : 'warnish'}"><span class="n">${num(report.cleanRows)}</span><span class="l">Fully clean</span></div>
+        <div class="check-item ${report.flaggedRows ? 'warnish' : 'goodish'}"><span class="n">${num(report.flaggedRows)}</span><span class="l">Flagged rows</span></div>
+        <div class="check-item"><span class="n">${esc(report.keyField)}</span><span class="l">Business key (duplicates checked on this)</span></div>
+      </div>
+
+      ${activeIssues.length ? `
+        <h3>Issues found</h3>
+        ${activeIssues.map(([k, n]) => `
+          <label class="issue-check">
+            <input type="checkbox" data-issue="${k}" ${['duplicate', 'blank_key', 'missing_required', 'invalid_date', 'invalid_amount'].includes(k) ? 'checked' : ''} ${editable ? '' : 'disabled'}>
+            <span>${esc(issueLabels[k] || k)} — <strong>${num(n)}</strong> rows</span>
+          </label>`).join('')}
+        ${editable ? `<div class="row" style="margin-top:8px">
+          <button class="btn btn-sm" id="exclude-sel">Exclude selected</button>
+          <button class="btn btn-sm btn-ghost" id="include-all">Include everything flagged</button>
+        </div>` : ''}
+        <p class="small muted" style="margin-top:8px">Rows with missing/invalid required values are <strong>always</strong> held back from import - dashboards only use numbers that parse.</p>
+      ` : `<div class="alert alert-good">All ${num(report.total)} rows passed the checks. 🎉</div>`}
+
+      ${report.samples.length ? `
+        <h3 style="margin-top:16px">Sample flagged rows</h3>
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>Row</th><th>Issues</th><th>Content (first columns)</th></tr></thead>
+          <tbody>${report.samples.map(s => `
+            <tr><td class="muted">${s.rowNo}</td>
+            <td><span class="badge badge-warn">${esc(s.issues.join(', '))}</span></td>
+            <td class="mono small">${esc(Object.entries(s.data).slice(0, 5).map(([k, v]) => `${k}=${v}`).join(' | '))}</td></tr>`).join('')}
+          </tbody></table></div>` : ''}
+
+      <div class="row" style="margin-top:18px">
+        ${data.dataset.status === 'active'
+          ? `<span class="badge badge-good">Already imported</span><a class="btn" href="#/dashboards/finance">View dashboards →</a>`
+          : editable ? `<button class="btn btn-primary" id="do-import">Import ${num(report.total - (report.byIssue.blank_key || 0) - (report.byIssue.missing_required || 0) - (report.byIssue.invalid_date || 0) - (report.byIssue.invalid_amount || 0) - (report.byIssue.duplicate || 0))}+ rows into dashboards →</button>
+            <span class="small muted">Duplicates you excluded are skipped; everything else clean is imported.</span>` : ''}
+      </div>
+      <div id="clean-msg"></div>
+    </div>`;
+
+  $('#re-run').onclick = async () => {
+    try {
+      const r = await api(`/api/datasets/${id}/clean`, { method: 'POST' });
+      data.cleaning = r.report;
+      renderCleanTab(panel, data, id);
+      toast(r.message, r.report.flaggedRows ? 'warn' : 'good');
+    } catch (e) { toast(e.message, 'bad'); }
+  };
+  const sel = () => $$('input[data-issue]:checked', panel).map(c => c.dataset.issue);
+  const exBtn = $('#exclude-sel');
+  if (exBtn) exBtn.onclick = async () => {
+    try {
+      const r = await api(`/api/datasets/${id}/bulk-exclude`, { method: 'POST', body: { issues: sel(), excluded: true } });
+      toast(`${r.changed} rows excluded from dashboards (reversible).`, 'good');
+      const fresh = await api('/api/datasets/' + id);
+      renderDataset(fresh, id);
+    } catch (e) { toast(e.message, 'bad'); }
+  };
+  const inBtn = $('#include-all');
+  if (inBtn) inBtn.onclick = async () => {
+    try {
+      const r = await api(`/api/datasets/${id}/bulk-exclude`, { method: 'POST', body: { issues: [], excluded: false } });
+      toast(`${r.changed} rows included again.`, 'good');
+      const fresh = await api('/api/datasets/' + id);
+      renderDataset(fresh, id);
+    } catch (e) { toast(e.message, 'bad'); }
+  };
+  const imp = $('#do-import');
+  if (imp) imp.onclick = async () => {
+    const ok = await confirmDialog({
+      title: 'Import this dataset?',
+      message: 'Clean rows will start counting in dashboards immediately. You can deactivate the dataset later if needed (undo).',
+      confirmLabel: 'Import now',
+    });
+    if (!ok) return;
+    imp.disabled = true; imp.textContent = 'Importing…';
+    try {
+      const r = await api(`/api/datasets/${id}/import`, { method: 'POST' });
+      toast(r.message, 'good', 6000);
+      const fresh = await api('/api/datasets/' + id);
+      renderDataset(fresh, id);
+    } catch (e) {
+      imp.disabled = false; imp.textContent = 'Import →';
+      $('#clean-msg').innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+    }
+  };
+}
+
+/* ---- manage ---- */
+function renderManageTab(panel, data, id) {
+  const d = data.dataset;
+  const isAdmin = state.user.role === 'admin';
+  const canRows = ['admin', 'analyst'].includes(state.user.role);
+  panel.innerHTML = `
+    <div class="grid grid-2">
+      <div class="card">
+        <h3>Export</h3>
+        <p class="small muted">Exports are role-checked on the server and every export is written to the audit log. Spreadsheet-safe (formula injection blocked).</p>
+        <div class="row">
+          ${canRows ? `<button class="btn btn-sm" data-export="csv">Export CSV</button>
+          <button class="btn btn-sm" data-export="xlsx">Export Excel</button>` :
+          `<span class="small muted">Your role cannot export row-level data.</span>`}
+        </div>
+      </div>
+      <div class="card">
+        <h3>Inclusion in dashboards</h3>
+        <p class="small muted">${d.status === 'active'
+          ? 'This dataset is active - its rows count in every dashboard.'
+          : d.importedRows > 0 ? 'Deactivated: imported rows exist but are kept out of dashboards.' : 'Not imported yet.'}</p>
+        ${d.importedRows > 0 && isAdmin ? `
+          <button class="btn btn-sm ${d.status === 'active' ? '' : 'btn-primary'}" id="toggle-status">
+            ${d.status === 'active' ? 'Deactivate (remove from dashboards)' : 'Activate (include in dashboards)'}
+          </button>
+          <p class="small muted" style="margin-top:6px">Both directions work - this is your undo.</p>` : ''}
+      </div>
+    </div>
+    ${isAdmin ? `
+    <div class="card" style="border-color:#fecaca">
+      <h3 style="color:var(--bad)">Danger zone</h3>
+      <p class="small muted">Deleting removes the dataset, its rows and its imported figures. The deletion itself is recorded in the tamper-evident audit log and cannot be undone.</p>
+      <button class="btn btn-danger btn-sm" id="del-ds">Delete dataset…</button>
+    </div>` : ''}`;
+
+  $$('[data-export]', panel).forEach(b => b.onclick = () => {
+    window.open(`/api/datasets/${id}/export?format=${b.dataset.export}`, '_blank');
+  });
+  const ts = $('#toggle-status', panel);
+  if (ts) ts.onclick = async () => {
+    try {
+      const target = d.status === 'active' ? 'mapped' : 'active';
+      const r = await api(`/api/datasets/${id}/status`, { method: 'POST', body: { status: target } });
+      toast(r.message, 'good', 6000);
+      const fresh = await api('/api/datasets/' + id);
+      renderDataset(fresh, id);
+    } catch (e) { toast(e.message, 'bad'); }
+  };
+  const del = $('#del-ds', panel);
+  if (del) del.onclick = async () => {
+    const ok = await confirmDialog({
+      title: 'Delete this dataset?',
+      danger: true,
+      confirmLabel: 'Delete forever',
+      requireText: d.name,
+      message: 'This removes <strong>all rows</strong> and imported figures for this dataset. It cannot be undone.',
+    });
+    if (!ok) return;
+    try {
+      const r = await api(`/api/datasets/${id}`, { method: 'DELETE', body: { confirm: d.name } });
+      toast(r.message, 'good');
+      location.hash = '#/data';
+    } catch (e) { toast(e.message, 'bad'); }
+  };
+}
+
+/* ============================================================
+   DASHBOARDS
+   ============================================================ */
+const DASH_TITLES = {
+  executive: ['Executive', 'Money in, money out, what needs deciding'],
+  finance: ['Finance', 'Invoices, collections and overdue exposure'],
+  operations: ['Operations', 'Throughput, timeliness and contract coverage'],
+  department: ['Department', 'Your unit, scoped to what you own'],
+  'data-health': ['Data Health', 'Is the data behind these numbers trustworthy?'],
+};
+
+async function viewDashboard(name) {
+  if (!DASH_TITLES[name]) { location.hash = '#/home'; return; }
+  const seq = ++viewSeq;
+  setActiveNav('dash-' + name);
+  const v = $('#view');
+  const [title, sub] = DASH_TITLES[name];
+  v.innerHTML = `
+    <div class="spread no-print">
+      <div><h1>${title}</h1><p class="page-sub">${sub}</p></div>
+      <div class="row">
+        <button class="btn btn-sm" id="print-btn" title="Opens your browser's print dialog - choose Save as PDF">Export PDF</button>
+        ${state.user.role !== 'department' ? `
+          <button class="btn btn-sm" id="exp-csv">Export CSV</button>
+          <button class="btn btn-sm" id="exp-xlsx">Export Excel</button>` : ''}
+      </div>
+    </div>
+    <div id="dash-body"><div class="skeleton" style="height:90px"></div>
+      <div class="skeleton" style="height:120px;margin-top:14px"></div>
+      <div class="skeleton" style="height:240px;margin-top:14px"></div></div>`;
+
+  $('#print-btn').onclick = () => window.print();
+  const f = state.dashFilters[name] || {};
+  const expQ = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
+  const csv = $('#exp-csv'); if (csv) csv.onclick = () => window.open(`/api/dashboards/${name}/export?format=csv${expQ ? '&' + expQ : ''}`, '_blank');
+  const xls = $('#exp-xlsx'); if (xls) xls.onclick = () => window.open(`/api/dashboards/${name}/export?format=xlsx${expQ ? '&' + expQ : ''}`, '_blank');
+
+  try {
+    const [opts, data] = await Promise.all([
+      api('/api/dashboards/options'),
+      api('/api/dashboards/' + name + qs(f)),
+    ]);
+    if (seq !== viewSeq) return;
+    renderDashboard(name, opts, data, f);
+  } catch (e) {
+    if (e.message === 'Signed out.' || seq !== viewSeq) return;
+    const b = $('#dash-body');
+    const html = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>
+      <button class="btn" id="retry">Try again</button>`;
+    if (b) b.innerHTML = html;
+    else toast(e.message, 'bad');
+    const r = $('#retry'); if (r) r.onclick = () => viewDashboard(name);
+  }
+}
+
+function qs(f) {
+  const p = new URLSearchParams(Object.entries(f).filter(([, v]) => v));
+  const s = p.toString();
+  return s ? '?' + s : '';
+}
+
+function renderDashboard(name, opts, data, f) {
+  const body = $('#dash-body');
+  const base = data.baseCurrency || 'NGN';
+
+  if (data.insufficient && !data.kpis.length) {
+    body.innerHTML = `
+      ${filtersHtml(opts, f, name)}
+      <div class="card" style="text-align:center;padding:44px 20px">
+        <div style="font-size:38px">🧭</div>
+        <h2>Nothing to show yet</h2>
+        <p class="muted">${esc(data.message || 'No rows match these filters.')}</p>
+        <div class="row" style="justify-content:center">
+          <a class="btn btn-primary" href="#/data">Add data</a>
+          <button class="btn" id="clear-filters-2">Clear filters</button>
+        </div>
+      </div>`;
+    wireFilters(name, opts, f);
+    const c2 = $('#clear-filters-2'); if (c2) c2.onclick = () => { state.dashFilters[name] = {}; viewDashboard(name); };
+    return;
+  }
+
+  body.innerHTML = `
+    ${filtersHtml(opts, f, name)}
+    ${data.scopeNote ? `<div class="scope-note">🔒 ${esc(data.scopeNote)}</div>` : ''}
+    <div class="kpis section" aria-label="Headline figures">
+      ${data.kpis.map(k => `
+        <div class="kpi ${k.tone || ''}">
+          <div class="kpi-label">${esc(k.label)} <span class="tooltip-term" title="${esc(k.hint || 'Calculated by code from your rows')}">ⓘ</span></div>
+          <div class="kpi-value">${esc(String(k.value))}</div>
+          ${k.hint ? `<div class="kpi-hint">${esc(k.hint)}</div>` : ''}
+        </div>`).join('')}
+    </div>
+
+    ${data.changed && data.changed.available ? `
+      <div class="what-changed no-print">
+        <h3>🔎 What changed &amp; why</h3>
+        <div class="headline">${esc(data.changed.headline || '')}</div>
+        <div class="why">${esc(data.changed.why || '')}</div>
+        <div class="period">Comparing ${fmtDate(data.changed.period.dateFrom)} – ${fmtDate(data.changed.period.dateTo)} (previous ${data.changed.period.days} days) with the selected period. Computed by code from your rows.</div>
+      </div>` : data.changed ? `
+      <div class="what-changed"><h3>🔎 What changed &amp; why</h3><div class="why">${esc(data.changed.message)}</div></div>` : ''}
+
+    ${data.trend && data.trend.length ? `
+      <div class="chart-card section">
+        <div class="card-title"><h2 style="margin:0">Trend by month</h2>
+          <span class="small muted">in ${esc(base)} (converted at sample FX rates)</span></div>
+        <div class="chart-legend">
+          <span><i style="background:#4f46e5"></i>Invoiced</span>
+          <span><i style="background:#10b981"></i>Collected</span>
+        </div>
+        ${trendSvg(data.trend, base)}
+      </div>` : ''}
+
+    ${data.breakdown && data.breakdown.length ? `
+      <div class="card section">
+        <div class="card-title"><h2 style="margin:0">${name === 'finance' ? 'By currency (native amounts)' : 'By business unit'}</h2></div>
+        <div class="table-wrap"><table class="data">
+          <thead><tr>${Object.keys(data.breakdown[0]).map((k, i) => `<th class="${i ? 'num' : ''}">${esc(titleCase(k))}</th>`).join('')}</tr></thead>
+          <tbody>${data.breakdown.map(r => `<tr>${Object.values(r).map((val, i) =>
+            `<td class="${i ? 'num' : ''}">${typeof val === 'number' && kIsMoney(Object.keys(r)[i], base) ? money(val, name === 'finance' && data.breakdown[0].currency ? r.currency : base) : esc(String(val))}</td>`).join('')}</tr>`).join('')}</tbody>
+        </table></div>
+      </div>` : ''}
+
+    ${data.table && data.table.length ? `
+      <div class="card">
+        <div class="card-title"><h2 style="margin:0">${esc(data.tableTitle || 'Details')}</h2>
+          <span class="small muted">Click a row to see the exact source rows (evidence)</span></div>
+        <div class="table-wrap"><table class="data">
+          <thead><tr>${tableHeaders(data.table[0], name)}</tr></thead>
+          <tbody>${data.table.map(r => tableRow(r, name)).join('')}</tbody>
+        </table></div>
+        ${data.table.length >= 25 ? `<p class="small muted" style="margin-top:8px">Showing top ${data.table.length} rows. Use filters to narrow down.</p>` : ''}
+      </div>` : data.name !== 'data-health' ? `
+      <div class="card muted small">No rows match these filters.</div>` : ''}
+
+    ${data.health ? healthTable(data.health) : ''}
+    ${data.conversionNote ? `<p class="conv-note">${esc(data.conversionNote)}</p>` : ''}
+    <p class="conv-note">Every figure on this screen is calculated by code from your imported rows. Estimates, if any ever appear, will be labelled separately from results.</p>`;
+
+  wireFilters(name, opts, f);
+  $$('tr[data-evidence]').forEach(tr => tr.onclick = () => showEvidence(name, tr.dataset.evidence, tr.dataset.kind));
+  $$('.health-ds').forEach(a => a.onclick = (e) => { e.stopPropagation(); });
+}
+
+function titleCase(s) {
+  return String(s).replace(/[_A-Z]/g, m => ' ' + m).replace(/^./, c => c.toUpperCase()).trim();
+}
+function kIsMoney(key, base) {
+  return ['invoiced', 'collected', 'outstanding', 'value'].includes(key);
+}
+
+function filtersHtml(opts, f, name) {
+  return `
+  <div class="filters no-print" role="group" aria-label="Dashboard filters">
+    <div class="field"><label for="f-from">From</label><input type="date" id="f-from" value="${esc(f.dateFrom || '')}"></div>
+    <div class="field"><label for="f-to">To</label><input type="date" id="f-to" value="${esc(f.dateTo || '')}"></div>
+    <div class="field"><label for="f-unit">Business unit</label>
+      <select id="f-unit"><option value="">All units</option>
+        ${opts.units.map(u => `<option ${f.unit === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></div>
+    <div class="field"><label for="f-region">Region</label>
+      <select id="f-region"><option value="">All regions</option>
+        ${opts.regions.map(u => `<option ${f.region === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></div>
+    <div class="field"><label for="f-currency">Currency</label>
+      <select id="f-currency"><option value="">All currencies</option>
+        ${opts.currencies.map(u => `<option ${f.currency === u ? 'selected' : ''}>${esc(u)}</option>`).join('')}</select></div>
+    <button class="btn btn-primary btn-sm" id="f-apply">Apply</button>
+    <button class="btn btn-sm" id="f-reset">Reset</button>
+    ${opts.dateMin ? `<span class="small muted" style="margin-left:auto">Data: ${fmtDate(opts.dateMin)} – ${fmtDate(opts.dateMax)}</span>` : ''}
+  </div>`;
+}
+
+function wireFilters(name, opts, f) {
+  $('#f-apply').onclick = () => {
+    state.dashFilters[name] = {
+      dateFrom: $('#f-from').value, dateTo: $('#f-to').value,
+      unit: $('#f-unit').value, region: $('#f-region').value, currency: $('#f-currency').value,
+    };
+    viewDashboard(name);
+  };
+  $('#f-reset').onclick = () => { state.dashFilters[name] = {}; viewDashboard(name); };
+  // Enter key applies
+  $$('.filters input').forEach(i => i.onkeydown = (e) => { if (e.key === 'Enter') $('#f-apply').click(); });
+}
+
+function tableHeaders(row, name) {
+  const keys = Object.keys(row);
+  const preferred = ['invoice_no', 'customer', 'amount', 'currency', 'issue_date', 'due_date', 'unit',
+    'openAmount', 'openBase', 'isOverdue', 'payment_no', 'paid_date', 'contract_no', 'value',
+    'start_date', 'end_date', 'name', 'kind', 'status', 'rowCount', 'flagged', 'excluded', 'missingRequired', 'duplicates', 'updatedAt'];
+  const ordered = [...preferred.filter(k => keys.includes(k)), ...keys.filter(k => !preferred.includes(k))];
+  return ordered.slice(0, 9).map(k => `<th class="${['amount', 'openAmount', 'openBase', 'value', 'rowCount', 'flagged', 'excluded', 'missingRequired', 'duplicates'].includes(k) ? 'num' : ''}">${esc(titleCase(k))}</th>`).join('');
+}
+
+function tableRow(r, name) {
+  const keys = Object.keys(tableHeadersRowSource(r));
+  const preferred = ['invoice_no', 'customer', 'amount', 'currency', 'issue_date', 'due_date', 'unit',
+    'openAmount', 'openBase', 'isOverdue', 'payment_no', 'paid_date', 'contract_no', 'value',
+    'start_date', 'end_date', 'name', 'kind', 'status', 'rowCount', 'flagged', 'excluded', 'missingRequired', 'duplicates', 'updatedAt'];
+  const ordered = [...preferred.filter(k => keys.includes(k)), ...keys.filter(k => !preferred.includes(k))].slice(0, 9);
+  const kind = r.invoice_no ? 'invoices' : r.payment_no ? 'payments' : r.contract_no ? 'contracts' : null;
+  return `<tr ${kind && r.id ? `data-evidence="${r.id}" data-kind="${kind}" class="clickable"` : ''}>
+    ${ordered.map(k => {
+      let val = r[k];
+      if (val === null || val === undefined || val === '') val = '<span class="empty-cell">—</span>';
+      else if (k === 'isOverdue') val = r.isOverdue ? '<span class="badge badge-bad">overdue</span>' : '<span class="badge badge-good">ok</span>';
+      else if (k === 'status') val = statusBadge(r.status);
+      else if (k === 'updatedAt' || k === 'createdAt') val = fmtDateTime(r[k]);
+      else if (typeof r[k] === 'number' && ['amount', 'openAmount', 'value'].includes(k)) val = money(r[k], r.currency || 'NGN');
+      else if (typeof r[k] === 'number' && k === 'openBase') val = money(r[k], 'NGN');
+      else if (typeof r[k] === 'number' && ['rowCount', 'flagged', 'excluded', 'missingRequired', 'duplicates'].includes(k)) val = num(r[k]);
+      else if (k === 'kind') val = esc(titleCase(r[k]));
+      else val = esc(String(val));
+      const numCol = ['amount', 'openAmount', 'openBase', 'value', 'rowCount', 'flagged', 'excluded', 'missingRequired', 'duplicates'].includes(k);
+      return `<td class="${numCol ? 'num' : ''}">${val}</td>`;
+    }).join('')}
+  </tr>`;
+}
+function tableHeadersRowSource(r) { return r; }
+
+function trendSvg(trend, base) {
+  const W = 720, H = 240, padL = 64, padR = 12, padT = 14, padB = 40;
+  const max = Math.max(...trend.flatMap(t => [t.invoiced, t.collected]), 1);
+  const nice = niceMax(max);
+  const iw = W - padL - padR, ih = H - padT - padB;
+  const bw = Math.min(30, (iw / trend.length) * 0.38);
+  const x = (i) => padL + (iw / trend.length) * (i + 0.5);
+  const y = (v) => padT + ih - (v / nice) * ih;
+  const ticks = 4;
+  let grid = '', labels = '';
+  for (let t = 0; t <= ticks; t++) {
+    const val = (nice / ticks) * t;
+    const yy = y(val);
+    grid += `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="#e2e8f0" stroke-dasharray="${t ? '3 4' : ''}"/>`;
+    labels += `<text x="${padL - 7}" y="${yy + 4}" text-anchor="end" font-size="10" fill="#64748b">${shortNum(val)}</text>`;
+  }
+  let bars = '', xlab = '';
+  trend.forEach((t, i) => {
+    const cx = x(i);
+    const hInv = ih - (y(t.invoiced) - padT);
+    const hCol = ih - (y(t.collected) - padT);
+    bars += `<rect x="${cx - bw - 1}" y="${y(t.invoiced)}" width="${bw}" height="${Math.max(hInv, 0)}" fill="#4f46e5" rx="2"><title>${t.month}: invoiced ${money(t.invoiced, base)}</title></rect>`;
+    bars += `<rect x="${cx + 1}" y="${y(t.collected)}" width="${bw}" height="${Math.max(hCol, 0)}" fill="#10b981" rx="2"><title>${t.month}: collected ${money(t.collected, base)}</title></rect>`;
+    if (trend.length <= 16 || i % Math.ceil(trend.length / 12) === 0) {
+      xlab += `<text x="${cx}" y="${H - 14}" text-anchor="middle" font-size="10" fill="#64748b">${t.month.slice(2)}</text>`;
+    }
+  });
+  return `<svg class="trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="Monthly invoiced versus collected bar chart">
+    ${grid}${labels}${bars}${xlab}
+    <text x="${padL}" y="10" font-size="10" fill="#64748b">${esc(base)}</text>
+  </svg>`;
+}
+function niceMax(v) {
+  const mag = Math.pow(10, Math.floor(Math.log10(v)));
+  return Math.ceil(v / mag * 2) / 2 * mag;
+}
+function shortNum(v) {
+  if (v >= 1e9) return (v / 1e9).toFixed(1) + 'B';
+  if (v >= 1e6) return (v / 1e6).toFixed(1) + 'M';
+  if (v >= 1e3) return (v / 1e3).toFixed(1) + 'K';
+  return String(Math.round(v));
+}
+
+function healthTable(h) {
+  if (!h.datasets.length) return '';
+  return `
+    <div class="card">
+      <div class="card-title"><h2 style="margin:0">Datasets behind these numbers</h2>
+        <span class="small muted">Health score ${h.score}/100</span></div>
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>Dataset</th><th>Type</th><th>Status</th><th class="num">Rows</th><th class="num">Imported</th>
+          <th class="num">Duplicates</th><th class="num">Missing</th><th class="num">Excluded</th><th>Updated</th></tr></thead>
+        <tbody>${h.datasets.map(d => `
+          <tr class="clickable" onclick="location.hash='#/data/${d.id}'">
+            <td><strong>${esc(d.name)}</strong> ${d.isSample ? '<span class="badge badge-sample">sample</span>' : ''}</td>
+            <td>${esc(titleCase(d.kind))}</td>
+            <td>${statusBadge(d.status)}</td>
+            <td class="num">${num(d.rowCount)}</td>
+            <td class="num">${num(d.importedRows)}</td>
+            <td class="num">${d.duplicates ? `<span class="row-flag">${num(d.duplicates)}</span>` : '0'}</td>
+            <td class="num">${d.missingRequired ? `<span class="row-flag">${num(d.missingRequired)}</span>` : '0'}</td>
+            <td class="num">${num(d.excluded)}</td>
+            <td class="small muted">${fmtDateTime(d.updatedAt)}</td>
+          </tr>`).join('')}</tbody>
+      </table></div>
+    </div>`;
+}
+
+async function showEvidence(dashName, entityId, kind) {
+  try {
+    const ev = await api(`/api/dashboards/${dashName}/evidence/${entityId}`);
+    const row = ev.row;
+    const raw = ev.rawRow;
+    openModal(`
+      <h2 id="modal-title">Evidence - source of this figure</h2>
+      <p class="small muted">${esc(ev.note)}</p>
+      <div class="grid grid-2" style="margin-bottom:12px">
+        <div class="card" style="box-shadow:none">
+          <h3>Dashboard row</h3>
+          <table class="data" style="font-size:13px">${Object.entries(row).filter(([k]) => !['company_id', 'dataset_id', 'raw_row_id', 'created_at'].includes(k))
+            .map(([k, v]) => `<tr><td class="muted">${esc(titleCase(k))}</td><td>${v === null || v === '' ? '—' : esc(typeof v === 'number' && ['amount', 'value'].includes(k) ? money(v, row.currency) : String(v))}</td></tr>`).join('')}</table>
+        </div>
+        <div class="card" style="box-shadow:none">
+          <h3>Uploaded row ${raw ? '#' + raw.rowNo : ''} ${raw && raw.excluded ? '<span class="badge badge-warn">excluded</span>' : ''}</h3>
+          ${raw ? `<table class="data" style="font-size:13px">${Object.entries(raw.data).map(([k, v]) =>
+            `<tr><td class="muted">${esc(k)}</td><td class="mono">${v === '' || v == null ? '—' : esc(String(v))}</td></tr>`).join('')}</table>
+            ${raw.flags ? `<p class="small" style="color:var(--warn)">Flags: ${esc(raw.flags.issues.join(', '))}</p>` : ''}`
+            : '<p class="small muted">Original row no longer stored (deleted dataset).</p>'}
+        </div>
+      </div>
+      ${ev.dataset ? `<p class="small muted">From dataset <strong>${esc(ev.dataset.name)}</strong> <span class="mono">${esc(ev.dataset.filename)}</span>${ev.dataset.is_sample ? ' · <span class="badge badge-sample">sample</span>' : ''}</p>` : ''}
+      <div class="modal-actions">
+        <a class="btn" href="#/data/${ev.dataset ? ev.dataset.id : ''}" onclick="document.getElementById('modal-backdrop').hidden=true">Open dataset</a>
+        <button class="btn btn-primary" onclick="document.getElementById('modal-backdrop').hidden=true">Close</button>
+      </div>`, { wide: true });
+  } catch (e) { toast(e.message, 'bad'); }
+}
+
+/* ============================================================
+   PROFILE & SECURITY
+   ============================================================ */
+async function viewProfile() {
+  const seq = ++viewSeq;
+  setActiveNav('profile');
+  const v = $('#view');
+  v.innerHTML = `<h1>Profile &amp; security</h1><p class="page-sub">Your account, two-factor authentication and active sessions.</p>
+    <div class="skeleton" style="height:200px"></div>`;
+  try {
+    const me = await api('/api/auth/me');
+    if (seq !== viewSeq) return;
+    const u = me.user;
+    v.innerHTML = `
+      <div class="grid grid-2">
+        <div class="card">
+          <h2>Account</h2>
+          <table class="data" style="font-size:14px">
+            <tr><td class="muted">Name</td><td>${esc(u.name)}</td></tr>
+            <tr><td class="muted">Email</td><td>${esc(u.email)}</td></tr>
+            <tr><td class="muted">Role</td><td>${roleLabel(u.role)}${u.businessUnit ? ' · ' + esc(u.businessUnit) : ''}</td></tr>
+            <tr><td class="muted">Company</td><td>${esc(u.companyName)} ${u.companyIsSample ? '<span class="badge badge-sample">sample</span>' : ''}</td></tr>
+          </table>
+          <div class="alert alert-info small" style="margin-top:12px">
+            Access is enforced on the server: your role and business unit are checked on every request, and each company's data is fully isolated.
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Password</h2>
+          <form id="pw-form">
+            <div class="field"><label for="pw-cur">Current password</label>
+              <input id="pw-cur" type="password" required autocomplete="current-password"></div>
+            <div class="field"><label for="pw-new">New password</label>
+              <input id="pw-new" type="password" required autocomplete="new-password">
+              <div class="field-hint">10+ characters, upper &amp; lower, number, symbol.</div></div>
+            <div class="field"><label for="pw-new2">Repeat new password</label>
+              <input id="pw-new2" type="password" required autocomplete="new-password"></div>
+            <button class="btn btn-primary" type="submit">Update password</button>
+            <div id="pw-msg" style="margin-top:10px"></div>
+          </form>
+        </div>
+
+        <div class="card">
+          <h2>Two-factor authentication ${u.mfaEnabled ? '<span class="badge badge-good">on</span>' : '<span class="badge badge-warn">off</span>'}</h2>
+          <p class="small muted">Adds a 6-digit code step at sign-in using any authenticator app (TOTP). Recommended for everyone.</p>
+          <div id="mfa-area">
+            ${u.mfaEnabled
+              ? `<button class="btn btn-sm" id="mfa-off">Turn off two-factor</button>`
+              : `<button class="btn btn-primary btn-sm" id="mfa-on">Turn on two-factor</button>`}
+          </div>
+        </div>
+
+        <div class="card">
+          <h2>Sessions</h2>
+          <p class="small muted">Idle timeout ${Math.round(me.session.idleTimeoutSeconds / 60)} minutes. Absolute session limit 12 hours.</p>
+          <ul class="small" style="padding-left:18px;color:var(--ink-2)">
+            ${me.sessions.map(s => `<li>${fmtDateTime(s.lastSeen)} · ${esc(s.ip || 'local')} · <span class="mono">${esc((s.agent || '').slice(0, 40))}</span></li>`).join('')}
+          </ul>
+          <button class="btn btn-sm" id="revoke-others">Sign out all other sessions</button>
+        </div>
+      </div>`;
+
+    $('#pw-form').onsubmit = async (e) => {
+      e.preventDefault();
+      const msg = $('#pw-msg');
+      if ($('#pw-new').value !== $('#pw-new2').value) {
+        msg.innerHTML = `<div class="field-error">Passwords don't match.</div>`; return;
+      }
+      try {
+        const r = await api('/api/auth/password/change', {
+          method: 'POST',
+          body: { currentPassword: $('#pw-cur').value, newPassword: $('#pw-new').value },
+        });
+        msg.innerHTML = `<div class="alert alert-good" role="status">${esc(r.message)}</div>`;
+        e.target.reset();
+      } catch (err) { msg.innerHTML = `<div class="field-error">${esc(err.message)}</div>`; }
+    };
+
+    const on = $('#mfa-on');
+    if (on) on.onclick = async () => {
+      try {
+        const r = await api('/api/auth/mfa/start', { method: 'POST' });
+        openModal(`
+          <h2 id="modal-title">Set up two-factor</h2>
+          <ol class="small" style="color:var(--ink-2);padding-left:18px">
+            <li>Open your authenticator app (Google Authenticator, Authy, 1Password…)</li>
+            <li>Scan this QR code, or enter the key manually</li>
+            <li>Type the 6-digit code it shows</li>
+          </ol>
+          ${r.qrDataUrl ? `<div style="text-align:center;margin:12px 0"><img src="${r.qrDataUrl}" alt="QR code for authenticator setup" width="190" height="190"></div>` : ''}
+          <p class="mono small" style="word-break:break-all;background:var(--surface-2);padding:8px;border-radius:6px">${esc(r.otpauth)}</p>
+          <div class="field"><label for="mfa-code-in">Authentication code</label>
+            <input id="mfa-code-in" inputmode="numeric" maxlength="8" placeholder="123456"></div>
+          <div id="mfa-msg"></div>
+          <div class="modal-actions">
+            <button class="btn" onclick="document.getElementById('modal-backdrop').hidden=true">Cancel</button>
+            <button class="btn btn-primary" id="mfa-confirm">Confirm &amp; enable</button>
+          </div>`);
+        $('#mfa-confirm').onclick = async () => {
+          try {
+            await api('/api/auth/mfa/confirm', { method: 'POST', body: { code: $('#mfa-code-in').value } });
+            closeModal(); toast('Two-factor authentication is on. 🎉', 'good'); viewProfile();
+          } catch (err) { $('#mfa-msg').innerHTML = `<div class="field-error">${esc(err.message)}</div>`; }
+        };
+      } catch (err) { toast(err.message, 'bad'); }
+    };
+    const off = $('#mfa-off');
+    if (off) off.onclick = async () => {
+      const ok = await confirmDialog({
+        title: 'Turn off two-factor?',
+        message: 'Your account will only need a password at sign-in. Not recommended.',
+        confirmLabel: 'Turn it off', danger: true,
+      });
+      if (!ok) return;
+      await api('/api/auth/mfa/disable', { method: 'POST' });
+      toast('Two-factor turned off.', 'warn'); viewProfile();
+    };
+    $('#revoke-others').onclick = async () => {
+      const r = await api('/api/auth/sessions/revoke-others', { method: 'POST' });
+      toast(r.message, 'good'); viewProfile();
+    };
+  } catch (e) {
+    if (e.message === 'Signed out.' || seq !== viewSeq) return;
+    v.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+}
+
+/* ============================================================
+   PHASE PLACEHOLDERS (honest - no invented numbers)
+   ============================================================ */
+function placeholder(title, phase, text, emoji) {
+  setActiveNav(title.toLowerCase());
+  $('#view').innerHTML = `
+    <div class="placeholder-page">
+      <div class="big" aria-hidden="true">${emoji}</div>
+      <span class="badge badge-info">Phase ${phase}</span>
+      <h2>${esc(title)} - coming in Phase ${phase}</h2>
+      <p>${esc(text)}</p>
+      <div class="row" style="justify-content:center">
+        <a class="btn btn-primary" href="#/home">Back to Home</a>
+        <a class="btn" href="#/dashboards/executive">Explore Phase 1 dashboards</a>
+      </div>
+      <p class="small muted" style="margin-top:18px">Phase 1 (live now): secure login, roles, data isolation, audit log, upload, cleaning, first dashboards.</p>
+    </div>`;
+}
+
+/* ============================================================
+   ADMIN
+   ============================================================ */
+async function viewAdminUsers() {
+  if (state.user.role !== 'admin') { location.hash = '#/home'; return; }
+  const seq = ++viewSeq;
+  setActiveNav('admin');
+  const v = $('#view');
+  v.innerHTML = `<h1>Users &amp; roles</h1><p class="page-sub">Role-based access down to business unit - enforced on the server.</p>
+    <div class="skeleton" style="height:240px"></div>`;
+  try {
+    const data = await api('/api/admin/users');
+    if (seq !== viewSeq) return;
+    v.innerHTML = `
+      <div class="spread">
+        <div><h1>Users &amp; roles</h1><p class="page-sub">Role-based access down to business unit - enforced on the server. Every change is written to the audit log.</p></div>
+        <button class="btn btn-primary" id="add-user">+ Add user</button>
+      </div>
+      <div class="card">
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>Name</th><th>Email</th><th>Role</th><th>Business unit</th><th>Status</th><th>2FA</th><th>Last sign-in</th><th></th></tr></thead>
+          <tbody>${data.users.map(u => `
+            <tr>
+              <td><strong>${esc(u.name)}</strong></td>
+              <td>${esc(u.email)}</td>
+              <td><span class="chip">${esc(u.roleLabel)}</span></td>
+              <td>${u.businessUnit ? esc(u.businessUnit) : '<span class="muted">all units</span>'}</td>
+              <td>${u.status === 'active' ? '<span class="badge badge-good">active</span>' : '<span class="badge badge-bad">disabled</span>'}</td>
+              <td>${u.mfaEnabled ? '<span class="badge badge-good">on</span>' : '<span class="badge badge-warn">off</span>'}</td>
+              <td class="small muted">${u.lastLoginAt ? fmtDateTime(u.lastLoginAt) : 'never'}</td>
+              <td><button class="btn btn-sm" data-edit="${u.id}">Edit</button></td>
+            </tr>`).join('')}</tbody>
+        </table></div>
+      </div>`;
+
+    $('#add-user').onclick = () => userModal(data, null);
+    $$('[data-edit]').forEach(b => b.onclick = () => {
+      const u = data.users.find(x => x.id === Number(b.dataset.edit));
+      userModal(data, u);
+    });
+  } catch (e) { if (seq === viewSeq) v.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+}
+
+function userModal(data, u) {
+  const isNew = !u;
+  const m = openModal(`
+    <h2 id="modal-title">${isNew ? 'Add user' : 'Edit ' + esc(u.name)}</h2>
+    <div class="form-row">
+      <div class="field"><label for="u-name">Full name</label>
+        <input id="u-name" type="text" value="${esc(u ? u.name : '')}" ${isNew ? '' : ''}></div>
+      <div class="field"><label for="u-email">Email</label>
+        <input id="u-email" type="email" value="${esc(u ? u.email : '')}" ${isNew ? '' : 'disabled'}></div>
+    </div>
+    <div class="form-row">
+      <div class="field"><label for="u-role">Role</label>
+        <select id="u-role">${data.roles.map(r => `<option value="${r.id}" ${u && u.role === r.id ? 'selected' : ''}>${esc(r.label)}</option>`).join('')}</select></div>
+      <div class="field" id="u-unit-field" ${u && u.role === 'department' && u.businessUnit ? '' : 'hidden'}>
+        <label for="u-unit">Business unit</label>
+        <input id="u-unit" type="text" list="unit-list" value="${esc(u && u.businessUnit ? u.businessUnit : '')}" placeholder="e.g. Lagos Operations">
+        <datalist id="unit-list"><option>Lagos Operations</option><option>Abuja HQ</option><option>Port Harcourt Depot</option></datalist>
+      </div>
+    </div>
+    ${isNew ? '' : `<div class="field"><label for="u-status">Status</label>
+      <select id="u-status"><option value="active" ${u.status === 'active' ? 'selected' : ''}>Active</option>
+      <option value="disabled" ${u.status === 'disabled' ? 'selected' : ''}>Disabled (blocks all access)</option></select></div>`}
+    <div class="field"><label for="u-pw">${isNew ? 'Password (leave blank to generate a one-time password)' : 'Reset password (leave blank to keep current)'}</label>
+      <input id="u-pw" type="text" autocomplete="new-password" placeholder="${isNew ? 'auto-generated' : 'unchanged'}">
+      <div class="field-hint">10+ characters, upper &amp; lower, number, symbol. Resetting signs the user out everywhere.</div></div>
+    <div id="u-msg"></div>
+    <div class="modal-actions">
+      <button class="btn" id="u-cancel">Cancel</button>
+      <button class="btn btn-primary" id="u-save">${isNew ? 'Create user' : 'Save changes'}</button>
+    </div>`);
+  $('#u-role', m).onchange = () => {
+    $('#u-unit-field', m).hidden = $('#u-role', m).value !== 'department';
+  };
+  $('#u-cancel', m).onclick = closeModal;
+  $('#u-save', m).onclick = async () => {
+    const body = {
+      name: $('#u-name', m).value.trim(),
+      role: $('#u-role', m).value,
+      businessUnit: $('#u-unit', m) ? $('#u-unit', m).value.trim() : undefined,
+      password: $('#u-pw', m).value || undefined,
+    };
+    if (isNew) body.email = $('#u-email', m).value.trim();
+    else body.status = $('#u-status', m).value;
+    try {
+      const r = isNew
+        ? await api('/api/admin/users', { method: 'POST', body })
+        : await api('/api/admin/users/' + u.id, { method: 'PUT', body });
+      closeModal();
+      if (r.temporaryPassword) {
+        openModal(`<h2 id="modal-title">User created</h2>
+          <div class="alert alert-warn">Share this one-time password securely. It is shown only once; the user must change it at first sign-in.</div>
+          <p class="mono" style="font-size:18px;background:var(--surface-2);padding:12px;border-radius:8px;user-select:all">${esc(r.temporaryPassword)}</p>
+          <div class="modal-actions"><button class="btn btn-primary" onclick="document.getElementById('modal-backdrop').hidden=true">Done</button></div>`);
+      } else toast(r.message || 'Saved.', 'good');
+      viewAdminUsers();
+    } catch (e) {
+      $('#u-msg', m).innerHTML = `<div class="field-error">${esc(e.message)}</div>`;
+    }
+  };
+}
+
+async function viewAdminMetrics() {
+  if (state.user.role !== 'admin') { location.hash = '#/home'; return; }
+  const seq = ++viewSeq;
+  setActiveNav('admin');
+  const v = $('#view');
+  v.innerHTML = `<h1>Metric definitions</h1><p class="page-sub">One definition per metric - the whole company uses the same meaning.</p><div class="skeleton" style="height:200px"></div>`;
+  try {
+    const data = await api('/api/admin/metrics');
+    if (seq !== viewSeq) return;
+    v.innerHTML = `
+      <div class="spread">
+        <div><h1>Metric definitions</h1><p class="page-sub">One clear definition per metric. Dashboards calculate from code; these definitions document what each figure means.</p></div>
+        <button class="btn btn-primary" id="add-metric">+ Define metric</button>
+      </div>
+      <div class="grid grid-2">
+        ${data.metrics.length ? data.metrics.map(m => `
+          <div class="card">
+            <div class="card-title"><h3 style="margin:0">${esc(m.name)}</h3>
+              <span class="row">
+                <button class="btn btn-sm" data-edit="${m.id}">Edit</button>
+                <button class="btn btn-sm btn-ghost" data-del="${m.id}" data-name="${esc(m.name)}">Delete</button>
+              </span></div>
+            <p class="small" style="color:var(--ink-2)">${esc(m.description)}</p>
+            <p class="small"><strong>How it's calculated:</strong> <span class="mono">${esc(m.formulaNote)}</span></p>
+            <p class="small muted">Owner: ${esc(m.owner || '—')} · updated ${fmtDateTime(m.updatedAt)}</p>
+          </div>`).join('') : `<div class="card muted">No metric definitions yet. Create the first one.</div>`}
+      </div>`;
+    $('#add-metric').onclick = () => metricModal(null);
+    $$('[data-edit]').forEach(b => b.onclick = () => metricModal(data.metrics.find(m => m.id === Number(b.dataset.edit))));
+    $$('[data-del]').forEach(b => b.onclick = async () => {
+      const ok = await confirmDialog({
+        title: 'Delete definition?', danger: true, confirmLabel: 'Delete',
+        message: `Remove the shared definition of <strong>${esc(b.dataset.name)}</strong>? Dashboards keep working; the documentation is lost.`,
+      });
+      if (!ok) return;
+      await api('/api/admin/metrics/' + b.dataset.del, { method: 'DELETE' });
+      toast('Definition removed.', 'good'); viewAdminMetrics();
+    });
+  } catch (e) { if (seq === viewSeq) v.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+}
+
+function metricModal(m) {
+  const isNew = !m;
+  const mm = openModal(`
+    <h2 id="modal-title">${isNew ? 'Define a metric' : 'Edit ' + esc(m.name)}</h2>
+    <div class="field"><label for="m-name">Metric name</label>
+      <input id="m-name" type="text" value="${esc(m ? m.name : '')}" placeholder="e.g. Outstanding">
+      <div class="field-hint">One definition per metric - duplicates are rejected.</div></div>
+    <div class="field"><label for="m-desc">What it means (plain language)</label>
+      <textarea id="m-desc">${esc(m ? m.description : '')}</textarea></div>
+    <div class="field"><label for="m-formula">How it is calculated</label>
+      <textarea id="m-formula" class="mono">${esc(m ? m.formulaNote : '')}</textarea>
+      <div class="field-hint">Formulas are executed by code, never by a model.</div></div>
+    <div class="field"><label for="m-owner">Owner (team)</label>
+      <input id="m-owner" type="text" value="${esc(m && m.owner ? m.owner : '')}"></div>
+    <div id="m-msg"></div>
+    <div class="modal-actions">
+      <button class="btn" onclick="document.getElementById('modal-backdrop').hidden=true">Cancel</button>
+      <button class="btn btn-primary" id="m-save">${isNew ? 'Create' : 'Save'}</button>
+    </div>`);
+  $('#m-save', mm).onclick = async () => {
+    const body = {
+      name: $('#m-name', mm).value, description: $('#m-desc', mm).value,
+      formulaNote: $('#m-formula', mm).value, owner: $('#m-owner', mm).value,
+    };
+    try {
+      if (isNew) await api('/api/admin/metrics', { method: 'POST', body });
+      else await api('/api/admin/metrics/' + m.id, { method: 'PUT', body });
+      closeModal(); toast('Saved.', 'good'); viewAdminMetrics();
+    } catch (e) { $('#m-msg', mm).innerHTML = `<div class="field-error">${esc(e.message)}</div>`; }
+  };
+}
+
+async function viewAdminAudit() {
+  if (state.user.role !== 'admin') { location.hash = '#/home'; return; }
+  const seq = ++viewSeq;
+  setActiveNav('admin');
+  const v = $('#view');
+  v.innerHTML = `<h1>Audit log</h1><p class="page-sub">Tamper-evident record of logins, views, exports and changes.</p><div class="skeleton" style="height:240px"></div>`;
+  try {
+    const data = await api('/api/admin/audit?limit=150');
+    if (seq !== viewSeq) return;
+    v.innerHTML = `
+      <div class="spread">
+        <div><h1>Audit log</h1><p class="page-sub">Every entry is hash-chained. Altering or deleting any past entry breaks verification.</p></div>
+        <button class="btn btn-primary" id="verify-chain">Verify chain integrity</button>
+      </div>
+      <div id="verify-result"></div>
+      <div class="card">
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>When</th><th>User</th><th>Action</th><th>Entity</th><th>Detail</th></tr></thead>
+          <tbody>${data.rows.map(r => `
+            <tr>
+              <td class="small muted">${fmtDateTime(r.ts)}</td>
+              <td class="small">${r.user_name ? esc(r.user_name) : '<span class="muted">system</span>'}<br><span class="muted">${esc(r.user_email || '')}</span></td>
+              <td><span class="chip">${esc(r.action)}</span></td>
+              <td class="small muted">${esc(r.entity_type || '')} ${r.entity_id ? '#' + esc(r.entity_id) : ''}</td>
+              <td><div class="audit-detail" title="${esc(JSON.stringify(r.detail))}">${esc(JSON.stringify(r.detail))}</div></td>
+            </tr>`).join('')}</tbody>
+        </table></div>
+        <p class="small muted" style="margin-top:10px">Showing latest ${data.rows.length} of ${num(data.total)} entries for your company.</p>
+      </div>`;
+    $('#verify-chain').onclick = async () => {
+      const btn = $('#verify-chain');
+      btn.disabled = true; btn.textContent = 'Verifying…';
+      try {
+        const r = await api('/api/admin/audit/verify', { method: 'POST', body: {} });
+        $('#verify-result').innerHTML = `
+          <div class="alert ${r.ok ? 'alert-good' : 'alert-error'}" role="status">
+            <strong class="${r.ok ? 'chain-ok' : 'chain-bad'}">${r.ok ? '✓ CHAIN INTACT' : '✗ TAMPER DETECTED'}</strong> - ${esc(r.message)}
+          </div>`;
+      } catch (e) { toast(e.message, 'bad'); }
+      btn.disabled = false; btn.textContent = 'Verify chain integrity';
+    };
+  } catch (e) { if (seq === viewSeq) v.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+}
+
+async function viewAdminSecurity() {
+  if (state.user.role !== 'admin') { location.hash = '#/home'; return; }
+  const seq = ++viewSeq;
+  setActiveNav('admin');
+  const v = $('#view');
+  v.innerHTML = `<h1>Security &amp; settings</h1><div class="skeleton" style="height:240px"></div>`;
+  try {
+    const [sec, fx, backups] = await Promise.all([
+      api('/api/admin/security'), api('/api/admin/fx'), api('/api/admin/backups'),
+    ]);
+    if (seq !== viewSeq) return;
+    v.innerHTML = `
+      <h1>Security &amp; settings</h1>
+      <p class="page-sub">Company-level controls. Secrets never reach the browser.</p>
+      <div class="grid grid-2">
+        <div class="card">
+          <h3>Session &amp; login</h3>
+          <table class="data" style="font-size:13.5px">
+            <tr><td class="muted">Idle timeout</td><td>${Math.round(sec.sessionIdleTimeoutSeconds / 60)} minutes</td></tr>
+            <tr><td class="muted">Absolute session limit</td><td>${Math.round(sec.sessionAbsoluteTimeoutSeconds / 3600)} hours</td></tr>
+            <tr><td class="muted">Login attempt limit</td><td>${sec.maxLoginAttempts} per ${Math.round(sec.loginLockoutSeconds / 60)} minutes (email &amp; IP)</td></tr>
+            <tr><td class="muted">Password policy</td><td>${esc(sec.passwordPolicy)}</td></tr>
+            <tr><td class="muted">Multi-factor</td><td>${esc(sec.mfa)}</td></tr>
+          </table>
+        </div>
+        <div class="card">
+          <h3>Protection posture</h3>
+          <ul class="small" style="color:var(--ink-2);padding-left:18px;line-height:1.9">
+            <li>${esc(sec.encryption)}</li>
+            <li>${esc(sec.training)}</li>
+            <li>Uploaded files validated (type, size, row count); text treated as data only.</li>
+            <li>Exports restricted by role; every export is audited.</li>
+            <li>Backups: VACUUM INTO snapshots; restore tested via <span class="code-inline">npm run restore-test</span>.</li>
+          </ul>
+        </div>
+
+        <div class="card">
+          <h3>Data retention</h3>
+          <p class="small muted">Deleted data is deleted. This setting documents how long imported rows are kept.</p>
+          <div class="row">
+            <div class="field" style="margin:0"><label for="ret-days">Retention (days)</label>
+              <input id="ret-days" type="number" min="30" value="${esc(sec.retentionDays)}" style="width:130px"></div>
+            <button class="btn btn-primary btn-sm" id="save-ret" style="margin-top:22px">Save</button>
+          </div>
+        </div>
+
+        <div class="card">
+          <h3>Backups</h3>
+          <p class="small muted">Create an encrypted-volume snapshot of the database now.</p>
+          <button class="btn btn-sm" id="do-backup">Create backup</button>
+          <div style="margin-top:10px">
+            ${backups.backups.length ? `<ul class="small mono" style="padding-left:18px">${backups.backups.slice(0, 5).map(b =>
+              `<li>${esc(b.filename)} · ${(b.sizeBytes / 1024).toFixed(0)} KB · ${fmtDateTime(b.createdAt)}</li>`).join('')}</ul>`
+              : '<span class="small muted">No backups yet.</span>'}
+          </div>
+        </div>
+
+        <div class="card" style="grid-column:1/-1">
+          <div class="card-title"><h3 style="margin:0">FX rates <span class="badge badge-sample">sample reference data</span></h3>
+            <span class="small muted">Base: ${esc(fx.base)} · used only to add multi-currency totals</span></div>
+          <div class="table-wrap"><table class="data">
+            <thead><tr><th>Currency</th><th>Rate to ${esc(fx.base)}</th><th>As of</th><th></th></tr></thead>
+            <tbody>${fx.rates.map(r => `
+              <tr>
+                <td><strong>${esc(r.currency)}</strong></td>
+                <td><input data-ccy="${esc(r.currency)}" data-kind="rate" type="number" step="0.01" value="${r.rate_to_base}" style="width:130px;min-height:34px"></td>
+                <td><input data-ccy="${esc(r.currency)}" data-kind="asOf" type="date" value="${esc(r.as_of)}" style="width:150px;min-height:34px"></td>
+                <td><button class="btn btn-sm" data-fx="${esc(r.currency)}">Update</button></td>
+              </tr>`).join('')}</tbody>
+          </table></div>
+          <p class="small muted" style="margin-top:8px">These are SAMPLE rates with a date - not market quotes. Conversions on dashboards always show this note.</p>
+        </div>
+      </div>`;
+
+    $('#save-ret').onclick = async () => {
+      try {
+        const r = await api('/api/admin/security', { method: 'PUT', body: { retentionDays: $('#ret-days').value } });
+        toast(r.message, 'good');
+      } catch (e) { toast(e.message, 'bad'); }
+    };
+    $('#do-backup').onclick = async () => {
+      try {
+        const r = await api('/api/admin/backups', { method: 'POST', body: {} });
+        toast(r.message, 'good', 7000); viewAdminSecurity();
+      } catch (e) { toast(e.message, 'bad'); }
+    };
+    $$('[data-fx]').forEach(b => b.onclick = async () => {
+      const ccy = b.dataset.fx;
+      const rate = $(`input[data-ccy="${ccy}"][data-kind="rate"]`).value;
+      const asOf = $(`input[data-ccy="${ccy}"][data-kind="asOf"]`).value;
+      try {
+        const r = await api('/api/admin/fx/' + ccy, { method: 'PUT', body: { rate: Number(rate), asOf } });
+        toast(r.message, 'good');
+      } catch (e) { toast(e.message, 'bad'); }
+    });
+  } catch (e) { if (seq === viewSeq) v.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+}
+
+/* ============================================================
+   SEARCH
+   ============================================================ */
+function openSearch() {
+  $('#search-overlay').hidden = false;
+  $('#search-input').value = '';
+  $('#search-results').innerHTML = `<div class="search-hint">Type at least 2 characters. Try “dashboard”, “upload”, a dataset name…</div>`;
+  $('#search-input').focus();
+}
+function closeSearch() { $('#search-overlay').hidden = true; }
+
+let searchTimer = null;
+function wireSearch() {
+  $('#search-trigger').onclick = openSearch;
+  $('#search-close').onclick = closeSearch;
+  $('#search-overlay').onclick = (e) => { if (e.target.id === 'search-overlay') closeSearch(); };
+  $('#search-input').oninput = () => {
+    clearTimeout(searchTimer);
+    const q = $('#search-input').value.trim();
+    if (q.length < 2) {
+      $('#search-results').innerHTML = `<div class="search-hint">Type at least 2 characters.</div>`;
+      return;
+    }
+    searchTimer = setTimeout(async () => {
+      try {
+        const r = await api('/api/search?q=' + encodeURIComponent(q));
+        $('#search-results').innerHTML = r.results.length
+          ? r.results.map((x, i) => `<button class="search-item" data-i="${i}" role="option">
+              <strong>${esc(x.title)}</strong><span>${esc(x.subtitle || x.type)}${x.type === 'page' ? '' : ' · ' + x.type}</span></button>`).join('')
+          : `<div class="search-hint">No matches for “${esc(q)}”.</div>`;
+        $$('.search-item').forEach(b => b.onclick = () => {
+          const x = r.results[Number(b.dataset.i)];
+          closeSearch();
+          location.hash = x.href;
+        });
+      } catch (e) { /* silent */ }
+    }, 220);
+  };
+}
+
+/* ============================================================
+   GLOBAL CHROME
+   ============================================================ */
+function wireChrome() {
+  $('#nav-toggle').onclick = () => {
+    const sb = $('#sidebar');
+    const open = sb.classList.toggle('open');
+    $('#nav-toggle').setAttribute('aria-expanded', open);
+  };
+  $('#user-btn').onclick = (e) => {
+    e.stopPropagation();
+    const m = $('#user-menu');
+    m.hidden = !m.hidden;
+    $('#user-btn').setAttribute('aria-expanded', !m.hidden);
+  };
+  document.addEventListener('click', () => {
+    $('#user-menu').hidden = true;
+    $('#user-btn').setAttribute('aria-expanded', 'false');
+  });
+  $('#menu-logout').onclick = logout;
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target.tagName || '').toLowerCase();
+    const typing = ['input', 'textarea', 'select'].includes(tag);
+    if (e.key === '/' && !typing && $('#search-overlay').hidden) { e.preventDefault(); openSearch(); }
+    if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
+  });
+  wireSearch();
+}
+
+/* ============================================================
+   BOOT
+   ============================================================ */
+async function boot() {
+  wireChrome();
+  // hash-driven auth screens first
+  const h = location.hash;
+  if (h.startsWith('#/forgot')) return showForgot();
+  if (h.startsWith('#/reset')) {
+    const token = (h.split('token=')[1] || '').split('&')[0];
+    return showReset(token);
+  }
+  try {
+    const me = await api('/api/auth/me');
+    enterApp(me.user);
+  } catch (e) {
+    if (h.startsWith('#/login') || h === '') showLogin();
+    else showLogin();
+  }
+}
+
+boot();
+
+})();

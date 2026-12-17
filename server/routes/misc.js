@@ -1,0 +1,220 @@
+'use strict';
+/**
+ * Home feed ("what needs my attention today"), global search, glossary,
+ * placeholder endpoints for later phases (clearly marked, never fake data).
+ */
+const express = require('express');
+const fs = require('fs');
+const path = require('path');
+const { getDb } = require('../db');
+const { requireAuth } = require('../rbac');
+const { dataHealth, aggregate, parseFilters, fmtMoney } = require('../metrics');
+
+const router = express.Router();
+router.use(requireAuth);
+
+/* ---- Home: attention items, computed from real state ---- */
+router.get('/home', (req, res) => {
+  const db = getDb();
+  const items = [];
+
+  // 1. datasets waiting for mapping / cleaning / import
+  const pending = db.prepare(`
+    SELECT id, name, kind, status, row_count FROM datasets
+    WHERE company_id = ? AND status IN ('uploaded','mapped','cleaned')
+    ORDER BY created_at
+  `).all(req.user.companyId);
+  for (const d of pending) {
+    const step = d.status === 'uploaded' ? 'map its columns'
+      : d.status === 'mapped' ? 'run the data-quality checks'
+      : 'review flagged rows and import';
+    items.push({
+      id: 'ds-' + d.id, severity: 'high', icon: 'upload',
+      title: `"${d.name}" is waiting for you`,
+      body: `${d.row_count.toLocaleString()} rows uploaded. Next step: ${step}.`,
+      cta: { label: 'Open dataset', href: `#/data/${d.id}` },
+      category: 'setup',
+    });
+  }
+
+  // 2. data-quality issues on active data
+  const health = dataHealth(req.user.companyId);
+  if (!health.insufficient && (health.flagged > 0 || health.excluded > 0)) {
+    items.push({
+      id: 'dq', severity: 'medium', icon: 'alert',
+      title: `${health.flagged} rows carry data-quality flags`,
+      body: `${health.excluded} rows are excluded from dashboards (duplicates, missing or invalid values). Review them so your numbers stay trustworthy.`,
+      cta: { label: 'Open Data Health', href: '#/dashboards/data-health' },
+      category: 'data',
+    });
+  }
+
+  // 3. first-run guided setup
+  if (health.insufficient) {
+    items.push({
+      id: 'setup', severity: 'high', icon: 'rocket',
+      title: 'Finish guided setup',
+      body: 'Upload contracts, invoices and payments (or load the clearly-labelled sample data), map columns, check quality, then view your first dashboard.',
+      cta: { label: 'Start setup', href: '#/data' },
+      category: 'setup',
+    });
+  }
+
+  // 4. security nudge
+  if (!req.user.mfaEnabled) {
+    items.push({
+      id: 'mfa', severity: 'low', icon: 'shield',
+      title: 'Turn on two-factor authentication',
+      body: 'Add a second sign-in step to protect your account. It takes about a minute.',
+      cta: { label: 'Secure my account', href: '#/profile' },
+      category: 'security',
+    });
+  }
+
+  // 5. department scope note
+  if (req.user.role === 'department' && req.user.businessUnit) {
+    items.push({
+      id: 'scope', severity: 'info', icon: 'info',
+      title: `Your view is scoped to ${req.user.businessUnit}`,
+      body: 'Role and business-unit limits are applied on the server, on every request.',
+      cta: { label: 'See my dashboard', href: '#/dashboards/department' },
+      category: 'security',
+    });
+  }
+
+  // Headline figures for home (max 4 here; dashboards show up to 6)
+  let quick = null;
+  if (!health.insufficient) {
+    const a = aggregate(req.user.companyId, parseFilters({}, req.user));
+    quick = [
+      { label: 'Outstanding', value: fmtMoney(a.outstandingBase, process.env.BASE_CURRENCY || 'NGN'), tone: a.outstandingBase > 0 ? 'warn' : 'good' },
+      { label: 'Overdue', value: fmtMoney(a.overdueBase, process.env.BASE_CURRENCY || 'NGN'), tone: a.overdueCount ? 'bad' : 'good' },
+      { label: 'Collection rate', value: a.collectionRate === null ? 'n/a' : a.collectionRate + '%' },
+      { label: 'Health score', value: health.score + ' / 100', tone: health.score >= 80 ? 'good' : 'warn' },
+    ];
+  }
+
+  res.json({
+    items: items.sort((a, b) => {
+      const rank = { high: 0, medium: 1, low: 2, info: 3 };
+      return rank[a.severity] - rank[b.severity];
+    }),
+    quick,
+    phase: 1,
+    phaseNote: 'Phase 1 is live: login, roles, isolation, audit, upload, cleaning and first dashboards. Findings, actions, reports, chat and forecasts arrive in Phases 2-4.',
+  });
+});
+
+/* ---- clearly-labelled sample files for guided setup / re-runs ---- */
+router.get('/samples', (req, res) => {
+  const dir = path.join(__dirname, '..', '..', 'data', 'samples');
+  if (!fs.existsSync(dir)) return res.json({ samples: [] });
+  const files = fs.readdirSync(dir).filter(f => f.toUpperCase().startsWith('SAMPLE_') && /\.(csv|xlsx)$/i.test(f));
+  res.json({
+    samples: files.map(f => {
+      const st = fs.statSync(path.join(dir, f));
+      return { name: f, sizeBytes: st.size };
+    }),
+    note: 'These are SAMPLE files with generated data - clearly labelled, not real customer records.',
+  });
+});
+
+router.get('/samples/:name', (req, res) => {
+  const name = path.basename(String(req.params.name)); // strip any path
+  if (!name.toUpperCase().startsWith('SAMPLE_') || !/^[\w.-]+$/.test(name)) {
+    return res.status(400).json({ error: 'Unknown sample file.' });
+  }
+  const dir = path.join(__dirname, '..', '..', 'data', 'samples');
+  const file = path.join(dir, name);
+  if (!fs.existsSync(file)) return res.status(404).json({ error: 'Sample file not found. Run npm run seed.' });
+  res.setHeader('Content-Type', 'text/csv; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="${name}"`);
+  res.send(fs.readFileSync(file, 'utf8'));
+});
+
+/* ---- global search (datasets, pages, users for admins) ---- */
+router.get('/search', (req, res) => {
+  const q = String(req.query.q || '').trim().toLowerCase();
+  if (q.length < 2) return res.json({ results: [] });
+  const db = getDb();
+  const results = [];
+
+  const pages = [
+    { title: 'Home', href: '#/home', keywords: 'home attention setup' },
+    { title: 'Data & uploads', href: '#/data', keywords: 'data upload csv excel map clean import' },
+    { title: 'Executive dashboard', href: '#/dashboards/executive', keywords: 'dashboard executive kpi revenue' },
+    { title: 'Finance dashboard', href: '#/dashboards/finance', keywords: 'finance invoices outstanding overdue' },
+    { title: 'Operations dashboard', href: '#/dashboards/operations', keywords: 'operations contracts on time' },
+    { title: 'Department dashboard', href: '#/dashboards/department', keywords: 'department unit my' },
+    { title: 'Data Health', href: '#/dashboards/data-health', keywords: 'data health quality duplicates missing' },
+    { title: 'Profile & security', href: '#/profile', keywords: 'profile password mfa two factor sessions' },
+    { title: 'Findings (Phase 2)', href: '#/findings', keywords: 'findings leakage rules explain' },
+    { title: 'Actions (Phase 3)', href: '#/actions', keywords: 'actions approvals ledger' },
+    { title: 'Reports (Phase 3)', href: '#/reports', keywords: 'report stakeholder presentation' },
+    { title: 'Ask (Phase 4)', href: '#/ask', keywords: 'ask chat question' },
+  ];
+  if (req.user.role === 'admin') {
+    pages.push(
+      { title: 'Admin: users', href: '#/admin/users', keywords: 'admin users roles' },
+      { title: 'Admin: metrics', href: '#/admin/metrics', keywords: 'admin metric definitions' },
+      { title: 'Admin: audit log', href: '#/admin/audit', keywords: 'admin audit log tamper' },
+      { title: 'Admin: security', href: '#/admin/security', keywords: 'admin security settings retention backup' },
+    );
+  }
+  for (const p of pages) {
+    if ((p.title + ' ' + p.keywords).toLowerCase().includes(q)) {
+      results.push({ type: 'page', title: p.title, href: p.href });
+    }
+  }
+
+  const ds = db.prepare(`
+    SELECT id, name, kind, status FROM datasets
+    WHERE company_id = ? AND (LOWER(name) LIKE ? OR LOWER(filename) LIKE ?)
+    LIMIT 8
+  `).all(req.user.companyId, `%${q}%`, `%${q}%`);
+  for (const d of ds) {
+    results.push({ type: 'dataset', title: d.name, subtitle: d.status, href: `#/data/${d.id}` });
+  }
+
+  if (req.user.role === 'admin') {
+    const us = db.prepare(`
+      SELECT id, name, email, role FROM users
+      WHERE company_id = ? AND (LOWER(name) LIKE ? OR LOWER(email) LIKE ?)
+      LIMIT 8
+    `).all(req.user.companyId, `%${q}%`, `%${q}%`);
+    for (const u of us) {
+      results.push({ type: 'user', title: u.name, subtitle: u.email, href: '#/admin/users' });
+    }
+  }
+  res.json({ results: results.slice(0, 20) });
+});
+
+/* ---- glossary tooltips ---- */
+router.get('/glossary', (req, res) => {
+  res.json({
+    terms: [
+      { term: 'Outstanding', def: 'Invoiced amount not yet matched to a payment.' },
+      { term: 'Overdue', def: 'Outstanding invoices whose due date has passed (today\'s date, computed by the server).' },
+      { term: 'Collection rate', def: 'Collected divided by invoiced, for the selected period.' },
+      { term: 'Business unit', def: 'The organisational slice you belong to (e.g. Lagos Operations). Department users only ever see their own.' },
+      { term: 'Sample data', def: 'Clearly-labelled demonstration data. Not real customer records.' },
+      { term: 'FX rate', def: 'Conversion rate to the company base currency. Sample reference data, shown with its date.' },
+      { term: 'Excluded row', def: 'A row kept for evidence but left out of dashboard figures on purpose (duplicate, missing or invalid values).' },
+      { term: 'Headline figure', def: 'One of the six numbers shown at the top of a dashboard. Every one is calculated by code from your rows.' },
+    ],
+  });
+});
+
+/* ---- phases 2-4: honest placeholders (no invented numbers) ---- */
+router.get('/phase-status', (req, res) => {
+  res.json({
+    phases: [
+      { n: 1, title: 'Secure foundation', status: 'live', includes: 'Login, MFA, roles, data isolation, audit log, upload, cleaning, first dashboards' },
+      { n: 2, title: 'Leakage detection', status: 'next', includes: 'Leakage rules, findings with value/severity/source rows, plain-language explanations' },
+      { n: 3, title: 'Decisions & proof', status: 'planned', includes: 'Actions, approvals, Decision Ledger, Stakeholder Report, presentations' },
+      { n: 4, title: 'Intelligence & alerts', status: 'planned', includes: 'Chat with citations, cash-flow forecasting, what-if scenarios, alerts, scheduled emails' },
+    ],
+  });
+});
+
+module.exports = router;

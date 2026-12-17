@@ -399,6 +399,106 @@ function main() {
   const det1 = runDetection(auroraId, { id: userIds['admin@aurora-demo.com'] });
   const det2 = runDetection(zenId, { id: zenAdmin });
 
+  /* ===== Phase 3: demo actions driven through the REAL workflow service =====
+   * States covered: completed (partial recovery), in progress, awaiting
+   * approval, approved, rejected. The analyst proposes and the admin approves,
+   * so the two-person rule is satisfied by construction. */
+  const anyAction = db.prepare('SELECT 1 AS x FROM actions WHERE company_id = ?').get(auroraId);
+  if (!anyAction) {
+    const { round2 } = require('./metrics');
+    const { createAction, transition } = require('./actionflow');
+    const pickFinding = (rule, needValue = true) => db.prepare(`
+      SELECT * FROM findings WHERE company_id = ? AND rule_code = ? AND status = 'new'
+        ${needValue ? 'AND value > 0' : ''}
+      ORDER BY COALESCE(value_base, 0) DESC, id ASC LIMIT 1
+    `).get(auroraId, rule);
+    const actors = {
+      analyst: { id: userIds['analyst@aurora-demo.com'], role: 'analyst', companyId: auroraId, name: 'Chidi Okeke', email: 'analyst@aurora-demo.com', businessUnit: null },
+      admin: { id: userIds['admin@aurora-demo.com'], role: 'admin', companyId: auroraId, name: 'Ada Nwosu', email: 'admin@aurora-demo.com', businessUnit: null },
+      dept: { id: userIds['ops@aurora-demo.com'], role: 'department', companyId: auroraId, name: 'Tunde Bakare', email: 'ops@aurora-demo.com', businessUnit: 'Lagos Operations' },
+    };
+    const mk = (actor, title, description, finding) => createAction({
+      companyId: auroraId, actor, title, description,
+      findingId: finding ? finding.id : null,
+    });
+
+    // 1) completed: overdue balance recovered at 60% (propose->approve->start->complete)
+    const fOd = pickFinding('OVERDUE_INVOICE');
+    if (fOd) {
+      const a1 = mk(actors.analyst,
+        `Recover overdue balance - ${fOd.subject_label || fOd.id}`,
+        'Formal demand notice issued; customer engaged on a payment plan.', fOd);
+      transition(auroraId, a1.id, 'approve', actors.admin,
+        { note: 'Approved - proceed with formal demand notice and payment plan.' });
+      transition(auroraId, a1.id, 'start', actors.analyst, {});
+      transition(auroraId, a1.id, 'complete', actors.analyst, {
+        recoveredAmount: round2((fOd.value || 0) * 0.6),
+        note: 'Part payment received (60% of the flagged balance); remainder on an agreed payment plan.',
+      });
+    }
+    // 2) in progress: unapproved discount being recovered
+    const fDsc = pickFinding('UNAPPROVED_DISCOUNT');
+    if (fDsc) {
+      const a2 = mk(actors.analyst,
+        `Recover unapproved discount - ${fDsc.subject_label || fDsc.id}`,
+        'Customer success to confirm authorisation; credit note or repricing to follow.', fDsc);
+      transition(auroraId, a2.id, 'approve', actors.admin,
+        { note: 'Approved - confirm whether a discount was authorised before issuing credit.' });
+      transition(auroraId, a2.id, 'start', actors.analyst, {});
+    }
+    // 3) awaiting approval (feeds the Home attention item)
+    const fTrm = pickFinding('TERMS_NOT_ENFORCED', false);
+    if (fTrm) {
+      mk(actors.analyst,
+        `Enforce contract terms - ${fTrm.subject_label || fTrm.id}`,
+        'Reconcile invoiced amounts against signed contract rates; bill the delta or fix master data.', fTrm);
+    }
+    // 4) rejected: contract gap covered by group MSA (false positive)
+    const fNc = pickFinding('NO_ACTIVE_CONTRACT', false);
+    if (fNc) {
+      const a4 = mk(actors.analyst,
+        `Secure active contract - ${fNc.subject_label || fNc.id}`,
+        'Procurement to confirm coverage and attach the agreement.', fNc);
+      transition(auroraId, a4.id, 'reject', actors.admin, {
+        reason: 'Covered by the group master services agreement - false positive. Finding will be dismissed separately.',
+      });
+    }
+    // 5) department proposal, approved and awaiting start (unit-scoped)
+    const a5 = mk(actors.dept,
+      'Lagos Operations: chase open balances with AP teams',
+      'Weekly follow-up on overdue accounts owned by this unit.', null);
+    transition(auroraId, a5.id, 'approve', actors.admin,
+      { note: 'Approved - weekly cadence for four weeks, report back to finance.' });
+
+    /* Sample history: give the demo workflow realistic past dates so the
+     * Stakeholder Report shows real durations instead of 0 hours. Relative
+     * order is preserved and detection stays BEFORE every proposal. */
+    const daysAgo = (n, h = 0) =>
+      new Date(Date.now() - n * 864e5 - h * 36e5).toISOString();
+    // first seen 7 days ago (so detection -> proposal durations are real);
+    // last confirmed stays at run time so it matches "last run"
+    db.prepare('UPDATE findings SET first_detected_at = ? WHERE company_id = ?')
+      .all(daysAgo(7), auroraId);
+    const setTimes = db.prepare(`
+      UPDATE actions SET proposed_at = ?, approved_at = ?, started_at = ?,
+        completed_at = ?, rejected_at = ? WHERE id = ?
+    `);
+    const allA = db.prepare('SELECT id, title FROM actions WHERE company_id = ?').all(auroraId);
+    for (const a of allA) {
+      if (a.title.startsWith('Recover overdue balance')) {
+        setTimes.run(daysAgo(6), daysAgo(5), daysAgo(5), daysAgo(2), null, a.id);
+      } else if (a.title.startsWith('Recover unapproved discount')) {
+        setTimes.run(daysAgo(4), daysAgo(3), daysAgo(3), null, null, a.id);
+      } else if (a.title.startsWith('Enforce contract terms')) {
+        setTimes.run(daysAgo(5), null, null, null, null, a.id);
+      } else if (a.title.startsWith('Secure active contract')) {
+        setTimes.run(daysAgo(6), null, null, null, daysAgo(5), a.id);
+      } else if (a.title.startsWith('Lagos Operations:')) {
+        setTimes.run(daysAgo(3), daysAgo(2), null, null, null, a.id);
+      }
+    }
+  }
+
   console.log('Seed complete.');
   console.log('  Company A: Aurora Industrial Group (demo tenants)');
   console.log('  Company B: Zenith Trading Ltd (isolation check)');
@@ -406,6 +506,9 @@ function main() {
   console.log('  Samples written to data/samples/');
   console.log(`  Aurora import: invoices=${r1.imported}, payments=${r2.imported}, contracts=${r3.imported}`);
   console.log(`  Detection: Aurora ${det1.new} new findings (identified ${det1.identified}), Zenith ${det2.new}`);
+  const aCount = db.prepare("SELECT COUNT(*) AS n FROM actions WHERE company_id = ?").get(auroraId).n;
+  const lCount = db.prepare("SELECT COUNT(*) AS n FROM ledger WHERE company_id = ?").get(auroraId).n;
+  console.log(`  Workflow: ${aCount} actions (all states), ${lCount} Decision Ledger entries`);
 }
 
 main();

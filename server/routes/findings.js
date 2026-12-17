@@ -212,6 +212,13 @@ router.get('/:id', (req, res) => {
     }
   } catch (e) { evidence = []; }
 
+  // Phase 3: linked action (at most one live action per finding)
+  const liveAction = db.prepare(`
+    SELECT id, title, status, recovered_amount, recovered_currency
+    FROM actions WHERE company_id = ? AND finding_id = ?
+      AND status IN ('proposed','approved','in_progress','completed')
+  `).get(req.user.companyId, f.id) || null;
+
   auditView(req, 'finding', f.id, { rule: f.rule_code });
   res.json({
     finding: {
@@ -233,7 +240,10 @@ router.get('/:id', (req, res) => {
     evidence,
     baseCurrency: process.env.BASE_CURRENCY || 'NGN',
     canDismiss: req.user.role === 'admin' || req.user.role === 'analyst',
-    phaseNote: 'Approvals and actions arrive in Phase 3 - nothing is ever executed without approval. Dismissing a finding is a review judgement, recorded in the audit log.',
+    action: liveAction,
+    canProposeAction: !liveAction && f.status === 'new'
+      && ['admin', 'analyst', 'department'].includes(req.user.role),
+    phaseNote: 'Actions move proposed -> approved -> in progress -> completed; nothing executes without a different approver signing off. Dismissing a finding is a review judgement, recorded in the audit log and Decision Ledger.',
   });
 });
 
@@ -256,6 +266,13 @@ router.post('/:id/dismiss', requireRole('admin', 'analyst'), (req, res) => {
     entityType: 'finding', entityId: f.id, ip: null,
     detail: { rule: f.rule_code, subject: f.subject_label, reason: reason.slice(0, 500), valueBase: f.value_base },
   });
+  const { appendEntry } = require('../ledger');
+  appendEntry({
+    companyId: req.user.companyId, actorId: req.user.id, actorLabel: req.user.name || req.user.email,
+    decision: 'finding.dismissed', entityType: 'finding', entityId: f.id,
+    summary: `Dismissed ${f.rule_code} finding ${f.subject_label || f.id} - ${reason.slice(0, 500)}`,
+    amount: f.value, currency: f.currency, amountBase: f.value_base,
+  });
   res.json({ ok: true, message: 'Dismissed. It no longer counts toward identified leakage (reversible).' });
 });
 
@@ -273,6 +290,13 @@ router.post('/:id/undismiss', requireRole('admin', 'analyst'), (req, res) => {
     companyId: req.user.companyId, userId: req.user.id, action: 'finding.undismissed',
     entityType: 'finding', entityId: f.id, ip: null,
     detail: { rule: f.rule_code, subject: f.subject_label },
+  });
+  const { appendEntry } = require('../ledger');
+  appendEntry({
+    companyId: req.user.companyId, actorId: req.user.id, actorLabel: req.user.name || req.user.email,
+    decision: 'finding.restored', entityType: 'finding', entityId: f.id,
+    summary: `Restored ${f.rule_code} finding ${f.subject_label || f.id} to open findings`,
+    amount: f.value, currency: f.currency, amountBase: f.value_base,
   });
   res.json({ ok: true, message: 'Restored to open findings.' });
 });

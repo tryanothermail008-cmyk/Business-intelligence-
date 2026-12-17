@@ -655,6 +655,18 @@ function runDetection(companyId, user) {
         entityType: 'baseline', entityId: companyId, ip: null,
         detail: { identified_base: round2(open.v), findings: open.n },
       });
+      const { appendEntry } = require('./ledger');
+      let actorName = 'system';
+      if (user && user.id) {
+        const u = db.prepare('SELECT name FROM users WHERE id=?').get(user.id);
+        actorName = u ? u.name : `user#${user.id}`;
+      }
+      appendEntry({
+        companyId, actorId: user ? user.id : null, actorLabel: actorName,
+        decision: 'baseline.captured', entityType: 'baseline', entityId: companyId,
+        summary: `Baseline captured: ${money(round2(open.v), process.env.BASE_CURRENCY || 'NGN')} identified across ${open.n} findings`,
+        amount: round2(open.v), currency: process.env.BASE_CURRENCY || 'NGN', amountBase: round2(open.v),
+      });
     }
   });
 
@@ -707,6 +719,20 @@ function getFindingsSummary(companyId, user) {
     SELECT * FROM detection_runs WHERE company_id=? ORDER BY id DESC LIMIT 1
   `).get(companyId);
   const baseline = db.prepare('SELECT * FROM baselines WHERE company_id=?').get(companyId);
+
+  // Phase 3: approved / recovered come from the action workflow (kept apart)
+  const actAgg = db.prepare(`
+    SELECT
+      COALESCE(SUM(CASE WHEN status IN ('approved','in_progress','completed')
+        THEN COALESCE(expected_base, 0) ELSE 0 END), 0) AS approved_v,
+      SUM(CASE WHEN status IN ('approved','in_progress','completed') THEN 1 ELSE 0 END) AS approved_n,
+      COALESCE(SUM(CASE WHEN status = 'completed' THEN COALESCE(recovered_base, 0) ELSE 0 END), 0) AS recovered_v,
+      SUM(CASE WHEN status = 'completed' THEN 1 ELSE 0 END) AS completed_n,
+      SUM(CASE WHEN status = 'completed' AND recovered_base > 0 THEN 1 ELSE 0 END) AS recovered_n,
+      SUM(CASE WHEN status = 'proposed' THEN 1 ELSE 0 END) AS awaiting_n,
+      SUM(CASE WHEN status = 'in_progress' THEN 1 ELSE 0 END) AS inprog_n
+    FROM actions WHERE company_id=?${unitClause}
+  `).get(companyId, ...unitParams);
   const lastDataChange = db.prepare(`
     SELECT MAX(updated_at) AS t FROM datasets WHERE company_id=?
   `).get(companyId);
@@ -739,10 +765,15 @@ function getFindingsSummary(companyId, user) {
       change: round2(identified.v - baseline.identified_base),
     } : null,
     dataChangedSinceRun: !!(lastRun && lastDataChange.t && lastDataChange.t > lastRun.finished_at),
-    // Phase 3 will populate these - kept separate and never merged with identified
-    approved: 0,
-    recovered: 0,
-    trackingNote: 'Identified = rule-based amounts still open. Approved and recovered amounts are tracked separately from Phase 3 onwards - they are never added to this figure.',
+    // Phase 3: from the approval workflow - never merged with identified
+    approved: round2(actAgg.approved_v),
+    approvedCount: actAgg.approved_n || 0,
+    recovered: round2(actAgg.recovered_v),
+    recoveredCount: actAgg.recovered_n || 0,
+    completedCount: actAgg.completed_n || 0,
+    awaitingApproval: actAgg.awaiting_n || 0,
+    inProgressCount: actAgg.inprog_n || 0,
+    trackingNote: 'Identified = rule-based amounts still open. Approved = value of actions an approver authorised. Recovered = cash actually recorded on completed actions. The three are never added together.',
   };
 }
 

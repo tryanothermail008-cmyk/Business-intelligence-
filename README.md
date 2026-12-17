@@ -4,13 +4,13 @@
 existing data and BI tools — it does not replace them. It finds revenue leakage,
 explains it in plain language, and proves what every decision delivered.
 
-> **This repository is Phase 2 of 4** (per the build plan): secure login, roles,
-> data isolation, tamper-evident audit log, upload, cleaning, first dashboards,
-> and — new in Phase 2 — leakage **rules and findings** with values,
-> severities, plain-language causes, source-row evidence, baselines and
-> outcomes tracking. Actions/approvals/Decision Ledger/reports (Phase 3) and
-> chat/forecasting/alerts/presentations (Phase 4) come next — they are shown in
-> the app as clearly-labelled placeholders, with no invented numbers anywhere.
+> **This repository is Phase 3 of 4** (per the build plan): secure login, roles,
+> data isolation, tamper-evident audit log, upload, cleaning, dashboards,
+> leakage **rules and findings**, and — new in Phase 3 — the decision layer:
+> **two-person actions/approvals**, a hash-chained **Decision Ledger**, and the
+> **Stakeholder Report** with real approved/recovered figures computed from
+> stored rows. Chat/forecasting/alerts/presentations (Phase 4) come next —
+> shown as clearly-labelled placeholders, with no invented numbers anywhere.
 
 ---
 
@@ -190,6 +190,66 @@ findings, changed data) plus a **Leakage identified** quick card.
 
 ---
 
+## What Phase 3 adds (mapped to the spec)
+
+### Two-person actions & approvals — nothing is executed without approval
+
+`server/actionflow.js` implements the full workflow as executable rules:
+
+```
+proposed → approved → in_progress → completed      (+ rejected / cancelled)
+```
+
+- **Propose** (admin/analyst/department): pick a finding, title, expected
+  value, currency and business unit. One live action per finding (409 on
+  duplicate). Expected value is never summed into recovery.
+- **Approve / reject** (admin/executive): **never your own proposal** — the
+  two-person rule is enforced server-side (403), not just hidden in the UI.
+  Every transition requires a note and writes audit + Decision Ledger in the
+  same transaction.
+- **Start / complete** (worker roles): completion requires a note ≥3 chars
+  and the actual `recoveredAmount` (≥0) — the report keeps expected vs actual
+  apart.
+- **Cancel** (worker/proposer): with a required reason; cancelled actions
+  release their finding so a fresh proposal can be made.
+- Full **timeline** (who decided what, when, with which note) on the detail
+  page; actions list has export (CSV/Excel, role-gated) and print/PDF.
+- Demo seed creates **one action in every state** with backdated timestamps so
+  workflow timings are non-zero from first boot.
+
+### Decision Ledger — append-only, hash-chained, verifiable
+
+`server/ledger.js` records every money-relevant decision (action created,
+approved, rejected, completed, cancelled, dismissal restored, baseline…):
+`hash = sha256(prev_hash + JSON.stringify([...stored values...]))`, one chain
+per company starting at `GENESIS`. The Reports → Decision Ledger tab lists
+entries with **Verify now** (recomputes the whole chain) and states plainly
+that entries can be appended but not edited — an altered entry breaks the
+chain. `npm run restore-test` re-verifies both the audit chain **and** the
+Decision Ledger chain on a restored copy.
+
+### Stakeholder Report — one page, three outcomes kept separate
+
+`server/routes/reports.js` (`GET /api/stakeholder`) computes, from stored rows
+only:
+
+- **Leakage identified · Approved · Recovered** — three separate figures,
+  never added together, each with its own definition and source;
+- **workflow timings** (detection→proposal→approval→completion, averages with
+  sample sizes — `—` when no data);
+- **losses prevented / compliance** findings kept separate from money;
+- data sources + assumptions (straight-line billing, sample FX rates, masked
+  fields) and an honest note about what each figure does **not** include;
+- exports: **CSV** (`/api/stakeholder/csv`) + browser print/PDF; department
+  users see only their own business unit's rows.
+
+Findings and Home now show **real** approved/recovered figures (sum of
+completed actions) alongside identified — computed by `getFindingsSummary`,
+never invented in the UI, and Home gains an attention item when proposals
+await the viewer's approval.
+
+---
+
 ## Testing
 
 ```bash
@@ -204,6 +264,9 @@ node --experimental-sqlite scripts/ui-smoke.js   # full UI smoke test (jsdom)
   dataset tabs, profile, all admin pages, audit-chain verification in the UI,
   **Findings (Phase 2): list, detail with explanation + evidence, dismiss with
   reason validation, restore, rules catalogue, idempotent detection re-run**,
+  **Actions (Phase 3): list, detail, propose → approve flow, two-person rule
+  blocks self-approval, cancel with reason, Stakeholder Report with
+  print/PDF, Decision Ledger verify-now, home approval attention**,
   search, logout — failing on any JS runtime error.
 - `npm run seed` is idempotent (skips if the demo company exists). To start
   fresh: stop the server, `rm -f data/decisionlayer.db*`, then `npm run seed`.
@@ -224,8 +287,11 @@ server/
   mapping.js      auto column mapping, cleaning rules, dataset import
   metrics.js      ALL dashboard arithmetic (aggregates, FX, trend, what-changed)
   detect.js       Phase 2: leakage rule catalogue + detection engine (idempotent)
-  seed.js         two demo companies, sample CSVs, FX rates, metric definitions
-  routes/         auth · datasets · dashboards · admin · findings · misc (home/search/samples)
+  actionflow.js   Phase 3: two-person workflow rules (transitions, permissions, timeline)
+  ledger.js       Phase 3: hash-chained Decision Ledger (append + verify)
+  audit.js        hash-chained audit log + chain verification
+  seed.js         two demo companies, sample CSVs, FX rates, metric definitions, demo actions
+  routes/         auth · datasets · dashboards · admin · findings · actions · ledger · reports · misc (home/search/samples)
 public/
   index.html · styles.css · app.js     vanilla SPA, no build step
 scripts/
@@ -265,5 +331,5 @@ Copy `.env.example` → `.env` (a key is auto-generated on first run if unset):
 |---|---|---|
 | 1 | ✅ **live** | Login, roles, isolation, audit, upload, cleaning, dashboards |
 | 2 | ✅ **live** | Leakage rules (underbilling, unapproved discounts, unpaid invoices, contract terms), findings with value/severity/source rows, plain-language explanations, baseline + outcomes tracking |
-| 3 | planned | Actions, approvals (never act without approval), Decision Ledger, Stakeholder Report, presentations |
+| 3 | ✅ **live** | Two-person actions/approvals (never act without approval), hash-chained Decision Ledger with verify, Stakeholder Report (CSV + print/PDF) with real approved/recovered figures, home attention items |
 | 4 | planned | Chat with row citations, cash-flow forecast + what-if scenarios with assumptions, alerts, scheduled emails |

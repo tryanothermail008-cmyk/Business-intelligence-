@@ -394,8 +394,9 @@ const routes = [
   [/^#\/findings$/, viewFindings],
   [/^#\/findings\/rules$/, viewFindingsRules],
   [/^#\/findings\/(\d+)$/, (m) => viewFindingDetail(Number(m[1]))],
-  [/^#\/actions$/, () => placeholder('Actions', 3, 'Assign an owner, require approval, then track status. Nothing is ever executed without approval - and every decision lands in the Decision Ledger with expected vs actual value.', '✅')],
-  [/^#\/reports$/, () => placeholder('Reports', 3, 'Stakeholder reports tailored to CEO/Board, CFO, COO, CIO/Security and department heads - plus one-click presentations with sources and assumptions noted.', '📊')],
+  [/^#\/actions$/, viewActions],
+  [/^#\/actions\/(\d+)$/, (m) => viewActionDetail(Number(m[1]))],
+  [/^#\/reports$/, viewReports],
   [/^#\/ask$/, () => placeholder('Ask', 4, 'Plain-English questions answered ONLY from data you are permitted to see, with citations to the exact rows used.', '💬')],
   [/^#\/profile$/, viewProfile],
   [/^#\/admin\/users$/, viewAdminUsers],
@@ -1571,13 +1572,13 @@ async function renderFindingsList() {
           <div class="small muted">new leakage minus resolved</div></div>
         <div><div class="small muted">Approved for recovery</div>
           <div style="font-size:19px;font-weight:700">${money(s.approved, 'NGN')}</div>
-          <div class="small muted">approvals start in Phase 3</div></div>
+          <div class="small muted">${s.approvedCount || 0} action(s) approved - authorisation, not cash</div></div>
         <div><div class="small muted">Money recovered</div>
           <div style="font-size:19px;font-weight:700">${money(s.recovered, 'NGN')}</div>
-          <div class="small muted">recovery tracking starts in Phase 3</div></div>
-        <div><div class="small muted">Time to action</div>
-          <div style="font-size:19px;font-weight:700">—</div>
-          <div class="small muted">measured once Actions exist</div></div>
+          <div class="small muted">${s.recoveredCount || 0} completed action(s) - actual cash</div></div>
+        <div><div class="small muted">Awaiting approval</div>
+          <div style="font-size:19px;font-weight:700">${s.awaitingApproval || 0}</div>
+          <div class="small muted">proposals waiting on an approver</div></div>
         <div><div class="small muted">Manual work reduced</div>
           <div style="font-size:19px;font-weight:700">—</div>
           <div class="small muted">measured once Ask/search data exists</div></div>
@@ -1820,6 +1821,14 @@ async function viewFindingDetail(id) {
         </div>
       </div>
 
+      ${data.action ? `
+      <div class="alert alert-info section" role="status" style="margin-bottom:0">
+        <strong>Live action for this finding:</strong>
+        <a href="#/actions/${data.action.id}">${esc(data.action.title)}</a>
+        — ${actionBadge(data.action.status)}
+        <span class="small muted"> (expected value stays separate from identified; recovered is only recorded on completion)</span>
+      </div>` : ''}
+
       <div class="card section">
         <div class="card-title"><h2 style="margin:0">Why this was found</h2>
           <span class="badge badge-info">plain language · code-generated</span></div>
@@ -1870,20 +1879,58 @@ async function viewFindingDetail(id) {
       </div>`;
 
     const actions = $('#finding-actions');
+    let parts = [];
+    if (data.canProposeAction) {
+      parts.push('<button class="btn btn-primary" id="propose-action-btn">＋ Propose action…</button>');
+    }
     if (data.canDismiss && f.status !== 'resolved') {
       if (f.status === 'dismissed') {
-        actions.innerHTML = `<button class="btn" id="undismiss-btn">↩ Restore to open</button>`;
-        $('#undismiss-btn').onclick = async () => {
-          try {
-            const r = await api(`/api/findings/${id}/undismiss`, { method: 'POST', body: {} });
-            toast(r.message, 'good'); viewFindingDetail(id);
-          } catch (e) { toast(e.message, 'bad'); }
-        };
+        parts.push('<button class="btn" id="undismiss-btn">↩ Restore to open</button>');
       } else {
-        actions.innerHTML = `<button class="btn" id="dismiss-btn">Dismiss (false positive)…</button>`;
-        $('#dismiss-btn').onclick = () => dismissModal(id, () => viewFindingDetail(id));
+        parts.push('<button class="btn" id="dismiss-btn">Dismiss (false positive)…</button>');
       }
     }
+    actions.innerHTML = parts.join(' ');
+    const pa = $('#propose-action-btn');
+    if (pa) pa.onclick = () => {
+      // pre-select this finding in the create modal
+      openModal(`
+        <h2 id="modal-title">Propose an action for this finding</h2>
+        <p class="small">Starts as <strong>Awaiting approval</strong> - an admin or executive (never you, if you proposed it) must approve before work starts.</p>
+        <div class="field">
+          <label for="pa-title">What should happen? (required)</label>
+          <input id="pa-title" type="text" maxlength="200" value="${esc(f.title)}">
+        </div>
+        <div class="field">
+          <label for="pa-desc">Detail (optional)</label>
+          <textarea id="pa-desc" rows="2" placeholder="Steps, owner, expected outcome…"></textarea>
+        </div>
+        <div class="small muted">Expected value of the linked action: ${f.value > 0 ? money(f.value, f.currency) + ' (from this finding)' : 'none - compliance finding'}.</div>
+        <div id="pa-msg"></div>
+        <div class="modal-actions">
+          <button class="btn" onclick="document.getElementById('modal-backdrop').hidden=true">Cancel</button>
+          <button class="btn btn-primary" id="pa-ok">Propose (needs approval)</button>
+        </div>`);
+      $('#pa-ok').onclick = async () => {
+        const title = $('#pa-title').value.trim();
+        if (title.length < 3) { $('#pa-msg').innerHTML = '<div class="field-error">Please give a short title.</div>'; return; }
+        try {
+          const r = await api('/api/actions', { method: 'POST',
+            body: { title, description: $('#pa-desc').value, finding_id: id } });
+          closeModal(); toast(r.message, 'good', 5200);
+          location.hash = '#/actions/' + r.action.id;
+        } catch (e) { $('#pa-msg').innerHTML = `<div class="field-error">${esc(e.message)}</div>`; }
+      };
+    };
+    const dis = $('#dismiss-btn');
+    if (dis) dis.onclick = () => dismissModal(id, () => viewFindingDetail(id));
+    const und = $('#undismiss-btn');
+    if (und) und.onclick = async () => {
+      try {
+        const r = await api(`/api/findings/${id}/undismiss`, { method: 'POST', body: {} });
+        toast(r.message, 'good'); viewFindingDetail(id);
+      } catch (e) { toast(e.message, 'bad'); }
+    };
   } catch (e) {
     if (e.message === 'Signed out.') return;
     v.innerHTML = `<a class="small" href="#/findings">← Findings</a>
@@ -1912,6 +1959,568 @@ function dismissModal(id, done) {
       closeModal(); toast(r.message, 'good'); done();
     } catch (e) { $('#dm-msg', m).innerHTML = `<div class="field-error">${esc(e.message)}</div>`; }
   };
+}
+
+/* ============================================================
+   ACTIONS & APPROVALS (Phase 3)
+   Nothing is ever executed without approval; the proposer can
+   never approve their own action (two-person rule).
+   ============================================================ */
+const ACTION_BADGE = {
+  proposed: ['badge-warn', 'Awaiting approval'],
+  approved: ['badge-info', 'Approved'],
+  in_progress: ['badge-info', 'In progress'],
+  completed: ['badge-good', 'Completed'],
+  rejected: ['badge-bad', 'Rejected'],
+  cancelled: ['badge-neutral', 'Cancelled'],
+};
+function actionBadge(s) {
+  const [cls, label] = ACTION_BADGE[s] || ['badge-neutral', s];
+  return `<span class="badge ${cls}">${label}</span>`;
+}
+const ACTION_STATUS_LABEL = {
+  proposed: 'Awaiting approval', approved: 'Approved', in_progress: 'In progress',
+  completed: 'Completed', rejected: 'Rejected', cancelled: 'Cancelled',
+};
+
+async function viewActions() {
+  setActiveNav('actions');
+  state.actionFilters = state.actionFilters || { status: 'live', q: '' };
+  const v = $('#view');
+  v.innerHTML = `
+    <div class="spread no-print">
+      <div>
+        <h1>Actions &amp; approvals</h1>
+        <p class="page-sub">Propose an action, get it approved by someone else, then track it to completion.
+          Nothing is ever executed without approval - and every decision is written to the Decision Ledger.</p>
+      </div>
+      <div class="row" id="actions-buttons"></div>
+    </div>
+    <div class="row no-print" style="gap:10px;align-items:center;margin-bottom:12px" id="actions-filters"></div>
+    <div id="actions-panel">
+      <div class="skeleton" style="height:90px"></div>
+      <div class="skeleton" style="height:240px;margin-top:14px"></div>
+    </div>`;
+  try {
+    await renderActionsList();
+  } catch (e) {
+    if (e.message === 'Signed out.') return;
+    $('#actions-panel').innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+  }
+}
+
+async function renderActionsList() {
+  const seq = ++viewSeq;
+  const f = state.actionFilters;
+  const qs2 = new URLSearchParams();
+  if (f.status) qs2.set('status', f.status);
+  if (f.q) qs2.set('q', f.q);
+  const data = await api('/api/actions?' + qs2.toString());
+  if (seq !== viewSeq) return;
+  const s = data.summary;
+
+  $('#actions-buttons').innerHTML =
+    (data.canExport ? `
+      <button class="btn btn-sm" id="exp-act-csv" title="Role-checked and audited on the server">Export CSV</button>
+      <button class="btn btn-sm" id="exp-act-xlsx">Export Excel</button>` : '') +
+    (data.canPropose ? `<button class="btn btn-primary" id="new-action-btn">＋ Propose action…</button>` : '');
+  if (data.canExport) {
+    $('#exp-act-csv').onclick = () => window.open('/api/actions/export?format=csv', '_blank');
+    $('#exp-act-xlsx').onclick = () => window.open('/api/actions/export?format=xlsx', '_blank');
+  }
+  if (data.canPropose) $('#new-action-btn').onclick = () => createActionModal(data, () => viewActions());
+
+  $('#actions-filters').innerHTML = `
+    <label class="small muted" for="af-status">Show</label>
+    <select id="af-status" style="max-width:210px">
+      <option value="live" ${f.status === 'live' ? 'selected' : ''}>Live actions</option>
+      <option value="all" ${f.status === 'all' ? 'selected' : ''}>All (incl. rejected/cancelled)</option>
+      <option value="proposed" ${f.status === 'proposed' ? 'selected' : ''}>Awaiting approval</option>
+      <option value="approved" ${f.status === 'approved' ? 'selected' : ''}>Approved</option>
+      <option value="in_progress" ${f.status === 'in_progress' ? 'selected' : ''}>In progress</option>
+      <option value="completed" ${f.status === 'completed' ? 'selected' : ''}>Completed</option>
+      <option value="rejected" ${f.status === 'rejected' ? 'selected' : ''}>Rejected</option>
+      <option value="cancelled" ${f.status === 'cancelled' ? 'selected' : ''}>Cancelled</option>
+    </select>
+    <input id="af-q" type="search" placeholder="Search actions…" value="${esc(f.q)}" style="max-width:240px" aria-label="Search actions">`;
+  $('#af-status').onchange = (e) => { state.actionFilters.status = e.target.value; state.actionFilters.page = 1; renderActionsList(); };
+  let qt = null;
+  $('#af-q').oninput = (e) => {
+    clearTimeout(qt);
+    qt = setTimeout(() => { state.actionFilters.q = e.target.value.trim(); renderActionsList(); }, 350);
+  };
+
+  const approval = s.approvalAvgHours !== null
+    ? `${s.approvalAvgHours} h avg · n=${s.approvalAvgN}` : 'no data yet';
+  $('#actions-panel').innerHTML = `
+    <div class="kpis section" aria-label="Workflow headline figures">
+      <div class="kpi ${s.awaiting ? 'warn' : 'good'}">
+        <div class="kpi-label">Awaiting approval <span class="tooltip-term" title="Proposals no one has approved yet. Nothing executes until an approver (never the proposer) signs off.">ⓘ</span></div>
+        <div class="kpi-value">${num(s.awaiting)}</div>
+        <div class="kpi-hint">proposals pending</div>
+      </div>
+      <div class="kpi"><div class="kpi-label">In progress</div>
+        <div class="kpi-value">${num(s.inProgress)}</div><div class="kpi-hint">approved, work started</div></div>
+      <div class="kpi"><div class="kpi-label">Completed</div>
+        <div class="kpi-value">${num(s.completed)}</div><div class="kpi-hint">${num(s.recoveredCount)} with cash recovered</div></div>
+      <div class="kpi"><div class="kpi-label">Approved value</div>
+        <div class="kpi-value">${money(s.approvedValue, state.user.baseCurrency || 'NGN')}</div>
+        <div class="kpi-hint">expected value of live approved actions</div></div>
+      <div class="kpi ${s.recoveredValue > 0 ? 'good' : ''}">
+        <div class="kpi-label">Recovered <span class="tooltip-term" title="Cash actually recorded on completed actions - kept separate from identified and approved.">ⓘ</span></div>
+        <div class="kpi-value">${money(s.recoveredValue, state.user.baseCurrency || 'NGN')}</div>
+        <div class="kpi-hint">actual, from ${num(s.recoveredCount)} completion(s)</div></div>
+      <div class="kpi"><div class="kpi-label">Avg time to approve</div>
+        <div class="kpi-value" style="font-size:19px">${approval}</div>
+        <div class="kpi-hint">proposal → approval</div></div>
+    </div>
+
+    ${data.items.length ? `
+    <div class="table-wrap section card">
+      <table class="data">
+        <thead><tr>
+          <th>Status</th><th>Action</th><th>Expected</th><th>Recovered</th>
+          <th>Proposed by</th><th>Updated</th><th></th>
+        </tr></thead>
+        <tbody>
+        ${data.items.map(a => `
+          <tr>
+            <td>${actionBadge(a.status)}</td>
+            <td><a href="#/actions/${a.id}"><strong>${esc(a.title)}</strong></a>
+              ${a.finding_title ? `<div class="small muted">from finding: ${esc(a.finding_title)}</div>` : ''}
+              ${a.unit ? `<div class="small muted">${esc(a.unit)}</div>` : ''}</td>
+            <td class="mono">${a.expected_value > 0 ? money(a.expected_value, a.currency) : '—'}</td>
+            <td class="mono">${a.status === 'completed' && a.recovered_amount != null ? money(a.recovered_amount, a.recovered_currency || a.currency) : '—'}</td>
+            <td class="small">${esc(a.proposed_by_name || '—')}</td>
+            <td class="small muted">${fmtDate(a.updated_at)}</td>
+            <td class="small"><a href="#/actions/${a.id}">Open →</a></td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+    </div>` : `
+    <div class="card section" style="text-align:center;padding:38px 20px">
+      <div style="font-size:30px" aria-hidden="true">🗂</div>
+      <h2 style="margin:8px 0 4px">No actions match this view</h2>
+      <p class="small muted" style="max-width:460px;margin:0 auto 14px">
+        ${f.q || f.status !== 'live'
+          ? 'Try a different status filter or clear the search.'
+          : 'Propose your first action from a finding - it will need approval from a different person before any work starts.'}</p>
+      ${data.canPropose ? `<button class="btn btn-primary" id="empty-new-action">＋ Propose action…</button>` : ''}
+    </div>`}
+
+    <p class="small muted" style="margin-top:10px">${esc(data.phaseNote)}</p>`;
+  const en = $('#empty-new-action');
+  if (en) en.onclick = () => createActionModal(data, () => viewActions());
+}
+
+function createActionModal(listData, done) {
+  const cands = listData.candidates || [];
+  const m = openModal(`
+    <h2 id="modal-title">Propose an action</h2>
+    <p class="small">The action starts as <strong>Awaiting approval</strong>. An admin or executive - never you, if you proposed it - must approve before any work starts.</p>
+    <div class="field">
+      <label for="ca-title">What should happen? (required)</label>
+      <input id="ca-title" type="text" maxlength="200" placeholder="e.g. Recover overdue balance - Terna Mills Plc" required>
+    </div>
+    <div class="field">
+      <label for="ca-desc">Detail (optional)</label>
+      <textarea id="ca-desc" rows="2" placeholder="Steps, owner, expected outcome…"></textarea>
+    </div>
+    <div class="field">
+      <label for="ca-finding">Link to a finding (optional)</label>
+      <select id="ca-finding">
+        <option value="">— Standalone action (no finding) —</option>
+        ${cands.map(c => `<option value="${c.id}">${esc(c.rule_code)} · ${esc(c.subject_label || c.title)}${c.value > 0 ? ' — ' + money(c.value, c.currency) : ' (compliance)'}</option>`).join('')}
+      </select>
+      <div class="small muted">${cands.length ? `${cands.length} open finding(s) without a live action (top by value).` : 'No open findings without a live action - a standalone action still works.'}</div>
+    </div>
+    <div id="ca-msg"></div>
+    <div class="modal-actions">
+      <button class="btn" onclick="document.getElementById('modal-backdrop').hidden=true">Cancel</button>
+      <button class="btn btn-primary" id="ca-ok">Propose (needs approval)</button>
+    </div>`);
+  $('#ca-ok', m).onclick = async () => {
+    const title = $('#ca-title', m).value.trim();
+    const findingId = $('#ca-finding', m).value;
+    if (title.length < 3) { $('#ca-msg', m).innerHTML = '<div class="field-error">Please give a short title.</div>'; return; }
+    try {
+      const r = await api('/api/actions', { method: 'POST', body: {
+        title, description: $('#ca-desc', m).value, finding_id: findingId ? Number(findingId) : null,
+      } });
+      closeModal(); toast(r.message, 'good', 5200);
+      location.hash = '#/actions/' + r.action.id; // detail view takes over via the router
+    } catch (e) { $('#ca-msg', m).innerHTML = `<div class="field-error">${esc(e.message)}</div>`; }
+  };
+}
+
+async function viewActionDetail(id) {
+  setActiveNav('actions');
+  const v = $('#view');
+  v.innerHTML = `<a class="small" href="#/actions">← Actions</a>
+    <div class="skeleton" style="height:32px;width:60%;margin-top:8px"></div>
+    <div class="skeleton" style="height:260px;margin-top:14px"></div>`;
+  try {
+    const data = await api('/api/actions/' + id);
+    if (data.action.company_id !== state.user.companyId) throw new Error('Action not found.');
+    const a = data.action;
+    const p = data.perms;
+    const done = () => viewActionDetail(id);
+
+    v.innerHTML = `
+      <a class="small" href="#/actions">← Actions</a>
+      <div class="spread" style="margin-top:6px">
+        <div>
+          <h1 style="display:flex;gap:10px;align-items:center;flex-wrap:wrap">
+            ${actionBadge(a.status)} <span>${esc(a.title)}</span></h1>
+          <p class="page-sub">Proposed ${fmtDateTime(a.proposed_at)} by ${esc(a.proposed_by_name || 'unknown')}${a.unit ? ' · ' + esc(a.unit) : ''}
+            ${a.finding ? ' · linked to a finding' : ''}</p>
+        </div>
+        <div class="row no-print" id="action-buttons"></div>
+      </div>
+
+      ${a.status === 'proposed' ? `
+      <div class="alert alert-warn no-print" role="status">
+        <strong>Waiting for approval.</strong> Nothing executes without it: an admin or executive must review this -
+        and never the person who proposed it.
+      </div>` : ''}
+      ${p.note ? `<div class="alert alert-info no-print" role="status">${esc(p.note)}</div>` : ''}
+
+      <div class="grid grid-3 section">
+        <div class="kpi ${a.expected_value > 0 ? 'warn' : ''}">
+          <div class="kpi-label">Expected value</div>
+          <div class="kpi-value">${a.expected_value > 0 ? money(a.expected_value, a.currency) : '—'}</div>
+          <div class="kpi-hint">${a.expected_value > 0 ? 'approved scope - ' + (a.expected_base != null ? '≈ ' + money(a.expected_base, state.user.baseCurrency || 'NGN') + ' base' : 'no sample FX rate for ' + esc(a.currency)) : 'compliance action, no direct money value'} · <strong>not yet recovered</strong></div>
+        </div>
+        <div class="kpi ${a.recovered_amount > 0 ? 'good' : ''}">
+          <div class="kpi-label">Recovered (actual)</div>
+          <div class="kpi-value">${a.recovered_amount != null ? money(a.recovered_amount, a.recovered_currency || a.currency) : '—'}</div>
+          <div class="kpi-hint">${a.completed_at ? 'recorded on completion ' + fmtDate(a.completed_at) : 'recorded only when the action completes'}</div>
+        </div>
+        <div class="kpi">
+          <div class="kpi-label">Approval</div>
+          <div class="kpi-value" style="font-size:17px">${a.approved_at ? esc(a.approved_by_name || 'approved') : '—'}</div>
+          <div class="kpi-hint">${a.approved_at ? fmtDateTime(a.approved_at) : 'no approval yet'}</div>
+        </div>
+      </div>
+
+      <div class="card section">
+        <div class="card-title"><h2 style="margin:0">Timeline</h2>
+          <span class="small muted">every step is audited and in the Decision Ledger</span></div>
+        <ol style="list-style:none;padding:0;margin:0">
+          ${data.timeline.map(t => `
+            <li style="display:flex;gap:14px;padding:10px 0;border-bottom:1px solid var(--line)">
+              <div style="min-width:132px" class="small"><strong>${esc(t.step)}</strong><br>
+                <span class="muted">${fmtDateTime(t.at)}</span></div>
+              <div class="small">
+                <div>by <strong>${esc(t.by)}</strong>${t.recovered != null ? ` · recovered ${money(t.recovered, t.currency)}` : ''}</div>
+                ${t.note ? `<div class="muted" style="margin-top:3px">${esc(t.note)}</div>` : ''}
+              </div>
+            </li>`).join('')}
+        </ol>
+      </div>
+
+      ${data.finding ? `
+      <div class="card section">
+        <div class="card-title"><h2 style="margin:0">Linked finding</h2>
+          <span class="badge ${SEV_BADGE[data.finding.severity] || 'badge-neutral'}">${esc(data.finding.severity || '')}</span></div>
+        <p class="small" style="margin:0"><a href="#/findings/${data.finding.id}"><strong>${esc(data.finding.title)}</strong></a>
+          - ${esc(data.finding.rule || '')} · status: ${esc(data.finding.status || '')}.</p>
+      </div>` : ''}
+
+      ${data.ledger.length ? `
+      <div class="card section">
+        <div class="card-title"><h2 style="margin:0">Decision Ledger entries</h2>
+          <a class="small" href="#/reports">Full ledger →</a></div>
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>When</th><th>Decision</th><th>Record</th><th>Who</th></tr></thead>
+          <tbody>${data.ledger.map(l => `
+            <tr><td class="small muted">${fmtDateTime(l.ts)}</td>
+              <td class="small"><span class="code-inline">${esc(l.decision)}</span></td>
+              <td class="small">${esc(l.summary)}</td>
+              <td class="small">${esc(l.actor_label)}</td></tr>`).join('')}
+          </tbody></table></div>
+      </div>` : ''}
+
+      <div class="card small muted">${esc(data.phaseNote)}</div>`;
+
+    // action buttons per server-computed permissions
+    const btns = [];
+    if (p.canApprove) btns.push('<button class="btn btn-primary" data-tr="approve">✓ Approve…</button>');
+    if (p.canReject) btns.push('<button class="btn" data-tr="reject">✕ Reject…</button>');
+    if (p.canStart) btns.push('<button class="btn btn-primary" data-tr="start">▶ Start work…</button>');
+    if (p.canComplete) btns.push('<button class="btn btn-primary" data-tr="complete">🏁 Complete…</button>');
+    if (p.canCancel) btns.push('<button class="btn" data-tr="cancel">Cancel…</button>');
+    $('#action-buttons').innerHTML = btns.join('');
+    $$('[data-tr]', $('#action-buttons')).forEach(b => {
+      b.onclick = () => transitionModal(id, b.dataset.tr, a, done);
+    });
+  } catch (e) {
+    if (e.message === 'Signed out.') return;
+    v.innerHTML = `<a class="small" href="#/actions">← Actions</a>
+      <div class="alert alert-error" role="alert" style="margin-top:10px">${esc(e.message)}</div>`;
+  }
+}
+
+function transitionModal(id, verb, a, done) {
+  const cfg = {
+    approve: {
+      title: 'Approve this action?', confirm: 'Approve',
+      intro: `Approving authorises the work to start. Your name, the time and your note are written to the audit log and the Decision Ledger.`,
+      fields: `<div class="field"><label for="tr-note">Note (optional)</label>
+        <textarea id="tr-note" rows="2" placeholder="e.g. Approved - proceed with the demand notice."></textarea></div>`,
+    },
+    reject: {
+      title: 'Reject this action?', confirm: 'Reject',
+      intro: 'The action stops here. Your reason is required and is recorded permanently.',
+      fields: `<div class="field"><label for="tr-reason">Reason (required)</label>
+        <textarea id="tr-reason" rows="2" placeholder="e.g. Covered by the group MSA - false positive."></textarea></div>`,
+    },
+    start: {
+      title: 'Start work?', confirm: 'Start work',
+      intro: 'Only approved actions can start. Starting records who began the work and when.',
+      fields: '',
+    },
+    complete: {
+      title: 'Complete this action?', confirm: 'Complete',
+      intro: `Enter the cash actually recovered. This is recorded separately from the identified leakage - never merged with it. Enter 0 if nothing was recovered (loss prevented).`,
+      fields: `<div class="field"><label for="tr-rec">Money actually recovered (${esc(a.recovered_currency || a.currency || 'NGN')}) (required)</label>
+        <input id="tr-rec" type="number" min="0" step="0.01" value="${a.recovered_amount ?? 0}">
+        <div class="small muted">Expected value of this action: ${a.expected_value > 0 ? money(a.expected_value, a.currency) : 'none (compliance)'}</div></div>
+        <div class="field"><label for="tr-note">What actually happened? (required)</label>
+        <textarea id="tr-note" rows="2" placeholder="e.g. Part payment received (60%); remainder on a payment plan."></textarea></div>`,
+    },
+    cancel: {
+      title: 'Cancel this action?', confirm: 'Cancel action',
+      intro: 'Cancelling is recorded with your reason. History is never deleted - propose a new action if needed.',
+      fields: `<div class="field"><label for="tr-reason">Reason (required)</label>
+        <textarea id="tr-reason" rows="2" placeholder="e.g. Superseded by a group-level negotiation."></textarea></div>`,
+    },
+  }[verb];
+
+  const m = openModal(`
+    <h2 id="modal-title">${esc(cfg.title)}</h2>
+    <p class="small">${cfg.intro}</p>
+    ${cfg.fields}
+    <div id="tr-msg"></div>
+    <div class="modal-actions">
+      <button class="btn" onclick="document.getElementById('modal-backdrop').hidden=true">Back</button>
+      <button class="btn btn-primary" id="tr-ok">${esc(cfg.confirm)}</button>
+    </div>`);
+  $('#tr-ok', m).onclick = async () => {
+    const body = {};
+    if ($('#tr-note', m)) body.note = $('#tr-note', m).value;
+    if ($('#tr-reason', m)) body.reason = $('#tr-reason', m).value;
+    if ($('#tr-rec', m)) body.recovered_amount = Number($('#tr-rec', m).value);
+    try {
+      const r = await api(`/api/actions/${id}/${verb}`, { method: 'POST', body });
+      closeModal(); toast(r.message, 'good', 5500); done();
+    } catch (e) { $('#tr-msg', m).innerHTML = `<div class="field-error">${esc(e.message)}</div>`; }
+  };
+}
+
+/* ============================================================
+   STAKEHOLDER REPORT + DECISION LEDGER (Phase 3)
+   ============================================================ */
+async function viewReports() {
+  setActiveNav('reports');
+  state.reportsTab = state.reportsTab || 'report';
+  const canExport = ['admin', 'analyst'].includes(state.user.role);
+  const v = $('#view');
+  v.innerHTML = `
+    <div class="spread no-print">
+      <div>
+        <h1>Stakeholder report</h1>
+        <p class="page-sub">One page for leadership: outcomes, workflow speed, rule performance and proof -
+          every figure computed by code from your rows, with sources and assumptions noted.</p>
+      </div>
+      <div class="row">
+        <button class="btn btn-sm" id="rep-print" title="Opens your browser's print dialog - choose Save as PDF">Export PDF</button>
+        ${canExport ? '<button class="btn btn-sm" id="rep-csv">Export report CSV</button>' : ''}
+      </div>
+    </div>
+    <div class="tabs no-print" role="tablist">
+      <button class="tab ${state.reportsTab === 'report' ? 'active' : ''}" data-rtab="report" role="tab"
+        aria-selected="${state.reportsTab === 'report'}">Report</button>
+      <button class="tab ${state.reportsTab === 'ledger' ? 'active' : ''}" data-rtab="ledger" role="tab"
+        aria-selected="${state.reportsTab === 'ledger'}">Decision Ledger</button>
+    </div>
+    <div id="reports-panel">
+      <div class="skeleton" style="height:120px"></div>
+      <div class="skeleton" style="height:240px;margin-top:14px"></div>
+    </div>`;
+  $('#rep-print').onclick = () => window.print();
+  if (canExport) $('#rep-csv').onclick = () => window.open('/api/reports/stakeholder/csv', '_blank');
+  $$('[data-rtab]').forEach(t => t.onclick = () => {
+    state.reportsTab = t.dataset.rtab;
+    $$('[data-rtab]').forEach(x => {
+      x.classList.toggle('active', x.dataset.rtab === state.reportsTab);
+      x.setAttribute('aria-selected', String(x.dataset.rtab === state.reportsTab));
+    });
+    state.reportsTab === 'report' ? renderReportTab() : renderLedgerTab();
+  });
+  state.reportsTab === 'report' ? renderReportTab() : renderLedgerTab();
+}
+
+async function renderReportTab() {
+  const panel = $('#reports-panel');
+  const seq = ++viewSeq;
+  try {
+    const d = await api('/api/reports/stakeholder');
+    if (seq !== viewSeq) return;
+    const o = d.outcomes;
+    const base = d.meta.baseCurrency;
+    const timing = (t, label, expl) => `
+      <div class="kpi">
+        <div class="kpi-label">${label}</div>
+        <div class="kpi-value" style="font-size:20px">${t ? t.avgHours + ' h' : '—'}</div>
+        <div class="kpi-hint">${t ? `average over ${t.n} action(s)` : expl}</div>
+      </div>`;
+    panel.innerHTML = `
+      <div class="section card">
+        <div class="card-title">
+          <h2 style="margin:0">${esc(d.meta.company)} — stakeholder report</h2>
+          <span class="row" style="gap:8px">
+            ${d.meta.isSample ? '<span class="badge badge-warn">SAMPLE DATA</span>' : ''}
+            <span class="small muted">generated ${fmtDateTime(d.meta.generatedAt)} · base ${esc(base)} · ${esc(d.meta.scopeNote)}</span>
+          </span>
+        </div>
+
+        <h3 style="margin:14px 0 6px">Outcomes - three separate numbers, never added together</h3>
+        <div class="kpis">
+          <div class="kpi bad"><div class="kpi-label">Identified leakage</div>
+            <div class="kpi-value">${money(o.identified, base)}</div>
+            <div class="kpi-hint">${num(o.identifiedCount)} open finding(s) · rule-based</div></div>
+          <div class="kpi warn"><div class="kpi-label">Approved for recovery</div>
+            <div class="kpi-value">${money(o.approved, base)}</div>
+            <div class="kpi-hint">${num(o.approvedCount)} action(s) authorised by an approver</div></div>
+          <div class="kpi ${o.recovered > 0 ? 'good' : ''}"><div class="kpi-label">Recovered (actual cash)</div>
+            <div class="kpi-value">${money(o.recovered, base)}</div>
+            <div class="kpi-hint">${num(o.recoveredCount)} completed action(s) with recovery</div></div>
+          <div class="kpi"><div class="kpi-label">Baseline</div>
+            <div class="kpi-value">${o.baseline ? money(o.baseline.identified, base) : '—'}</div>
+            <div class="kpi-hint">${o.baseline ? 'captured ' + fmtDate(o.baseline.capturedAt) : 'set on first detection run'}</div></div>
+          <div class="kpi"><div class="kpi-label">Change vs baseline</div>
+            <div class="kpi-value">${o.change !== null && o.change !== undefined ? money(o.change, base) : '—'}</div>
+            <div class="kpi-hint">new leakage minus resolved</div></div>
+          <div class="kpi"><div class="kpi-label">Losses prevented</div>
+            <div class="kpi-value">${money(o.prevented.value, base)}</div>
+            <div class="kpi-hint">${num(o.prevented.count)} completed action(s) that recovered no cash</div></div>
+        </div>
+        <p class="conv-note" style="margin-bottom:0">
+          ${num(o.awaitingApproval)} proposal(s) currently await approval. Identified, approved and recovered are
+          reported separately on purpose: only "recovered" is money that actually moved.</p>
+      </div>
+
+      <div class="section card">
+        <div class="card-title"><h2 style="margin:0">Workflow speed</h2>
+          <span class="small muted">averages over actions that have real timestamps</span></div>
+        <div class="kpis">
+          ${timing(d.timings.detectionToProposal, 'Detection → proposal', 'no proposals yet')}
+          ${timing(d.timings.proposalToApproval, 'Proposal → approval', 'no approvals yet')}
+          ${timing(d.timings.approvalToCompletion, 'Approval → completion', 'no completions yet')}
+        </div>
+        <p class="small muted" style="margin-bottom:0">"—" means there is no data yet, not zero.
+          Every timestamp comes from the workflow itself (audit-logged), never estimated.</p>
+      </div>
+
+      <div class="grid grid-2 section">
+        <div class="card">
+          <div class="card-title"><h2 style="margin:0">Actions by status</h2></div>
+          <table class="data">
+            <thead><tr><th>Status</th><th>Count</th><th>Approved value</th><th>Recovered</th></tr></thead>
+            <tbody>${d.actionsByStatus.length ? d.actionsByStatus.map(r => `
+              <tr><td>${ACTION_STATUS_LABEL[r.status] || esc(r.status)}</td><td class="mono">${num(r.n)}</td>
+                <td class="mono">${r.expected_base ? money(r.expected_base, base) : '—'}</td>
+                <td class="mono">${r.recovered_base ? money(r.recovered_base, base) : '—'}</td></tr>`).join('')
+              : '<tr><td colspan="4" class="muted small">No actions yet.</td></tr>'}</tbody>
+          </table>
+        </div>
+        <div class="card">
+          <div class="card-title"><h2 style="margin:0">Findings by rule</h2>
+            <span class="small muted">open = counts toward identified</span></div>
+          <table class="data">
+            <thead><tr><th>Rule</th><th>Open</th><th>Open value</th><th>Dismissed</th></tr></thead>
+            <tbody>${d.rules.length ? d.rules.map(r => `
+              <tr><td class="small"><span class="code-inline">${esc(r.rule)}</span></td>
+                <td class="mono">${num(r.open)}</td>
+                <td class="mono">${money(r.openValue, base)}</td>
+                <td class="mono">${num(r.dismissed)}</td></tr>`).join('')
+              : '<tr><td colspan="4" class="muted small">No findings yet.</td></tr>'}</tbody>
+          </table>
+        </div>
+      </div>
+
+      <div class="grid grid-3 section">
+        <div class="card"><div class="kpi-label">Data health score</div>
+          <div class="kpi-value" style="font-size:22px">${num(d.health.score)} / 100</div>
+          <div class="kpi-hint">${num(d.health.flagged)} flagged · ${num(d.health.excluded)} excluded rows</div></div>
+        <div class="card"><div class="kpi-label">Audit log</div>
+          <div class="kpi-value" style="font-size:22px">${num(d.governance.auditCount)}</div>
+          <div class="kpi-hint">hash-chained, tamper-evident</div></div>
+        <div class="card"><div class="kpi-label">Decision Ledger</div>
+          <div class="kpi-value" style="font-size:22px">${d.governance.ledgerCount === null ? '—' : num(d.governance.ledgerCount)}</div>
+          <div class="kpi-hint">${d.governance.ledgerChain
+            ? (d.governance.ledgerChain.ok ? `chain verified (${d.governance.ledgerChain.checked} entries)` : 'CHAIN BROKEN')
+            : 'department scope'}</div></div>
+      </div>
+
+      <div class="card section">
+        <div class="card-title"><h2 style="margin:0">Sources &amp; assumptions</h2>
+          <span class="badge badge-info">transparency</span></div>
+        <ul class="small" style="margin:0;padding-left:20px;color:var(--ink-2)">
+          ${d.notes.map(n => `<li style="margin-bottom:4px">${esc(n)}</li>`).join('')}
+        </ul>
+      </div>`;
+  } catch (e) {
+    if (e.message === 'Signed out.' || seq !== viewSeq) return;
+    panel.innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+  }
+}
+
+async function renderLedgerTab() {
+  const panel = $('#reports-panel');
+  const seq = ++viewSeq;
+  try {
+    const d = await api('/api/ledger');
+    if (seq !== viewSeq) return;
+    panel.innerHTML = `
+      <div class="section card">
+        <div class="card-title">
+          <h2 style="margin:0">Decision Ledger</h2>
+          <span class="row" style="gap:8px">
+            <span class="badge ${d.chain.ok ? 'badge-good' : 'badge-bad'}" id="chain-badge">
+              ${d.chain.ok ? `✓ chain verified (${d.chain.checked} entries)` : '✗ chain broken'}</span>
+            <button class="btn btn-sm" id="reverify">Verify now</button>
+          </span>
+        </div>
+        <p class="small muted" style="margin-top:0">${esc(d.note)}</p>
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>When</th><th>Decision</th><th>Record</th><th>Who</th><th>Amount</th></tr></thead>
+          <tbody>${d.items.length ? d.items.map(l => `
+            <tr>
+              <td class="small muted">${fmtDateTime(l.ts)}</td>
+              <td class="small"><span class="code-inline">${esc(l.decision)}</span></td>
+              <td class="small">${esc(l.summary)}</td>
+              <td class="small">${esc(l.actor_label)}</td>
+              <td class="mono small">${l.amount != null && l.amount !== 0 ? money(l.amount, l.currency) : '—'}</td>
+            </tr>`).join('') : '<tr><td colspan="5" class="muted small">No entries yet.</td></tr>'}</tbody>
+        </table></div>
+        <p class="small muted" style="margin-bottom:0">Showing ${d.items.length} of ${d.total} entries (latest first).
+          Amounts are recorded in their own currency with the base equivalent where a sample FX rate exists.</p>
+      </div>`;
+    $('#reverify').onclick = async () => {
+      try {
+        const r = await api('/api/ledger/verify');
+        const b = $('#chain-badge');
+        b.className = 'badge ' + (r.ok ? 'badge-good' : 'badge-bad');
+        b.textContent = r.ok ? `✓ chain verified (${r.checked} entries)` : '✗ chain broken';
+        toast(r.ok ? 'Ledger chain verified - no entry was altered.' : 'CHAIN BROKEN - an entry was altered.', r.ok ? 'good' : 'bad', 5500);
+      } catch (e) { toast(e.message, 'bad'); }
+    };
+  } catch (e) {
+    if (e.message === 'Signed out.' || seq !== viewSeq) return;
+    panel.innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+  }
 }
 
 /* ============================================================

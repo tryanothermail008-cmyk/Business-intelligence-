@@ -304,6 +304,57 @@ CREATE TABLE IF NOT EXISTS baselines (
   findings_count INTEGER NOT NULL,
   run_id INTEGER
 );
+
+-- Phase 3: actions with a mandatory approval workflow.
+-- Nothing is ever executed without approval: status starts at 'proposed'
+-- and only an approver who did NOT propose it can move it forward.
+-- identified (findings) != approved (authorized here) != recovered (actual).
+CREATE TABLE IF NOT EXISTS actions (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  finding_id INTEGER REFERENCES findings(id),
+  title TEXT NOT NULL,
+  description TEXT,
+  status TEXT NOT NULL DEFAULT 'proposed'
+    CHECK (status IN ('proposed','approved','in_progress','completed','rejected','cancelled')),
+  expected_value REAL NOT NULL DEFAULT 0,
+  currency TEXT NOT NULL DEFAULT 'NGN',
+  expected_base REAL,
+  proposed_by INTEGER NOT NULL REFERENCES users(id),
+  proposed_at TEXT NOT NULL,
+  approved_by INTEGER, approved_at TEXT, approval_note TEXT,
+  rejected_by INTEGER, rejected_at TEXT, rejection_reason TEXT,
+  started_by INTEGER, started_at TEXT,
+  completed_by INTEGER, completed_at TEXT,
+  recovered_amount REAL, recovered_currency TEXT, recovered_base REAL,
+  completion_note TEXT,
+  unit TEXT, region TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_actions_company_status ON actions(company_id, status);
+CREATE INDEX IF NOT EXISTS idx_actions_finding ON actions(finding_id);
+-- at most one live action per finding (prevents double-counting recovery)
+CREATE UNIQUE INDEX IF NOT EXISTS uq_actions_finding_live ON actions(company_id, finding_id)
+  WHERE finding_id IS NOT NULL AND status IN ('proposed','approved','in_progress','completed');
+
+-- Phase 3: Decision Ledger - append-only, hash-chained record of every
+-- money-relevant decision (propose/approve/reject/complete/dismiss/baseline).
+CREATE TABLE IF NOT EXISTS ledger (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  ts TEXT NOT NULL,
+  actor_id INTEGER,
+  actor_label TEXT NOT NULL,
+  decision TEXT NOT NULL,
+  entity_type TEXT NOT NULL,
+  entity_id INTEGER NOT NULL,
+  summary TEXT NOT NULL,
+  amount REAL, currency TEXT, amount_base REAL,
+  prev_hash TEXT NOT NULL,
+  hash TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_ledger_company_ts ON ledger(company_id, ts);
 `);
 }
 

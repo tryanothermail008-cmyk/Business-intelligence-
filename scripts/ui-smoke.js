@@ -214,10 +214,73 @@ async function main() {
   await waitFor(() => text('#toasts').includes('Detection complete'), 12000, 'run toast');
   check('re-run completes idempotently', text('#toasts').includes('Detection complete'));
 
-  console.log('9. Search');
+  console.log('9. Actions & approvals (Phase 3)');
+  window.location.hash = '#/actions';
+  await waitFor(() => $('#af-status'), 10000, 'actions shell');
+  await waitFor(() => $('#new-action-btn') && $$('a[href^="#/actions/"]', window.document).length > 0,
+    12000, 'actions list loaded');
+  check('actions headline figures render', $$('.kpi', window.document).length >= 5, `got ${$$('.kpi', window.document).length}`);
+  check('actions list has rows', $$('a[href^="#/actions/"]', window.document).length > 0);
+  check('propose button for admin', !!$('#new-action-btn'));
+  check('workflow explained honestly', text('#view').includes('Nothing is ever executed without approval'));
+
+  // --- seeded awaiting-approval action: admin (not the proposer) may approve ---
+  window.location.hash = '#/actions/3';
+  await waitFor(() => text('#view').includes('Waiting for approval'), 10000, 'action detail');
+  check('waiting-for-approval banner', text('#view').includes('never the person who proposed it'));
+  check('approve offered to a different approver', !!$('[data-tr="approve"]'));
+  check('timeline rendered', text('#view').includes('Timeline'));
+  check('action ledger entries shown', text('#view').includes('Decision Ledger entries'));
+
+  // --- admin creates own action, then cannot self-approve (two-person rule) ---
+  window.location.hash = '#/actions';
+  await waitFor(() => !!$('#new-action-btn'), 10000, 'actions back');
+  $('#new-action-btn').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => !$('#modal-backdrop').hidden && !!$('#ca-title'), 5000, 'create modal');
+  check('create modal requires approval flow', text('#modal').includes('needs approval'));
+  $('#ca-title').value = 'SMOKE test action (cancelled at the end)';
+  $('#ca-ok').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => /#\/actions\/\d+/.test(window.location.hash) && text('#view').includes('Awaiting approval'), 10000, 'new action detail');
+  check('new action lands on detail', /#\/actions\/\d+/.test(window.location.hash));
+  check('two-person rule blocks self-approval', text('#view').includes('Two-person rule'), text('#view').slice(0, 120));
+  check('no approve button for own proposal', !$('[data-tr="approve"]'));
+  // cancel it so the demo list stays tidy (reason required)
+  check('proposer can cancel own proposal', !!$('[data-tr="cancel"]'));
+  $('[data-tr="cancel"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => !!$('#tr-reason'), 5000, 'cancel modal');
+  $('#tr-reason').value = 'Smoke test cleanup';
+  $('#tr-ok').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => text('#view').includes('Cancelled'), 10000, 'cancelled state');
+  check('cancel records reason and state', text('#view').includes('Cancelled'));
+
+  // --- Stakeholder report ---
+  window.location.hash = '#/reports';
+  await waitFor(() => text('#view').includes('stakeholder report'), 10000, 'report');
+  check('three outcomes kept separate', text('#view').includes('Identified leakage') && text('#view').includes('Approved for recovery') && text('#view').includes('Recovered (actual cash)'));
+  check('never-merged explanation shown', text('#view').includes('never added together'));
+  check('workflow timings rendered', text('#view').includes('Detection → proposal'));
+  check('losses prevented tile', text('#view').includes('Losses prevented'));
+  check('sources and assumptions listed', text('#view').includes('computed by code from stored rows'));
+  check('sample data labelled', text('#view').includes('SAMPLE DATA'));
+  check('print/PDF button present', !!$('#rep-print'));
+
+  // --- Decision Ledger tab ---
+  $('[data-rtab="ledger"]').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => $('#reverify') && text('#view').includes('chain verified'), 10000, 'ledger tab');
+  check('ledger chain verified badge', text('#view').includes('chain verified'));
+  check('ledger rows listed', $$('table.data tbody tr', window.document).length > 0);
+  check('verify-now button present', !!$('#reverify'));
+  $('#reverify').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => text('#toasts').includes('verified'), 8000, 'verify toast');
+  check('re-verify confirms intact chain', text('#toasts').includes('no entry was altered'));
+
+  console.log('10. Search');
   window.location.hash = '#/home';
   await waitFor(() => text('#view').includes('Attention'), 8000, 'home again');
   check('home attention present (Phase 2)', $$('.attention', window.document).length > 0);
+  check('await-approval attention item (Phase 3)',
+    $$('.attention', window.document).some(el => el.textContent.includes('approval')),
+    $$('.attention', window.document).map(el => el.textContent.trim().slice(0, 60)).join(' | ').slice(0, 200));
   $('#search-trigger').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await waitFor(() => !$('#search-overlay').hidden, 5000, 'search open');
   $('#search-input').value = 'dash';
@@ -226,12 +289,12 @@ async function main() {
   check('global search returns results', $$('.search-item', window.document).length > 0);
   $('#search-close').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 
-  console.log('10. Logout');
+  console.log('11. Logout');
   $('#menu-logout').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await waitFor(() => $('#login-form'), 8000, 'login after logout');
   check('logout returns to login', !!$('#login-form'));
 
-  console.log('11. Runtime errors');
+  console.log('12. Runtime errors');
   const realErrors = errors.filter(e => !e.includes('Could not parse CSS') && !e.includes('css'));
   check('no JS runtime errors', realErrors.length === 0, JSON.stringify(realErrors.slice(0, 5)));
 

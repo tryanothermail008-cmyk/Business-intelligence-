@@ -1,6 +1,6 @@
 'use strict';
 /**
- * Decision Layer - Phase 1 server entry point.
+ * Decision Layer - server entry point (Phases 1-3).
  * Express app: security headers, sessions, API routes, static frontend.
  */
 require('dotenv').config();
@@ -65,13 +65,16 @@ app.get('/api/health', (req, res) => {
   try {
     seeded = !!getDb().prepare('SELECT id FROM companies WHERE slug = ?').get('aurora-demo');
   } catch (e) { /* db not ready */ }
-  res.json({ ok: true, app: 'decision-layer', phase: 2, seeded, node: process.version });
+  res.json({ ok: true, app: 'decision-layer', phase: 3, seeded, node: process.version });
 });
 
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/datasets', require('./routes/datasets'));
 app.use('/api/dashboards', require('./routes/dashboards'));
 app.use('/api/findings', require('./routes/findings'));
+app.use('/api/actions', require('./routes/actions'));
+app.use('/api/ledger', require('./routes/ledger'));
+app.use('/api/reports', require('./routes/reports'));
 app.use('/api/admin', require('./routes/admin'));
 app.use('/api', require('./routes/misc'));
 
@@ -97,7 +100,7 @@ app.use((err, req, res, next) => {
 function start() {
   getDb(); // run migrations
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Decision Layer (Phase 1) listening on http://0.0.0.0:${PORT}`);
+    console.log(`Decision Layer (Phase 3) listening on http://0.0.0.0:${PORT}`);
   });
   server.keepAliveTimeout = 61000;
   server.headersTimeout = 65000;

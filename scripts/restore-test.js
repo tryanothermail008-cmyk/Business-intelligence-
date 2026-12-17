@@ -49,7 +49,7 @@ function main() {
 
   console.log('4. Row counts…');
   const counts = {};
-  for (const t of ['companies', 'users', 'datasets', 'invoices', 'payments', 'contracts', 'findings', 'rules', 'detection_runs', 'baselines', 'audit_log']) {
+  for (const t of ['companies', 'users', 'datasets', 'invoices', 'payments', 'contracts', 'findings', 'rules', 'detection_runs', 'baselines', 'audit_log', 'actions', 'ledger']) {
     counts[t] = db.prepare(`SELECT COUNT(*) AS c FROM ${t}`).get().c;
   }
   console.log('   ' + JSON.stringify(counts));
@@ -59,6 +59,20 @@ function main() {
   if (counts.findings < 1) fail('no findings in backup - Phase 2 detection never ran');
   if (counts.baselines < 1) fail('no baseline captured - Phase 2 outcomes tracking missing');
   console.log('   ✓ Phase 2 findings + baseline present in backup');
+
+  // Phase 3: workflow actions across states + Decision Ledger
+  if (counts.actions < 1) fail('no actions in backup - Phase 3 workflow missing');
+  if (counts.ledger < 1) fail('no Decision Ledger entries in backup');
+  const byStatus = {};
+  for (const s of db.prepare("SELECT status, COUNT(*) AS c FROM actions WHERE company_id = 1 GROUP BY status").all()) {
+    byStatus[s.status] = s.c;
+  }
+  for (const st of ['proposed', 'approved', 'in_progress', 'completed', 'rejected']) {
+    if (!byStatus[st]) fail(`missing '${st}' action in backup - workflow demo incomplete`);
+  }
+  const rec = db.prepare("SELECT recovered_amount, recovered_base FROM actions WHERE company_id = 1 AND status = 'completed' AND recovered_amount > 0").all();
+  if (rec.length < 1) fail('no completed recovery recorded - expected vs actual tracking missing');
+  console.log('   ✓ Phase 3 actions in all workflow states + recovery recorded');
 
   console.log('5. Audit chain verification on the restored copy…');
   // Re-implement the chain check inline so the test does not depend on app state
@@ -75,6 +89,21 @@ function main() {
     prev = r.hash;
   }
   console.log(`   ✓ ${rows.length} audit entries verified after restore`);
+
+  console.log('6. Decision Ledger chain verification on the restored copy…');
+  const lrows = db.prepare('SELECT * FROM ledger WHERE company_id = 1 ORDER BY id ASC').all();
+  if (lrows.length < 1) fail('no ledger rows for company 1');
+  let lprev = 'GENESIS';
+  for (const r of lrows) {
+    if (r.prev_hash !== lprev) fail(`ledger chain broken at entry ${r.id} (prev hash mismatch)`);
+    const expected = sha256(lprev + JSON.stringify([
+      r.company_id, r.ts, r.actor_id, r.actor_label, r.decision,
+      r.entity_type, r.entity_id, r.summary, r.amount, r.currency, r.amount_base,
+    ]));
+    if (expected !== r.hash) fail(`ledger chain broken at entry ${r.id} (hash mismatch)`);
+    lprev = r.hash;
+  }
+  console.log(`   ✓ ${lrows.length} Decision Ledger entries verified after restore`);
 
   db.close();
   fs.unlinkSync(TMP);

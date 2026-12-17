@@ -114,6 +114,23 @@ router.get('/home', (req, res) => {
     }
   }
 
+  // 4. actions waiting for approval / in flight (Phase 3)
+  const awaitingActions = db.prepare(`
+    SELECT COUNT(*) AS n FROM actions WHERE company_id = ? AND status = 'proposed'
+  `).get(req.user.companyId).n;
+  if (awaitingActions > 0) {
+    const canApprove = ['admin', 'executive'].includes(req.user.role);
+    items.push({
+      id: 'actions-approve', severity: canApprove ? 'high' : 'medium', icon: 'shield',
+      title: canApprove
+        ? `${awaitingActions} action proposal${awaitingActions === 1 ? ' awaits' : 's await'} your approval`
+        : `${awaitingActions} action proposal${awaitingActions === 1 ? ' awaits' : 's await'} approval`,
+      body: 'Nothing is ever executed without approval. Review the proposal, check the expected value, then approve or reject with a note - every decision is recorded in the Decision Ledger.',
+      cta: { label: 'Open Actions', href: '#/actions' },
+      category: 'actions',
+    });
+  }
+
   // Headline figures for home (max 6; dashboards also cap at 6)
   let quick = null;
   if (!health.insufficient) {
@@ -132,6 +149,14 @@ router.get('/home', (req, res) => {
         tone: fsum.identified > 0 ? 'bad' : 'good',
       });
     }
+    if (fsum && fsum.completedCount > 0 && quick.length < 6) {
+      quick.push({
+        label: 'Money recovered',
+        value: fmtMoney(fsum.recovered, process.env.BASE_CURRENCY || 'NGN'),
+        hint: `from ${fsum.completedCount} completed action(s) - cash actually recorded, kept separate`,
+        tone: fsum.recovered > 0 ? 'good' : '',
+      });
+    }
   }
 
   res.json({
@@ -140,8 +165,8 @@ router.get('/home', (req, res) => {
       return rank[a.severity] - rank[b.severity];
     }),
     quick,
-    phase: 2,
-    phaseNote: 'Phases 1-2 are live: secure login, roles, isolation, audit, upload, cleaning, dashboards + leakage rules, findings with explanations. Actions/approvals/ledger (Phase 3) and chat/forecasting/alerts (Phase 4) come next.',
+    phase: 3,
+    phaseNote: 'Phases 1-3 are live: secure login, roles, isolation, audit, upload, cleaning, dashboards, leakage findings + the approval workflow with Decision Ledger and Stakeholder Report. Chat/forecasting/alerts (Phase 4) come next.',
   });
 });
 
@@ -189,9 +214,10 @@ router.get('/search', (req, res) => {
     { title: 'Department dashboard', href: '#/dashboards/department', keywords: 'department unit my' },
     { title: 'Data Health', href: '#/dashboards/data-health', keywords: 'data health quality duplicates missing' },
     { title: 'Profile & security', href: '#/profile', keywords: 'profile password mfa two factor sessions' },
-    { title: 'Findings (Phase 2)', href: '#/findings', keywords: 'findings leakage rules explain' },
-    { title: 'Actions (Phase 3)', href: '#/actions', keywords: 'actions approvals ledger' },
-    { title: 'Reports (Phase 3)', href: '#/reports', keywords: 'report stakeholder presentation' },
+    { title: 'Findings', href: '#/findings', keywords: 'findings leakage rules explain' },
+    { title: 'Actions & approvals', href: '#/actions', keywords: 'actions approvals approve reject recover workflow' },
+    { title: 'Stakeholder report', href: '#/reports', keywords: 'report stakeholder outcomes approved recovered' },
+    { title: 'Decision Ledger', href: '#/reports', keywords: 'ledger decisions hash chained tamper evident' },
     { title: 'Ask (Phase 4)', href: '#/ask', keywords: 'ask chat question' },
   ];
   if (req.user.role === 'admin') {
@@ -252,7 +278,7 @@ router.get('/phase-status', (req, res) => {
     phases: [
       { n: 1, title: 'Secure foundation', status: 'live', includes: 'Login, MFA, roles, data isolation, audit log, upload, cleaning, first dashboards' },
       { n: 2, title: 'Leakage detection', status: 'live', includes: 'Leakage rules, findings with value/severity/source rows, plain-language explanations' },
-      { n: 3, title: 'Decisions & proof', status: 'planned', includes: 'Actions, approvals, Decision Ledger, Stakeholder Report, presentations' },
+      { n: 3, title: 'Decisions & proof', status: 'live', includes: 'Actions with mandatory approvals, Decision Ledger, Stakeholder Report with outcomes' },
       { n: 4, title: 'Intelligence & alerts', status: 'planned', includes: 'Chat with citations, cash-flow forecasting, what-if scenarios, alerts, scheduled emails' },
     ],
   });

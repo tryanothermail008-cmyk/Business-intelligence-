@@ -65,7 +65,7 @@ app.get('/api/health', (req, res) => {
   try {
     seeded = !!getDb().prepare('SELECT id FROM companies WHERE slug = ?').get('aurora-demo');
   } catch (e) { /* db not ready */ }
-  res.json({ ok: true, app: 'decision-layer', phase: 4, seeded, node: process.version });
+  res.json({ ok: true, app: 'decision-layer', phase: 5, seeded, node: process.version });
 });
 
 app.use('/api/auth', require('./routes/auth'));

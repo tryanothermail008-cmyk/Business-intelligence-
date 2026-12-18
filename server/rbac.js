@@ -147,9 +147,75 @@ function auditView(req, entityType, entityId, detail) {
   });
 }
 
+/* ---------------- role / capability matrix (single source of truth) ----------------
+ * Every capability below is enforced on the SERVER by the routes named in
+ * `enforcedBy`. The UI reads the same matrix (via /api/auth/me and
+ * /api/admin/roles) so what each persona SEES always matches what the
+ * server ALLOWS.
+ */
+const CAPABILITIES = [
+  { id: 'view_home', label: 'Home & attention feed', enforcedBy: 'loadSession', roles: ['admin', 'analyst', 'executive', 'department'] },
+  { id: 'view_findings', label: 'View leakage findings (own unit for Department)', enforcedBy: 'findings router unit scope', roles: ['admin', 'analyst', 'executive', 'department'] },
+  { id: 'run_detection', label: 'Run detection', enforcedBy: 'POST /api/findings/run', roles: ['admin', 'analyst'] },
+  { id: 'configure_rules', label: 'Configure detection rules & thresholds', enforcedBy: 'PUT /api/findings/rules/:code', roles: ['admin'] },
+  { id: 'dismiss_findings', label: 'Dismiss / restore findings', enforcedBy: 'POST /api/findings/:id/dismiss', roles: ['admin', 'analyst'] },
+  { id: 'view_actions', label: 'View recovery actions', enforcedBy: 'actions router unit scope', roles: ['admin', 'analyst', 'executive', 'department'] },
+  { id: 'propose_actions', label: 'Propose recovery actions', enforcedBy: 'actionflow PROPOSE_ROLES', roles: ['admin', 'analyst', 'department'] },
+  { id: 'approve_actions', label: 'Approve / reject actions (never your own proposal)', enforcedBy: 'actionflow APPROVE_ROLES', roles: ['admin', 'executive'] },
+  { id: 'view_ledger', label: 'Decision Ledger (identified vs approved vs recovered)', enforcedBy: 'GET /api/ledger', roles: ['admin', 'analyst', 'executive'] },
+  { id: 'view_reports', label: 'Stakeholder report', enforcedBy: 'GET /api/reports/stakeholder', roles: ['admin', 'analyst', 'executive', 'department'] },
+  { id: 'export_reports', label: 'Export report CSV', enforcedBy: 'requireExportRows', roles: ['admin', 'analyst'] },
+  { id: 'view_dashboards', label: 'Dashboards (company-wide)', enforcedBy: 'dashboards router', roles: ['admin', 'analyst', 'executive'] },
+  { id: 'view_department_dashboard', label: 'Department dashboard (own unit for Department)', enforcedBy: 'metrics unitScope', roles: ['admin', 'analyst', 'executive', 'department'] },
+  { id: 'export_dashboards', label: 'Export dashboards (CSV/XLSX)', enforcedBy: 'requireExportDashboard', roles: ['admin', 'analyst', 'executive'] },
+  { id: 'view_data', label: 'View datasets', enforcedBy: 'GET /api/datasets', roles: ['admin', 'analyst'] },
+  { id: 'upload_data', label: 'Upload / map / clean / import data', enforcedBy: 'POST /api/datasets/* requireRole', roles: ['admin', 'analyst'] },
+  { id: 'export_rows', label: 'Export row-level data', enforcedBy: 'requireExportRows', roles: ['admin', 'analyst'] },
+  { id: 'delete_datasets', label: 'Deactivate / delete datasets', enforcedBy: 'DELETE /api/datasets/:id', roles: ['admin'] },
+  { id: 'view_screening', label: 'Company screening, ranking & scenarios', enforcedBy: 'GET /api/screening', roles: ['admin', 'analyst'] },
+  { id: 'run_screening', label: 'Run screening on uploaded metrics', enforcedBy: 'POST /api/screening/run', roles: ['admin', 'analyst'] },
+  { id: 'ask', label: 'Ask (figures with row citations)', enforcedBy: 'POST /api/chat', roles: ['admin', 'analyst', 'executive', 'department'] },
+  { id: 'forecast', label: 'Cash-flow forecast & what-if', enforcedBy: 'GET /api/forecast', roles: ['admin', 'analyst', 'executive', 'department'] },
+  { id: 'alerts', label: 'View alerts', enforcedBy: 'GET /api/alerts', roles: ['admin', 'analyst', 'executive', 'department'] },
+  { id: 'configure_alerts', label: 'Configure alert rules', enforcedBy: 'PUT /api/alerts/:code', roles: ['admin'] },
+  { id: 'manage_schedules', label: 'Create / run scheduled digests', enforcedBy: 'POST /api/schedules', roles: ['admin'] },
+  { id: 'manage_users', label: 'Manage users & roles', enforcedBy: 'admin router requireRole', roles: ['admin'] },
+  { id: 'security_audit', label: 'Security settings, audit log, backups, FX', enforcedBy: 'admin router requireRole', roles: ['admin'] },
+  { id: 'mfa_self', label: 'Two-factor authentication (own account)', enforcedBy: 'POST /api/auth/mfa/*', roles: ['admin', 'analyst', 'executive', 'department'] },
+];
+
+function can(user, capabilityId) {
+  const cap = CAPABILITIES.find(c => c.id === capabilityId);
+  return !!user && !!cap && cap.roles.includes(user.role);
+}
+
+/** Capability map for the current user (sent with /api/auth/me). */
+function accessFor(user) {
+  const caps = {};
+  for (const c of CAPABILITIES) {
+    caps[c.id] = {
+      granted: c.roles.includes(user.role),
+      label: c.label,
+      enforcedBy: c.enforcedBy,
+    };
+  }
+  return { role: user.role, businessUnit: user.businessUnit || null, capabilities: caps };
+}
+
+function roleMatrix() {
+  return {
+    roles: ROLES.map(r => ({ id: r, label: ROLE_LABELS[r] })),
+    capabilities: CAPABILITIES.map(c => ({
+      id: c.id, label: c.label, enforcedBy: c.enforcedBy,
+      roles: Object.fromEntries(ROLES.map(r => [r, c.roles.includes(r)])),
+    })),
+    note: 'This matrix is the single source of truth: the server routes enforce it and the UI renders it. Hiding a menu item is never the control - the 401/403 is.',
+  };
+}
+
 module.exports = {
   ROLES, ROLE_LABELS, requireAuth, requireRole, unitScope, canSeeDataset,
   maskRow, maskRows, seesUnmasked, isSensitiveField,
   canExportRows, canExportDashboard, requireExportRows, requireExportDashboard,
-  auditView,
+  auditView, CAPABILITIES, can, accessFor, roleMatrix,
 };

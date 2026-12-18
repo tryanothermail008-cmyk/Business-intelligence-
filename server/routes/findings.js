@@ -40,12 +40,20 @@ router.get('/rules', (req, res) => {
     SELECT rule_code, COUNT(*) AS n FROM findings
     WHERE company_id=? AND status='new' GROUP BY rule_code
   `).all(req.user.companyId)) counts[r.rule_code] = r.n;
+  const { SCREEN_CATALOG, SCREEN_CODES } = require('../screen');
   res.json({
     rules: configs.map(c => ({
       code: c.code, name: c.name, problem: c.problem, description: c.description,
       checks: c.checks, valueMethod: c.valueMethod, severityBasis: c.severityBasis,
       enabled: c.enabled, thresholdDefs: c.thresholds, thresholdValues: c.values,
       updatedAt: c.updatedAt, openFindings: counts[c.code] || 0,
+    })),
+    screening: SCREEN_CATALOG.map(c => ({
+      code: c.code, name: c.name, problem: 'company screening',
+      description: c.description, checks: c.checks,
+      valueMethod: c.valueMethod, severityBasis: c.severityBasis,
+      enabled: true, openFindings: counts[c.code] || 0,
+      static: true,
     })),
     canEdit: req.user.role === 'admin',
     note: 'Rules are executable code, not AI. Each card states exactly what it checks and how value is computed.',
@@ -187,6 +195,8 @@ router.get('/:id', (req, res) => {
   if (!f) return res.status(404).json({ error: 'Finding not found (or outside your business unit).' });
 
   const cat = CATALOG.find(c => c.code === f.rule_code);
+  const { SCREEN_CATALOG } = require('../screen');
+  const screenCat = SCREEN_CATALOG.find(c => c.code === f.rule_code);
   const cfg = getRuleConfigs(req.user.companyId).find(c => c.code === f.rule_code);
 
   // fetch evidence rows (masked by role), grouped with dataset info
@@ -236,6 +246,11 @@ router.get('/:id', (req, res) => {
       code: cat.code, name: cat.name, problem: cat.problem, description: cat.description,
       checks: cat.checks, valueMethod: cat.valueMethod, severityBasis: cat.severityBasis,
       config: cfg ? cfg.values : cat.defaults, enabled: cfg ? cfg.enabled : true,
+    } : screenCat ? {
+      code: screenCat.code, name: screenCat.name, problem: 'company screening',
+      description: screenCat.description, checks: screenCat.checks,
+      valueMethod: screenCat.valueMethod, severityBasis: screenCat.severityBasis,
+      config: {}, enabled: true,
     } : null,
     evidence,
     baseCurrency: process.env.BASE_CURRENCY || 'NGN',

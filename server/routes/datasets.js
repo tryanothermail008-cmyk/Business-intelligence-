@@ -14,7 +14,10 @@ const {
 } = require('../mapping');
 
 const router = express.Router();
-router.use(requireAuth);
+// Datasets are an Admin/Analyst area end to end - list, preview, mapping,
+// cleaning, import, export and delete. Other roles get 403 from the server,
+// not just a hidden menu item.
+router.use(requireAuth, requireRole('admin', 'analyst'));
 
 /* ---------- list ---------- */
 router.get('/', (req, res) => {

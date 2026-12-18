@@ -108,7 +108,7 @@ CREATE TABLE IF NOT EXISTS datasets (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   company_id INTEGER NOT NULL REFERENCES companies(id),
   name TEXT NOT NULL,
-  kind TEXT NOT NULL CHECK (kind IN ('invoices','payments','contracts')),
+  kind TEXT NOT NULL CHECK (kind IN ('invoices','payments','contracts','financials')),
   filename TEXT NOT NULL,
   size_bytes INTEGER NOT NULL DEFAULT 0,
   status TEXT NOT NULL DEFAULT 'uploaded'
@@ -397,7 +397,63 @@ CREATE TABLE IF NOT EXISTS email_outbox (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_company ON email_outbox(company_id, created_at);
+
+-- Screening: one row per reported financial metric (entity / period / metric /
+-- source). Multiple sources for the same figure are kept side by side so the
+-- screening engine can flag disagreements instead of silently picking one.
+CREATE TABLE IF NOT EXISTS financial_metrics (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  dataset_id INTEGER NOT NULL REFERENCES datasets(id),
+  raw_row_id INTEGER,
+  entity TEXT NOT NULL,
+  period TEXT NOT NULL,
+  metric TEXT NOT NULL,
+  value REAL NOT NULL,
+  currency TEXT NOT NULL DEFAULT 'NGN',
+  source TEXT NOT NULL,
+  audited TEXT NOT NULL DEFAULT 'unknown' CHECK (audited IN ('yes','no','unknown')),
+  note TEXT,
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_fmetrics_company ON financial_metrics(company_id, entity, period, metric);
 `);
+
+  // datasets.kind gained 'financials' (company screening uploads). SQLite
+  // cannot ALTER a CHECK constraint - rebuild the table once if the live DB
+  // predates the change (fresh DBs already create the new schema above).
+  const dsRow = db.prepare(
+    "SELECT sql FROM sqlite_master WHERE type='table' AND name='datasets'"
+  ).get();
+  if (dsRow && dsRow.sql && !dsRow.sql.includes("'financials'")) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec(`
+CREATE TABLE datasets_v2 (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  name TEXT NOT NULL,
+  kind TEXT NOT NULL CHECK (kind IN ('invoices','payments','contracts','financials')),
+  filename TEXT NOT NULL,
+  size_bytes INTEGER NOT NULL DEFAULT 0,
+  status TEXT NOT NULL DEFAULT 'uploaded'
+    CHECK (status IN ('uploaded','mapped','cleaned','active','error')),
+  row_count INTEGER NOT NULL DEFAULT 0,
+  imported_rows INTEGER NOT NULL DEFAULT 0,
+  is_sample INTEGER NOT NULL DEFAULT 0,
+  mapping_json TEXT,
+  cleaning_json TEXT,
+  error TEXT,
+  uploaded_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL
+);
+INSERT INTO datasets_v2 SELECT * FROM datasets;
+DROP TABLE datasets;
+ALTER TABLE datasets_v2 RENAME TO datasets;
+CREATE INDEX IF NOT EXISTS idx_datasets_company ON datasets(company_id, status);
+`);
+    db.exec('PRAGMA foreign_keys = ON');
+  }
 }
 
 function nowIso() { return new Date().toISOString(); }

@@ -34,9 +34,13 @@ router.get('/:name', (req, res) => {
   if (Array.isArray(payload.table)) {
     payload.table = payload.table.map(r => maskRow(req.user, r));
   }
-  // Department users get a clear scope banner
+  // Role-based scope banner: every persona sees what the server enforces
   if (req.user.role === 'department' && req.user.businessUnit) {
     payload.scopeNote = `You are viewing ${req.user.businessUnit} only. Role-based scope is applied on the server.`;
+  } else if (req.user.role === 'executive') {
+    payload.scopeNote = 'Company-wide aggregates (executive role). Row-level data and row exports are not available to your role.';
+  } else if (req.user.role === 'analyst') {
+    payload.scopeNote = 'Company-wide view (analyst role). Row exports are allowed and every export is written to the audit log.';
   }
   payload.userRole = req.user.role;
   auditView(req, 'dashboard', name, { filters: f });

@@ -49,7 +49,7 @@ function main() {
 
   console.log('4. Row counts…');
   const counts = {};
-  for (const t of ['companies', 'users', 'datasets', 'invoices', 'payments', 'contracts', 'findings', 'rules', 'detection_runs', 'baselines', 'audit_log', 'actions', 'ledger', 'alert_rules', 'schedules', 'email_outbox']) {
+  for (const t of ['companies', 'users', 'datasets', 'invoices', 'payments', 'contracts', 'financial_metrics', 'findings', 'rules', 'detection_runs', 'baselines', 'audit_log', 'actions', 'ledger', 'alert_rules', 'schedules', 'email_outbox']) {
     counts[t] = db.prepare(`SELECT COUNT(*) AS c FROM ${t}`).get().c;
   }
   console.log('   ' + JSON.stringify(counts));

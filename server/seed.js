@@ -394,6 +394,114 @@ function main() {
   fs.writeFileSync(path.join(SAMPLES_DIR, 'SAMPLE_zenith_invoices.csv'), zCsv, 'utf8');
   loadSampleDataset(zenId, zenAdmin, 'invoices', 'SAMPLE_zenith_invoices.csv', zCsv, { excludeDuplicates: false });
 
+  /* ===== Company screening: the three reported scenarios, loaded from the
+   * actual published figures (each row names its source). Loaded through the
+   * same map -> clean -> import pipeline as any upload, then screened by
+   * screen.js (pure code - same rules the "Run screening" button uses). ===== */
+  const screeningFiles = {
+    'SCREENING_CWG.csv': `entity,period,metric,value,currency,source,audited,note
+CWG Plc,FY2025,revenue,65600000000,NGN,Technext24 (audited accounts),yes,audited FY2025 +41% YoY
+CWG Plc,FY2024,revenue,46400000000,NGN,Technext24 (audited accounts),yes,
+CWG Plc,FY2025,profit_after_tax,4975000000,NGN,Technext24 (audited accounts),yes,
+CWG Plc,FY2024,profit_after_tax,3044000000,NGN,Technext24 (audited accounts),yes,
+CWG Plc,FY2025,operating_cash_flow,-2168000000,NGN,Technext24 (audited accounts),yes,turnaround from +5.805bn
+CWG Plc,FY2024,operating_cash_flow,5805000000,NGN,Technext24 (audited accounts),yes,
+CWG Plc,FY2025,contract_assets,11600000000,NGN,Technext24 (audited accounts),yes,unbilled contract assets +623% YoY
+CWG Plc,FY2024,contract_assets,1600000000,NGN,Technext24 (audited accounts),yes,
+CWG Plc,FY2025,trade_receivables,8300000000,NGN,Technext24 (audited accounts),yes,net of ECL
+CWG Plc,FY2024,trade_receivables,5400000000,NGN,Technext24 (audited accounts),yes,
+CWG Plc,FY2025,contract_asset_credit_loss_provision,102300000,NGN,Technext24 (audited accounts),yes,0.9% of contract assets
+CWG Plc,FY2024,contract_asset_credit_loss_provision,16200000,NGN,Technext24 (audited accounts),yes,
+CWG Plc,FY2025,trade_receivable_credit_loss_provision,127300000,NGN,Technext24 (audited accounts),yes,
+CWG Plc,FY2024,trade_receivable_credit_loss_provision,61300000,NGN,Technext24 (audited accounts),yes,
+CWG Plc,FY2025,cash_and_equivalents,5200000000,NGN,Technext24 (audited accounts),yes,
+CWG Plc,FY2024,cash_and_equivalents,6000000000,NGN,Technext24 (audited accounts),yes,
+CWG Plc,FY2025,borrowings,4600000000,NGN,Technext24 (audited accounts),yes,short-term debt up from 2.0bn
+CWG Plc,FY2024,borrowings,2000000000,NGN,Technext24 (audited accounts),yes,
+CWG Plc,FY2025,dividend_total,1767000000,NGN,Technext24 (audited accounts),yes,proposed despite negative operating cash flow
+`,
+    'SCREENING_SCOA.csv': `entity,period,metric,value,currency,source,audited,note
+SCOA Nigeria,FY2025,revenue,8360000000,NGN,Nairametrics (NGX audited filing),yes,-38.4% YoY
+SCOA Nigeria,FY2024,revenue,13530000000,NGN,Nairametrics (NGX audited filing),yes,
+SCOA Nigeria,FY2025,profit_after_tax,553750000,NGN,Nairametrics (NGX audited filing),yes,
+SCOA Nigeria,FY2024,profit_after_tax,228810000,NGN,Nairametrics (NGX audited filing),yes,
+SCOA Nigeria,FY2025,profit_before_tax,804700000,NGN,Nairametrics (NGX audited filing),yes,
+SCOA Nigeria,FY2025,borrowings,12017000000,NGN,Nairametrics (NGX audited filing),yes,borrowings +115.2% YoY
+SCOA Nigeria,FY2024,borrowings,5580000000,NGN,Nairametrics (NGX audited filing),yes,
+SCOA Nigeria,FY2025,total_liabilities,19870000000,NGN,Nairametrics (NGX audited filing),yes,
+SCOA Nigeria,FY2024,total_liabilities,9560000000,NGN,Nairametrics (NGX audited filing),yes,
+SCOA Nigeria,FY2025,total_equity,1730000000,NGN,Nairametrics (NGX audited filing),yes,
+SCOA Nigeria,FY2024,total_equity,1140000000,NGN,Nairametrics (NGX audited filing),yes,
+SCOA Nigeria,FY2025,total_assets,22990000000,NGN,Nairametrics (NGX audited filing),yes,
+SCOA Nigeria,FY2024,total_assets,12010000000,NGN,Nairametrics (NGX audited filing),yes,
+SCOA Nigeria,FY2025,trade_and_other_receivables,11490000000,NGN,Nairametrics (NGX audited filing),yes,up from 904m - trade/other breakdown requested
+SCOA Nigeria,FY2024,trade_and_other_receivables,904000000,NGN,Nairametrics (NGX audited filing),yes,
+SCOA Nigeria,FY2025,finance_costs,0,NGN,Nairametrics (NGX audited filing),yes,zero on 12.017bn debt vs 4.01m in 2024
+SCOA Nigeria,FY2024,finance_costs,4010000,NGN,Nairametrics (NGX audited filing),yes,
+SCOA Nigeria,FY2025,finance_income,42480000,NGN,Nairametrics (NGX audited filing),yes,
+SCOA Nigeria,FY2025,cash_and_equivalents,1050000000,NGN,Nairametrics (NGX audited filing),yes,cash -74% YoY
+SCOA Nigeria,FY2024,revenue,5930000000,NGN,AfricanFinancials (abridged),no,abridged PDF implies +41% growth - conflicts with NGX filing
+SCOA Nigeria,FY2025,revenue,8360000000,NGN,AfricanFinancials (abridged),no,agrees with primary figure
+SCOA Nigeria,FY2025,profit_after_tax,477900000,NGN,AfricanFinancials (abridged),no,equity statement figure - conflicts with primary
+SCOA Nigeria,FY2025,total_assets,23910000000,NGN,AfricanFinancials (abridged),no,conflicts with primary
+SCOA Nigeria,FY2025,operating_cash_flow,-8687259430,NGN,AfricanFinancials (abridged),no,unaudited cash flow statement - net cash used in operations
+`,
+    'SCREENING_TPOWER.csv': `entity,period,metric,value,currency,source,audited,note
+Transcorp Group,FY2025,revenue,544100000000,NGN,AfricanFinancials (abridged),yes,+33% YoY
+Transcorp Group,FY2024,revenue,407900000000,NGN,AfricanFinancials (abridged),yes,
+Transcorp Group,FY2025,profit_after_tax,135900000000,NGN,AfricanFinancials (abridged),yes,+45% YoY
+Transcorp Group,FY2024,profit_after_tax,94100000000,NGN,AfricanFinancials (abridged),yes,
+Transcorp Group,FY2025,operating_profit,197300000000,NGN,AfricanFinancials (abridged),yes,
+Transcorp Group,FY2024,operating_profit,149000000000,NGN,AfricanFinancials (abridged),yes,
+Transcorp Group,FY2025,profit_before_tax,179500000000,NGN,Leadership (AllAfrica),yes,group PBT at settlement announcement
+Transcorp Group,FY2025,dividend_per_share,2,NGN,AfricanFinancials (abridged),yes,doubled from 1.00
+Transcorp Group,FY2024,dividend_per_share,1,NGN,AfricanFinancials (abridged),yes,
+Transcorp Power,FY2025,revenue,398270000000,NGN,Nairametrics (annual report),yes,+30.02% YoY
+Transcorp Power,FY2024,revenue,305940000000,NGN,Nairametrics (annual report),yes,
+Transcorp Power,FY2025,profit_before_tax,120000000000,NGN,Nairametrics (annual report),yes,
+Transcorp Power,FY2024,profit_before_tax,113290000000,NGN,Nairametrics (annual report),yes,
+Transcorp Power,FY2025,profit_after_tax,91420000000,NGN,Nairametrics (annual report),yes,
+Transcorp Power,FY2025,finance_costs,10710000000,NGN,Nairametrics (annual report),yes,
+Transcorp Power,FY2024,finance_costs,9860000000,NGN,Nairametrics (annual report),yes,
+Transcorp Power,FY2025,total_assets,563480000000,NGN,Nairametrics (annual report),yes,
+Transcorp Power,FY2024,total_assets,396780000000,NGN,Nairametrics (annual report),yes,
+Transcorp Power,FY2025,total_equity,183400000000,NGN,Nairametrics (annual report),yes,
+Transcorp Power,FY2024,total_equity,126630000000,NGN,Nairametrics (annual report),yes,
+Transcorp Power,FY2025,total_liabilities,380080000000,NGN,AfricanFinancials (H1-2026),yes,comparative balance sheet
+Transcorp Power,FY2025,trade_and_other_receivables,468390000000,NGN,Nairametrics (annual report),yes,gross receivables +170bn (+57%) YoY
+Transcorp Power,FY2024,trade_and_other_receivables,298390000000,NGN,Nairametrics (annual report),yes,
+Transcorp Power,FY2025,trade_receivables,419680000000,NGN,TheSun (annual report),yes,trade-only breakdown
+Transcorp Power,FY2025,borrowings,30690000000,NGN,TheSun (annual report),yes,interest-bearing loans
+Transcorp Power,FY2024,cash_and_equivalents,8340000000,NGN,MetroBusinessNews (FY2024),yes,end-2024
+Transcorp Power,FY2025,cash_and_equivalents,2220000000,NGN,TheSun (annual report),yes,
+Transcorp Power,FY2025,provisions_doubtful_debts,23160000000,NGN,BusinessDay (9M-2025),no,provisions at Oct2025 up from 15.47bn
+Transcorp Power,FY2024,provisions_doubtful_debts,15470000000,NGN,BusinessDay (FY2024),no,prior-year provisions
+Transcorp Power,FY2025,provisions_doubtful_debts,27600000000,NGN,HiAltitude Capital,no,6.2% of 447.3bn gross receivables
+Transcorp Power,9M2025,receivables_from_top_counterparty,418500000000,NGN,BusinessDay (9M-2025),no,unpaid invoices primarily NBET
+Transcorp Power,9M2025,total_receivables_and_related,432150000000,NGN,BusinessDay (9M-2025),no,invoice book at Sep2025
+Transcorp Power,FY2025,unrecognised_interest_income,72200000000,NGN,TheSun (H1-2026),no,company calculation for 2025 - outside receivables
+Transcorp Power,9M2025,unrecognised_interest_income,126000000000,NGN,BusinessDay (9M-2025),no,as of Sep2025
+Transcorp Power,FY2025,settlement_reconciled_signed,1,NGN,Leadership (AllAfrica),no,reconciled and signed by Transcorp and NBET in Mar2026
+Transcorp Power,FY2025,settlement_cash_received,0,NGN,Leadership (AllAfrica),no,no settlement cash in reported figures yet
+Transcorp Power,HY2026,trade_and_other_receivables,529420000000,NGN,AfricanFinancials (H1-2026),no,gross receivables - net 501.62bn
+Transcorp Power,HY2026,revenue,181970000000,NGN,AfricanFinancials (H1-2026),no,interim revenue
+Transcorp Power,HY2026,profit_after_tax,38500000000,NGN,AfricanFinancials (H1-2026),no,unaudited interim
+Transcorp Power,HY2026,cash_and_equivalents,667930000,NGN,AfricanFinancials (H1-2026),no,
+Transcorp Power,HY2026,borrowings,6363000000,NGN,TheSun (H1-2026),no,total interest-bearing
+Transcorp Power,HY2026,total_equity,189340000000,NGN,AfricanFinancials (H1-2026),no,
+Transcorp Power,HY2026,operating_cash_flow,-4220000000,NGN,AfricanFinancials (H1-2026),no,net cash used in operations
+Transcorp Power,HY2026,operating_cash_flow,-5570000000,NGN,TheSun (H1-2026),no,conflicts with AfricanFinancials figure
+`,
+  };
+  for (const [fn, content] of Object.entries(screeningFiles)) {
+    fs.writeFileSync(path.join(SAMPLES_DIR, fn), content, 'utf8');
+    const up = loadSampleDataset(auroraId, userIds['admin@aurora-demo.com'], 'financials', fn, content);
+    console.log(`  screening dataset ${fn}: ${up.imported} rows imported`);
+  }
+  const { runScreening } = require('./screen');
+  const scr = runScreening(auroraId, { id: userIds['admin@aurora-demo.com'] });
+  console.log(`  screening: ${scr.findings} open flags across ${scr.entities} entities`);
+
   /* ===== Phase 2: run leakage detection (findings + baseline for outcomes) ===== */
   const { runDetection } = require('./detect');
   const det1 = runDetection(auroraId, { id: userIds['admin@aurora-demo.com'] });

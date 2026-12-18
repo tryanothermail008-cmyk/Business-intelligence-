@@ -8,12 +8,17 @@ const fs = require('fs');
 const path = require('path');
 const { getDb, nowIso, DB_PATH } = require('../db');
 const { audit, verifyChain, listAudit } = require('../audit');
-const { requireAuth, requireRole, ROLES, ROLE_LABELS } = require('../rbac');
+const { requireAuth, requireRole, ROLES, ROLE_LABELS, roleMatrix } = require('../rbac');
 const cryptoMod = require('../crypto');
 const { checkPasswordPolicy, revokeAllSessions } = require('../auth');
 
 const router = express.Router();
 router.use(requireAuth, requireRole('admin'));
+
+/* ---------------- role & access matrix (single source of truth) ---------------- */
+router.get('/roles', (req, res) => {
+  res.json(roleMatrix());
+});
 
 /* ---------------- users ---------------- */
 

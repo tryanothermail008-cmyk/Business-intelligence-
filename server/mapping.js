@@ -58,6 +58,20 @@ const KINDS = {
       { name: 'auto_renew', label: 'Auto-renew', required: false, type: 'text', hints: ['renew', 'auto', 'rollover'] },
     ],
   },
+  financials: {
+    label: 'Financial metrics (screening)',
+    key: ['entity', 'period', 'metric', 'source'],
+    fields: [
+      { name: 'entity', label: 'Entity', required: true, type: 'text', hints: ['entity', 'company', 'issuer', 'organisation', 'organization'] },
+      { name: 'period', label: 'Period', required: true, type: 'text', hints: ['period', 'year', 'fy', 'half year', 'reporting period'] },
+      { name: 'metric', label: 'Metric', required: true, type: 'text', hints: ['metric', 'line item', 'item', 'caption', 'measure'] },
+      { name: 'value', label: 'Value', required: true, type: 'number', hints: ['value', 'amount', 'naira', 'ngn'] },
+      { name: 'currency', label: 'Currency', required: false, type: 'currency', default: 'NGN', hints: ['currency', 'ccy', 'curr'] },
+      { name: 'source', label: 'Source', required: true, type: 'text', hints: ['source', 'reference', 'filing', 'publication', 'url'] },
+      { name: 'audited', label: 'Audited (yes/no/unknown)', required: false, type: 'text', hints: ['audited', 'audit status', 'assurance'] },
+      { name: 'note', label: 'Note', required: false, type: 'text', hints: ['note', 'comment', 'remark', 'description'] },
+    ],
+  },
 };
 
 /* ---------------- column auto-mapping ---------------- */
@@ -163,6 +177,14 @@ function normalizeCurrency(v, fallback) {
   return fallback || 'NGN';
 }
 
+/** Normalise an audited flag column to yes / no / unknown. */
+function normalizeAudited(v) {
+  const s = String(v ?? '').trim().toLowerCase();
+  if (['yes', 'y', 'true', 'audited'].includes(s)) return 'yes';
+  if (['no', 'n', 'false', 'unaudited'].includes(s)) return 'no';
+  return 'unknown';
+}
+
 /* ---------------- cleaning ---------------- */
 
 /**
@@ -200,9 +222,11 @@ function runCleaning(datasetId) {
         return src !== undefined && src !== null ? data[src] : undefined;
       };
 
-      // blank / missing key
-      const keyVal = String(get(spec.key) || '').trim();
-      if (!keyVal) issues.push('blank_key');
+      // blank / missing key (spec.key may be one field or a composite list)
+      const keyFields = Array.isArray(spec.key) ? spec.key : [spec.key];
+      const keyParts = keyFields.map(f => String(get(f) ?? '').trim());
+      const keyVal = keyParts.join('|');
+      if (keyParts.some(p => !p)) issues.push('blank_key');
 
       // duplicates by business key (only for non-blank keys)
       let dupOf = null;
@@ -323,6 +347,9 @@ function importDataset(datasetId, user) {
     contracts: (d, rawId, m, g) => [ds.company_id, datasetId, rawId, g('contract_no'), g('customer'),
       g('start_date'), g('end_date'), g('value'), g('currency'), g('billing_terms'), g('unit'),
       g('region'), g('auto_renew'), ts],
+    financials: (d, rawId, m, g) => [ds.company_id, datasetId, rawId, g('entity'), g('period'),
+      g('metric'), g('value'), g('currency') || 'NGN', g('source'),
+      normalizeAudited(g('audited')), g('note'), ts],
   };
   const sql = {
     invoices: `INSERT INTO invoices (company_id, dataset_id, raw_row_id, invoice_no, customer, amount, currency,
@@ -333,11 +360,14 @@ function importDataset(datasetId, user) {
     contracts: `INSERT INTO contracts (company_id, dataset_id, raw_row_id, contract_no, customer, start_date, end_date,
       value, currency, billing_terms, unit, region, auto_renew, created_at)
       VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)`,
+    financials: `INSERT INTO financial_metrics (company_id, dataset_id, raw_row_id, entity, period, metric,
+      value, currency, source, audited, note, created_at)
+      VALUES (?,?,?,?,?,?,?,?,?,?,?,?)`,
   };
 
   tx(() => {
     // remove any previous partial import of this dataset (idempotent re-import)
-    for (const t of ['invoices', 'payments', 'contracts']) {
+    for (const t of ['invoices', 'payments', 'contracts', 'financial_metrics']) {
       db.prepare(`DELETE FROM ${t} WHERE dataset_id = ?`).run(datasetId);
     }
     for (const r of rows) {

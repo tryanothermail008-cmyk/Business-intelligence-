@@ -10,7 +10,7 @@ const {
   SESSION_COOKIE, IDLE_TIMEOUT_S,
 } = require('../auth');
 const { audit } = require('../audit');
-const { requireAuth } = require('../rbac');
+const { requireAuth, accessFor } = require('../rbac');
 const { getDb } = require('../db');
 
 const router = express.Router();
@@ -74,6 +74,7 @@ router.get('/me', (req, res) => {
   ).all(req.user.id);
   res.json({
     user: req.user,
+    access: accessFor(req.user),
     session: req.session ? {
       mfaPending: req.session.mfaPending,
       expiresAt: req.session.expiresAt,

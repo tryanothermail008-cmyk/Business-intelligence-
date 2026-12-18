@@ -627,13 +627,17 @@ function runDetection(companyId, user) {
       else stats.updated++;
     }
 
-    // findings that no longer match -> resolved
+    // findings that no longer match -> resolved.
+    // Only catalogue rules are resolved here; screening findings
+    // (screen.js codes) are managed by runScreening's own pass.
+    const catalogCodes = new Set(CATALOG.map(c => c.code));
     const resolve = db.prepare(`
       UPDATE findings SET status='resolved', resolved_at=?, run_id=?
       WHERE company_id=? AND status='new' AND id=?
     `);
     for (const f of existing) {
       if (f.status !== 'new') continue;
+      if (!catalogCodes.has(f.rule_code)) continue;
       const key = `${f.rule_code}|${f.subject_key}`;
       if (!seen.has(key)) { resolve.run(ts, runId, companyId, f.id); stats.resolved++; }
     }

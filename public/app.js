@@ -363,6 +363,11 @@ function enterApp(user) {
   $('#user-role').textContent = roleLabel(user.role) + (user.businessUnit ? ' · ' + user.businessUnit : '');
   $('#user-avatar').textContent = (user.name || '?').split(/\s+/).map(w => w[0]).slice(0, 2).join('').toUpperCase();
   $('#nav-admin').hidden = user.role !== 'admin';
+  // Role-gated areas: hidden here for convenience, ENFORCED on the server
+  // (datasets router and screening router both requireRole admin/analyst).
+  const canData = ['admin', 'analyst'].includes(user.role);
+  $('#nav-data-li').hidden = !canData;
+  $('#nav-screening').hidden = !canData;
   // Change the hash (which triggers route via hashchange) or route directly -
   // never both, or views render twice and race each other.
   if (!location.hash || location.hash === '#/login' || location.hash === '#/forgot') {
@@ -390,6 +395,8 @@ const routes = [
   [/^#\/home$/, viewHome],
   [/^#\/data$/, viewDataList],
   [/^#\/data\/(\d+)$/, (m) => viewDataset(Number(m[1]))],
+  [/^#\/screening$/, () => viewScreening()],
+  [/^#\/screening\/([^/]+)$/, (m) => viewScreeningEntity(decodeURIComponent(m[1]))],
   [/^#\/dashboards\/([\w-]+)$/, (m) => viewDashboard(m[1])],
   [/^#\/findings$/, viewFindings],
   [/^#\/findings\/rules$/, viewFindingsRules],
@@ -428,6 +435,264 @@ function route() {
 }
 
 window.addEventListener('hashchange', route);
+
+/* ============================================================
+   COMPANY SCREENING (uploaded filing figures, ranked by code)
+   ============================================================ */
+const ngn = v => (v == null ? '—' : money(v));
+const pct1 = v => (v == null ? '—' : (Math.round(v * 10) / 10) + '%');
+
+function screeningGuard() {
+  const role = state.user && state.user.role;
+  if (!['admin', 'analyst'].includes(role)) {
+    toast('Company screening is an Admin/Analyst area — the server returns 403 for your role.', 'warn', 6000);
+    location.hash = '#/home';
+    return false;
+  }
+  return true;
+}
+
+async function viewScreening() {
+  if (!screeningGuard()) return;
+  const seq = ++viewSeq;
+  setActiveNav('screening');
+  const v = $('#view');
+  v.innerHTML = `<h1>Company screening</h1>
+    <p class="page-sub">Entities ranked by collection risk, computed by code from uploaded filing figures. Every flag links to the source rows behind it.</p>
+    <div class="skeleton" style="height:90px"></div><div class="skeleton" style="height:240px;margin-top:14px"></div>`;
+  try {
+    const data = await api('/api/screening');
+    if (seq !== viewSeq) return;
+    const ents = data.entities || [];
+    const scored = ents.filter(e => e.derived.riskScore != null);
+    const top = scored[0] || null;
+    const flags = ents.reduce((s, e) => s + (e.openFindings || 0), 0);
+    const atRisk = ents.reduce((s, e) => s + (e.derived.moneyAtRisk || 0), 0);
+    v.innerHTML = `
+      <div class="spread no-print" style="margin-bottom:12px">
+        <div class="row">
+          <button class="btn btn-primary btn-sm" id="scr-run">▶ Run screening</button>
+          <span class="small muted">same code as “Run screening” on this page — deterministic, no AI</span>
+        </div>
+        <a class="btn btn-sm" href="#/findings/rules">Rule catalogue →</a>
+      </div>
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(170px,1fr))">
+        <div class="card kpi"><span class="kpi-label">Entities screened</span><span class="kpi-value">${num(ents.length)}</span></div>
+        <div class="card kpi"><span class="kpi-label">Open flags</span><span class="kpi-value">${num(flags)}</span></div>
+        <div class="card kpi"><span class="kpi-label">Highest collection risk</span><span class="kpi-value" style="font-size:20px">${top ? esc(top.entity) : '—'}</span>
+          <span class="kpi-note">${top ? `score ${pct1(top.derived.riskScore)} of 100` : 'not enough data to rank'}</span></div>
+        <div class="card kpi"><span class="kpi-label">Money at risk (all entities)</span><span class="kpi-value">${ngn(atRisk)}</span>
+          <span class="kpi-note">receivables + contract assets — identified, not recovered</span></div>
+      </div>
+
+      <div class="section card" style="margin-top:14px">
+        <div class="card-title"><h2 style="margin:0">Collection-risk ranking</h2>
+          <span class="small muted">score = weighted components (growth 30 · DSO 30 · leverage 20 · cash 10 · revenue 10)</span></div>
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>Rank</th><th>Entity</th><th>Risk score</th><th>DSO (days)</th><th>Receivables YoY</th><th>Leverage</th><th>Money at risk</th><th>Flags</th></tr></thead>
+          <tbody>
+          ${ents.map(e => `
+            <tr data-entity="${esc(e.entity)}" style="cursor:pointer">
+              <td>${e.rank ?? '—'}</td>
+              <td><strong>${esc(e.entity)}</strong> <span class="small muted">(${esc((e.periods || []).join(', '))})</span></td>
+              <td>${e.derived.riskScore != null
+                ? `<span class="badge ${e.derived.riskScore >= 60 ? 'badge-bad' : e.derived.riskScore >= 35 ? 'badge-warn' : 'badge-good'}">${pct1(e.derived.riskScore)}</span>`
+                : '—'}</td>
+              <td>${e.derived.dsoDays != null ? Math.round(e.derived.dsoDays) : '—'}</td>
+              <td>${pct1(e.derived.receivablesYoyPct)}</td>
+              <td>${e.derived.leverage != null ? pct1(e.derived.leverage) : '—'}</td>
+              <td>${ngn(e.derived.moneyAtRisk)}</td>
+              <td>${num(e.openFindings || 0)}</td>
+            </tr>`).join('') || `<tr><td colspan="8" class="muted">No financial-metric rows uploaded yet. Load the screening CSVs from Data (or upload your own).</td></tr>`}
+          </tbody>
+        </table></div>
+        <p class="conv-note" style="margin-top:10px">${esc(data.formula || '')}</p>
+        <p class="small muted" style="margin-top:6px">${esc(data.note || '')}</p>
+      </div>`;
+
+    $('#scr-run').onclick = async () => {
+      const btn = $('#scr-run');
+      btn.disabled = true; btn.textContent = 'Screening…';
+      try {
+        const r = await api('/api/screening/run', { method: 'POST', body: {} });
+        toast(r.message, 'good', 6000);
+        viewScreening();
+      } catch (e) {
+        toast(e.message, 'bad', 6000);
+        btn.disabled = false; btn.textContent = '▶ Run screening';
+      }
+    };
+    $$('tr[data-entity]').forEach(tr => {
+      tr.onclick = () => { location.hash = '#/screening/' + encodeURIComponent(tr.dataset.entity); };
+    });
+  } catch (e) {
+    if (seq === viewSeq) v.innerHTML = `<div class="alert alert-bad">${esc(e.message)}</div>`;
+  }
+}
+
+async function viewScreeningEntity(entity) {
+  if (!screeningGuard()) return;
+  const seq = ++viewSeq;
+  setActiveNav('screening');
+  state.screeningSlip = state.screeningSlip ?? 12;
+  state.screeningLoss = state.screeningLoss ?? 10;
+  const v = $('#view');
+  v.innerHTML = `<h1>${esc(entity)}</h1><p class="page-sub">Loading source lines & scenarios…</p>
+    <div class="skeleton" style="height:110px"></div><div class="skeleton" style="height:260px;margin-top:14px"></div>`;
+  try {
+    const qs = `?slipMonths=${encodeURIComponent(state.screeningSlip)}&lossPct=${encodeURIComponent(state.screeningLoss)}`;
+    const d = await api(`/api/screening/${encodeURIComponent(entity)}${qs}`);
+    if (seq !== viewSeq) return;
+    const D = d.derived || {};
+    const S = d.scenarios || {};
+    const flags = d.findings || [];
+    const openFlags = flags.filter(f => f.status === 'new');
+
+    v.innerHTML = `
+      <div class="spread no-print">
+        <a class="btn btn-sm" href="#/screening">← All entities</a>
+        <span class="small muted">curFY ${esc(d.curFY || '—')} · latest ${esc(d.latestPeriod || '—')}</span>
+      </div>
+
+      <div class="grid" style="grid-template-columns:repeat(auto-fit,minmax(160px,1fr));margin-top:12px">
+        <div class="card kpi"><span class="kpi-label">Risk score</span>
+          <span class="kpi-value">${D.riskScore != null ? pct1(D.riskScore) : '—'}</span>
+          <span class="kpi-note">${D.riskScore != null ? 'of 100 · weighted' : 'not enough components to score'}</span></div>
+        <div class="card kpi"><span class="kpi-label">Money at risk</span>
+          <span class="kpi-value">${ngn(D.moneyAtRisk)}</span><span class="kpi-note">receivables + contract assets</span></div>
+        <div class="card kpi"><span class="kpi-label">Days sales outstanding</span>
+          <span class="kpi-value">${D.dsoDays != null ? Math.round(D.dsoDays) : '—'}</span><span class="kpi-note">days · receivables ÷ revenue × 365</span></div>
+        <div class="card kpi"><span class="kpi-label">Receivables YoY</span>
+          <span class="kpi-value">${pct1(D.receivablesYoyPct)}</span>
+          <span class="kpi-note">${d.metrics && d.metrics.receivablesPrior != null ? `${ngn(d.metrics.receivablesPrior)} → ${ngn(d.metrics.receivables)}` : 'no prior-year figure'}</span></div>
+        <div class="card kpi"><span class="kpi-label">Leverage</span>
+          <span class="kpi-value">${D.leverage != null ? pct1(D.leverage) : '—'}</span><span class="kpi-note">liabilities ÷ equity</span></div>
+        <div class="card kpi"><span class="kpi-label">Open flags</span>
+          <span class="kpi-value">${num(openFlags.length)}</span>
+          <span class="kpi-note">identified ${ngn(d.identifiedVsRecovered && d.identifiedVsRecovered.identified)} · recovered ${ngn(d.identifiedVsRecovered && d.identifiedVsRecovered.recovered)}</span></div>
+      </div>
+
+      <div class="section card" style="margin-top:14px">
+        <div class="card-title"><h2 style="margin:0">Flags on this entity</h2>
+          <span class="small muted">each links to its source line</span></div>
+        ${flags.length ? flags.map(f => `
+          <div style="border-left:3px solid ${f.severity === 'critical' ? 'var(--bad)' : f.severity === 'high' ? 'var(--warn)' : 'var(--info)'};padding:8px 0 8px 12px;margin-bottom:12px">
+            <div class="row" style="gap:8px;flex-wrap:wrap">
+              <span class="badge badge-${f.severity === 'critical' || f.severity === 'high' ? 'bad' : f.severity === 'medium' ? 'warn' : 'info'}">${esc(f.severity)}</span>
+              <strong>${esc(f.title)}</strong>
+              <span class="small muted">${esc(f.rule_code)}</span>
+              ${f.value_base ? `<span class="small">${ngn(f.value_base)}</span>` : ''}
+              ${f.status === 'dismissed' ? '<span class="badge badge-neutral">dismissed</span>' : ''}
+              <a class="small" href="#/findings/${f.id}">source rows →</a>
+            </div>
+            <p class="small" style="color:var(--ink-2);margin:6px 0 4px">${esc(f.explanation || '')}</p>
+            ${(f.evidence || []).map(ev => `<div class="small muted" style="font-family:var(--mono)">• ${esc(ev.label || ev.kind)}</div>`).join('')}
+          </div>`).join('')
+        : `<p class="muted small">No open screening flags for this entity.</p>`}
+      </div>
+
+      <div class="grid grid-2" style="margin-top:14px">
+        <div class="card section">
+          <div class="card-title"><h2 style="margin:0">Scenario: collection slips</h2></div>
+          <p class="small" style="color:var(--ink-2)">If the outstanding balance takes longer to collect, the money stays tied up — carried at the implied cost of debt from the filings.</p>
+          <div class="row" style="align-items:flex-end">
+            <div class="field" style="margin:0"><label for="sc-slip">Slip (months)</label>
+              <input type="number" id="sc-slip" min="0" max="60" value="${esc(String(state.screeningSlip))}"></div>
+            <button class="btn btn-primary btn-sm" id="sc-slip-run">Run scenario</button>
+          </div>
+          <table class="data" style="margin-top:12px;font-size:13.5px">
+            <tr><td class="muted" style="width:210px">Exposure still outstanding</td><td class="mono">${ngn(S.exposure)}</td></tr>
+            <tr><td class="muted">Months of revenue in arrears</td><td class="mono">${S.slip && S.slip.monthsRevenueInArrears != null ? (Math.round(S.slip.monthsRevenueInArrears * 10) / 10) : '—'}</td></tr>
+            <tr><td class="muted">Implied rate on debt</td><td class="mono">${S.slip ? pct1(S.slip.impliedRate) : '—'}</td></tr>
+            <tr><td class="muted">Carry cost of the slip</td><td class="mono">${S.slip ? ngn(S.slip.carryCost) : '—'}</td></tr>
+          </table>
+          <p class="small muted" style="margin-top:8px">${esc(S.slip ? S.slip.formula : S.note || '')}</p>
+        </div>
+
+        <div class="card section">
+          <div class="card-title"><h2 style="margin:0">Scenario: part never collected</h2></div>
+          <p class="small" style="color:var(--ink-2)">How much of the exposure would remain uncovered if this share never turns into cash, after the provisions already held.</p>
+          <div class="row" style="align-items:flex-end">
+            <div class="field" style="margin:0"><label for="sc-loss">Never collected (%)</label>
+              <input type="number" id="sc-loss" min="0" max="100" value="${esc(String(state.screeningLoss))}"></div>
+            <button class="btn btn-primary btn-sm" id="sc-loss-run">Run scenario</button>
+          </div>
+          <table class="data" style="margin-top:12px;font-size:13.5px">
+            <tr><td class="muted" style="width:210px">Expected loss</td><td class="mono">${S.loss ? ngn(S.loss.expectedLoss) : '—'}</td></tr>
+            <tr><td class="muted">Provisions already held</td><td class="mono">${S.loss ? ngn(S.loss.provisions) : '—'}</td></tr>
+            <tr><td class="muted"><strong>Uncovered (money at risk)</strong></td><td class="mono"><strong>${S.loss ? ngn(S.loss.uncovered) : '—'}</strong></td></tr>
+          </table>
+          <p class="small muted" style="margin-top:8px">${esc(S.loss ? S.loss.formula : S.note || '')}</p>
+        </div>
+      </div>
+
+      <div class="card section" style="margin-top:14px">
+        <div class="card-title"><h2 style="margin:0">Settlement status — signed-off balances vs cash</h2>
+          <span class="small muted">kept strictly apart from the scenarios above</span></div>
+        <table class="data" style="font-size:13.5px;max-width:760px">
+          <tr><td class="muted" style="width:320px">Reconciled &amp; signed with counterparty</td>
+            <td>${S.settlement ? (S.settlement.reconciledAndSigned
+              ? '<span class="badge badge-good">signed</span>' : '<span class="badge badge-neutral">no signed row uploaded</span>') : '—'}</td></tr>
+          <tr><td class="muted">Settlement cash received</td>
+            <td>${S.settlement && S.settlement.cashReceived != null ? ngn(S.settlement.cashReceived) : '—'} ${S.settlement ? `<span class="small muted">— ${esc(S.settlement.status)}</span>` : ''}</td></tr>
+          <tr><td class="muted">Unrecognised interest (${esc((S.settlement && S.settlement.unrecognisedInterestPeriod) || '')})</td>
+            <td class="mono">${S.settlement ? ngn(S.settlement.unrecognisedInterest) : '—'}</td></tr>
+        </table>
+        <p class="small muted" style="margin-top:8px">${esc(S.settlement ? S.settlement.unrecognisedInterestNote : '')}</p>
+        <p class="small" style="margin-top:6px;color:var(--ink-2)">${esc(d.identifiedVsRecovered ? d.identifiedVsRecovered.note : '')}</p>
+      </div>
+
+      <div class="section card" style="margin-top:14px">
+        <div class="card-title"><h2 style="margin:0">Source lines</h2>
+          <span class="small muted">primary figure per metric+period (audited first), with any conflicting sources</span></div>
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>Period</th><th>Metric</th><th>Value</th><th>Source</th><th>Audit</th></tr></thead>
+          <tbody>
+          ${(d.metricTable || []).map(r => `
+            <tr>
+              <td>${esc(r.period)}</td>
+              <td>${esc(r.metric)}</td>
+              <td class="mono">${r.value == null ? '—' : (typeof r.value === 'number' && Math.abs(r.value) >= 1000 ? ngn(r.value) : esc(String(r.value)))}</td>
+              <td class="small">${esc(r.source)}${r.conflicts && r.conflicts.length
+                ? ` <span class="badge badge-warn" title="${esc(r.conflicts.map(c => `${c.source}: ${c.value}`).join(' | '))}">+${r.conflicts.length} conflict${r.conflicts.length > 1 ? 's' : ''}</span>` : ''}</td>
+              <td><span class="badge ${r.audited === 'yes' ? 'badge-good' : r.audited === 'no' ? 'badge-warn' : 'badge-neutral'}">${esc(r.audited || 'unknown')}</span></td>
+            </tr>`).join('')}
+          </tbody>
+        </table></div>
+        <p class="small muted" style="margin-top:8px">Every figure above comes from an uploaded row — click a flag's “source rows →” to see the raw record and its dataset.</p>
+      </div>
+
+      <div class="section card" style="margin-top:14px">
+        <div class="card-title"><h2 style="margin:0">Rule catalogue used</h2>
+          <span class="small muted">code, not AI</span></div>
+        <div class="grid grid-2">
+          ${(d.catalog || []).map(c => `
+            <div style="padding:8px 0;border-bottom:1px solid var(--line)">
+              <strong class="small">${esc(c.name)}</strong> <span class="code-inline">${esc(c.code)}</span>
+              <div class="small muted">${esc(c.checks)}</div>
+            </div>`).join('')}
+        </div>
+        <p class="small muted" style="margin-top:8px">${esc(d.formula || '')}</p>
+      </div>`;
+
+    const rerun = () => viewScreeningEntity(entity);
+    $('#sc-slip-run').onclick = () => {
+      const n = Number($('#sc-slip').value);
+      if (Number.isNaN(n)) { toast('Enter a number of months.', 'bad'); return; }
+      state.screeningSlip = Math.max(0, Math.min(60, n));
+      rerun();
+    };
+    $('#sc-loss-run').onclick = () => {
+      const n = Number($('#sc-loss').value);
+      if (Number.isNaN(n)) { toast('Enter a percentage.', 'bad'); return; }
+      state.screeningLoss = Math.max(0, Math.min(100, n));
+      rerun();
+    };
+  } catch (e) {
+    if (seq === viewSeq) v.innerHTML = `<div class="alert alert-bad">${esc(e.message)}</div>
+      <a class="btn btn-sm" href="#/screening">← All entities</a>`;
+  }
+}
 
 /* ============================================================
    HOME
@@ -1542,7 +1807,9 @@ async function renderFindingsList() {
     api('/api/findings/rules'),
   ]);
   const s = data.summary;
-  const ruleNames = Object.fromEntries(rulesData.rules.map(r => [r.code, r.name]));
+  const screeningRules = rulesData.screening || [];
+  const ruleNames = Object.fromEntries(
+    [...rulesData.rules, ...screeningRules].map(r => [r.code, r.name]));
 
   $('#findings-actions').innerHTML =
     runDetectionButton(data.canRun, s.lastRun) +
@@ -1635,7 +1902,7 @@ async function renderFindingsList() {
         </select></div>
       <div class="field"><label for="ff-rule">Rule</label>
         <select id="ff-rule"><option value="">All rules</option>
-          ${rulesData.rules.map(r => `<option value="${r.code}" ${f.rule === r.code ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
+          ${[...rulesData.rules, ...(rulesData.screening || [])].map(r => `<option value="${r.code}" ${f.rule === r.code ? 'selected' : ''}>${esc(r.name)}</option>`).join('')}</select></div>
       ${state.user.role !== 'department' ? `
       <div class="field"><label for="ff-unit">Business unit</label>
         <select id="ff-unit"><option value="">All units</option>
@@ -1757,6 +2024,28 @@ async function viewFindingsRules() {
                 <button class="btn btn-sm" data-save-rule="${r.code}">Save</button>
               </div>` : ''}
           </div>`).join('')}
+      </div>
+
+      <div class="section card" style="margin-top:14px">
+        <div class="card-title"><h2 style="margin:0">Company screening rules</h2>
+          <span class="row"><span class="badge badge-neutral">code, not AI</span>
+          <span class="small muted">executed by Company screening on uploaded filing figures</span></span></div>
+        <p class="small" style="color:var(--ink-2)">These rules run outside the detection scan (they watch uploaded financial metrics, not ledger rows) and raise their findings in the same Findings list. Values are identified amounts — never counted as recovered.</p>
+        <div class="grid grid-2">
+          ${(data.screening || []).map(r => `
+            <div style="padding:10px 0;border-bottom:1px solid var(--line)">
+              <div class="row" style="gap:8px;flex-wrap:wrap">
+                <strong>${esc(r.name)}</strong>
+                <span class="code-inline">${esc(r.code)}</span>
+                <span class="chip">${esc(r.problem)}</span>
+              </div>
+              <p class="small" style="color:var(--ink-2);margin:6px 0">${esc(r.description)}</p>
+              <div class="small muted">Checks: ${esc(r.checks)}</div>
+              <div class="small muted">Value: ${esc(r.valueMethod)}</div>
+              <div class="small muted">Severity: ${esc(r.severityBasis)}</div>
+              <p class="small muted" style="margin-top:6px">Open findings: <strong>${num(r.openFindings)}</strong></p>
+            </div>`).join('')}
+        </div>
       </div>
       <p class="conv-note">Rules are executable code with fixed logic - no model writes or interprets them. Changing a threshold is audited; run detection afterwards to apply.</p>`;
 
@@ -2550,6 +2839,18 @@ async function viewProfile() {
           </table>
           <div class="alert alert-info small" style="margin-top:12px">
             Access is enforced on the server: your role and business unit are checked on every request, and each company's data is fully isolated.
+          </div>
+          <div style="margin-top:14px">
+            <strong class="small">Your access — ${roleLabel(u.role)}${me.access && me.access.businessUnit ? ' · ' + esc(me.access.businessUnit) : ''}</strong>
+            <table class="data" style="font-size:12.5px;margin-top:8px">
+              ${me.access ? Object.values(me.access.capabilities).map(c => `
+                <tr>
+                  <td style="width:22px">${c.granted ? '<span class="badge badge-good">yes</span>' : '<span class="badge badge-neutral">no</span>'}</td>
+                  <td>${esc(c.label)}</td>
+                  <td class="small muted" style="text-align:right">${esc(c.enforcedBy)}</td>
+                </tr>`).join('') : '<tr><td colspan="3" class="muted">—</td></tr>'}
+            </table>
+            <p class="small muted" style="margin-top:8px">Each line is enforced by the route named beside it (server-side 401/403) — menu items are hidden only for convenience.</p>
           </div>
         </div>
 

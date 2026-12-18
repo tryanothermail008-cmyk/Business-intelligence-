@@ -234,7 +234,6 @@ router.get('/search', (req, res) => {
   const pages = [
     { title: 'Home', href: '#/home', keywords: 'home attention setup' },
     { title: 'Findings', href: '#/findings', keywords: 'findings leakage detect rules overdue discount contract evidence' },
-    { title: 'Data & uploads', href: '#/data', keywords: 'data upload csv excel map clean import' },
     { title: 'Executive dashboard', href: '#/dashboards/executive', keywords: 'dashboard executive kpi revenue' },
     { title: 'Finance dashboard', href: '#/dashboards/finance', keywords: 'finance invoices outstanding overdue' },
     { title: 'Operations dashboard', href: '#/dashboards/operations', keywords: 'operations contracts on time' },
@@ -247,6 +246,13 @@ router.get('/search', (req, res) => {
     { title: 'Decision Ledger', href: '#/reports', keywords: 'ledger decisions hash chained tamper evident' },
     { title: 'Ask (Phase 4)', href: '#/ask', keywords: 'ask chat question' },
   ];
+  if (['admin', 'analyst'].includes(req.user.role)) {
+    // Only offer pages these roles may open - the server 403s the rest.
+    pages.push(
+      { title: 'Data & uploads', href: '#/data', keywords: 'data upload csv excel map clean import' },
+      { title: 'Company screening', href: '#/screening', keywords: 'screening company risk ranking receivables collection cwg scoa transcorp scenarios' },
+    );
+  }
   if (req.user.role === 'admin') {
     pages.push(
       { title: 'Admin: users', href: '#/admin/users', keywords: 'admin users roles' },

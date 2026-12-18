@@ -107,7 +107,7 @@ function start() {
   const { startScheduler } = require('./scheduler');
   startScheduler(); // Phase 4: due scheduled digests (runs while this process lives)
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Decision Layer (Phase 4) listening on http://0.0.0.0:${PORT}`);
+    console.log(`Decision Layer (Phase 5) listening on http://0.0.0.0:${PORT}`);
   });
   server.keepAliveTimeout = 61000;
   server.headersTimeout = 65000;

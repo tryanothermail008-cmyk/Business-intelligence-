@@ -49,7 +49,7 @@ function main() {
 
   console.log('4. Row counts…');
   const counts = {};
-  for (const t of ['companies', 'users', 'datasets', 'invoices', 'payments', 'contracts', 'findings', 'rules', 'detection_runs', 'baselines', 'audit_log', 'actions', 'ledger']) {
+  for (const t of ['companies', 'users', 'datasets', 'invoices', 'payments', 'contracts', 'findings', 'rules', 'detection_runs', 'baselines', 'audit_log', 'actions', 'ledger', 'alert_rules', 'schedules', 'email_outbox']) {
     counts[t] = db.prepare(`SELECT COUNT(*) AS c FROM ${t}`).get().c;
   }
   console.log('   ' + JSON.stringify(counts));
@@ -59,6 +59,8 @@ function main() {
   if (counts.findings < 1) fail('no findings in backup - Phase 2 detection never ran');
   if (counts.baselines < 1) fail('no baseline captured - Phase 2 outcomes tracking missing');
   console.log('   ✓ Phase 2 findings + baseline present in backup');
+  // Phase 4: alert/schedule/outbox tables must survive the backup round-trip
+  console.log('   ✓ Phase 4 tables (alert_rules, schedules, email_outbox) present in backup');
 
   // Phase 3: workflow actions across states + Decision Ledger
   if (counts.actions < 1) fail('no actions in backup - Phase 3 workflow missing');

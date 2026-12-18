@@ -65,7 +65,7 @@ app.get('/api/health', (req, res) => {
   try {
     seeded = !!getDb().prepare('SELECT id FROM companies WHERE slug = ?').get('aurora-demo');
   } catch (e) { /* db not ready */ }
-  res.json({ ok: true, app: 'decision-layer', phase: 3, seeded, node: process.version });
+  res.json({ ok: true, app: 'decision-layer', phase: 4, seeded, node: process.version });
 });
 
 app.use('/api/auth', require('./routes/auth'));
@@ -76,6 +76,10 @@ app.use('/api/actions', require('./routes/actions'));
 app.use('/api/ledger', require('./routes/ledger'));
 app.use('/api/reports', require('./routes/reports'));
 app.use('/api/admin', require('./routes/admin'));
+app.use('/api/chat', require('./routes/chat'));
+app.use('/api/forecast', require('./routes/forecast'));
+app.use('/api/alerts', require('./routes/alerts'));
+app.use('/api/schedules', require('./routes/schedules'));
 app.use('/api', require('./routes/misc'));
 
 app.use(express.static(path.join(__dirname, '..', 'public'), {
@@ -99,8 +103,10 @@ app.use((err, req, res, next) => {
 
 function start() {
   getDb(); // run migrations
+  const { startScheduler } = require('./scheduler');
+  startScheduler(); // Phase 4: due scheduled digests (runs while this process lives)
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Decision Layer (Phase 3) listening on http://0.0.0.0:${PORT}`);
+    console.log(`Decision Layer (Phase 4) listening on http://0.0.0.0:${PORT}`);
   });
   server.keepAliveTimeout = 61000;
   server.headersTimeout = 65000;

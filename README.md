@@ -4,13 +4,17 @@
 existing data and BI tools — it does not replace them. It finds revenue leakage,
 explains it in plain language, and proves what every decision delivered.
 
-> **This repository is Phase 3 of 4** (per the build plan): secure login, roles,
+> **This repository is all 4 phases of the build plan**: secure login, roles,
 > data isolation, tamper-evident audit log, upload, cleaning, dashboards,
-> leakage **rules and findings**, and — new in Phase 3 — the decision layer:
-> **two-person actions/approvals**, a hash-chained **Decision Ledger**, and the
-> **Stakeholder Report** with real approved/recovered figures computed from
-> stored rows. Chat/forecasting/alerts/presentations (Phase 4) come next —
-> shown as clearly-labelled placeholders, with no invented numbers anywhere.
+> leakage **rules and findings**, the decision layer (**two-person
+> actions/approvals**, hash-chained **Decision Ledger**, **Stakeholder
+> Report** with real approved/recovered figures), and — new in Phase 4 —
+> **Ask** (plain-English answers with citations to the exact rows used),
+> **cash-flow forecast** with what-if scenarios and explicit assumptions,
+> **alerts** evaluated live against stored rows, and **scheduled digest
+> emails** (written to an outbox — never claimed as sent without SMTP).
+> Every figure is computed by server code from stored rows; there are no
+> invented numbers anywhere.
 
 ---
 
@@ -250,6 +254,52 @@ await the viewer's approval.
 
 ---
 
+## What Phase 4 adds (mapped to the spec)
+
+### Ask — plain-English answers with row citations
+
+- `POST /api/chat` matches the question against a **deterministic intent
+  catalogue** (approvals, overdue, leakage, outcomes, forecast, data health,
+  ledger, greeting, help) — **no LLM**: an unmatched question says so instead
+  of guessing. Every answer carries server-computed `figures` and
+  `citations[]` that deep-link to the exact findings/actions rows used
+  (`#/findings/22`, `#/actions/3`, …), plus the computation timestamp.
+- Role-scoped: department users only ever see their own business unit's rows
+  in both the figures and the citations.
+
+### Cash-flow forecast + what-if scenarios
+
+- `GET /api/forecast` buckets imported payments into ISO weeks (base
+  currency via sample FX), fits a **least-squares trend** anchored to the
+  last-4-week mean, clamps to 40–250% of the anchor, and projects 1–26
+  weeks. **Sufficiency gate**: fewer than 6 history weeks → `available:false`
+  and the UI shows an honest "—" with the reason — never a guessed line.
+- What-if params: flat `growthPct` per week + `recoveryPct` of the current
+  overdue balance added to week 1 only. The response includes **every
+  assumption** (method, window, FX, band = scenario × [0.7, 1.3] — a simple
+  range, explicitly *not* a confidence interval) and a `base` path that
+  excludes the what-if so trend and scenario stay comparable. CSV export:
+  `GET /api/forecast/csv`.
+
+### Alerts — evaluated live, thresholds configurable
+
+- Five built-in rules (`AWAITING_APPROVAL`, `NEW_FINDINGS`, `OVERDUE_SHARE`,
+  `DATA_HEALTH`, `STALE_DATA`) computed from real state on every read;
+  disabled rules never fire. Admins tune thresholds (`PUT /api/alerts/:code`,
+  audited); Home shows at most two firing alerts as attention items.
+
+### Scheduled emails — honest outbox mode
+
+- Schedules (daily/weekly/monthly) compute a stakeholder digest from stored
+  rows and write it to `email_outbox` with status **`logged`** — with no SMTP
+  configured in this deployment nothing is ever claimed as "sent" (same
+  honesty as the password-reset demo mode). "Run now" generates one
+  on demand; a 60-second tick runs due schedules while the server process
+  lives (serverless instances only tick while warm, so the UI also offers
+  Run now).
+
+---
+
 ## Testing
 
 ```bash
@@ -267,6 +317,9 @@ node --experimental-sqlite scripts/ui-smoke.js   # full UI smoke test (jsdom)
   **Actions (Phase 3): list, detail, propose → approve flow, two-person rule
   blocks self-approval, cancel with reason, Stakeholder Report with
   print/PDF, Decision Ledger verify-now, home approval attention**,
+  **Ask/Forecast/Alerts (Phase 4): question with row citations + provenance
+  line, forecast assumptions + chart + what-if rerun, five alert rules with
+  statuses, schedule create → run now → outbox `logged` → cleanup**,
   search, logout — failing on any JS runtime error.
 - `npm run seed` is idempotent (skips if the demo company exists). To start
   fresh: stop the server, `rm -f data/decisionlayer.db*`, then `npm run seed`.
@@ -289,9 +342,12 @@ server/
   detect.js       Phase 2: leakage rule catalogue + detection engine (idempotent)
   actionflow.js   Phase 3: two-person workflow rules (transitions, permissions, timeline)
   ledger.js       Phase 3: hash-chained Decision Ledger (append + verify)
-  audit.js        hash-chained audit log + chain verification
+  forecast.js     Phase 4: weekly trend forecast + what-if scenarios + assumptions
+  alerts.js       Phase 4: alert rule catalogue + live evaluation
+  chat.js         Phase 4: deterministic intent engine with row citations
+  scheduler.js    Phase 4: digest builder + outbox writer + due-schedule tick
   seed.js         two demo companies, sample CSVs, FX rates, metric definitions, demo actions
-  routes/         auth · datasets · dashboards · admin · findings · actions · ledger · reports · misc (home/search/samples)
+  routes/         auth · datasets · dashboards · admin · findings · actions · ledger · reports · chat · forecast · alerts · schedules · misc (home/search/samples)
 public/
   index.html · styles.css · app.js     vanilla SPA, no build step
 scripts/
@@ -332,4 +388,4 @@ Copy `.env.example` → `.env` (a key is auto-generated on first run if unset):
 | 1 | ✅ **live** | Login, roles, isolation, audit, upload, cleaning, dashboards |
 | 2 | ✅ **live** | Leakage rules (underbilling, unapproved discounts, unpaid invoices, contract terms), findings with value/severity/source rows, plain-language explanations, baseline + outcomes tracking |
 | 3 | ✅ **live** | Two-person actions/approvals (never act without approval), hash-chained Decision Ledger with verify, Stakeholder Report (CSV + print/PDF) with real approved/recovered figures, home attention items |
-| 4 | planned | Chat with row citations, cash-flow forecast + what-if scenarios with assumptions, alerts, scheduled emails |
+| 4 | ✅ **live** | Ask with row citations (deterministic intents, no LLM), cash-flow forecast (weekly least-squares trend, ≥6-week sufficiency gate, honest "—") + what-if scenarios with full assumptions list, alert rules evaluated live (configurable thresholds, admin), scheduled digest emails written to the outbox (status `logged`, SMTP optional — nothing is ever claimed as "sent") |

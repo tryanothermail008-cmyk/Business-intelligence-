@@ -274,7 +274,65 @@ async function main() {
   await waitFor(() => text('#toasts').includes('verified'), 8000, 'verify toast');
   check('re-verify confirms intact chain', text('#toasts').includes('no entry was altered'));
 
-  console.log('10. Search');
+  // --- Phase 4: Ask (chat), Forecast (what-if), Alerts + scheduled emails ---
+  console.log('10. Ask, Forecast & Alerts (Phase 4)');
+  window.location.hash = '#/ask';
+  await waitFor(() => $('#ask-input'), 10000, 'ask page');
+  check('ask explains citation model', text('#view').includes('citations') || text('#view').includes('cite'));
+  await waitFor(() => $$('#ask-sugs button', window.document).length > 0, 8000, 'ask suggestions');
+  check('suggested questions offered', $$('#ask-sugs button', window.document).length >= 3);
+  $('#ask-input').value = 'How much is overdue?';
+  $('#ask-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await waitFor(() => text('#ask-log').includes('Rows used'), 12000, 'chat answer with citations');
+  check('answer cites exact rows', $$('#ask-log a.badge', window.document).length > 0);
+  check('answer shows server-computed figures', $$('#ask-log .kpi', window.document).length > 0);
+  check('answer provenance honest', text('#ask-log').includes('Computed by server code'));
+
+  window.location.hash = '#/forecast';
+  await waitFor(() => text('#fc-result').includes('Assumptions'), 15000, 'forecast loaded');
+  check('forecast assumptions spelled out', text('#fc-result').includes('least-squares'));
+  check('forecast chart rendered', !!$('#fc-result svg.trend'));
+  check('forecast labelled as estimate', text('#fc-result').includes('not a receivable'));
+  check('forecast week rows present', $$('#fc-result table.data tbody tr', window.document).length >= 4);
+  $('#fc-growth').value = '10';
+  $('#fc-apply').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => text('#fc-result').includes('growth +10%'), 15000, 'what-if rerun');
+  check('what-if scenario applied', text('#fc-result').includes('growth +10%'));
+
+  window.location.hash = '#/alerts';
+  await waitFor(() => $$('#alerts-body table.data tbody tr', window.document).length >= 5, 15000, 'alert rules');
+  check('five alert rules listed', $$('#alerts-body table.data tbody tr', window.document).length >= 5);
+  check('rule status shown (firing or ok)', text('#alerts-body').includes('firing') || text('#alerts-body').includes('ok'));
+  check('outbox delivery honest', text('#alerts-body').includes('outbox') && text('#alerts-body').includes('never claimed'));
+  check('admin can configure thresholds', $$('[data-save]', window.document).length >= 5);
+
+  // scheduled email: create, run now, verify outbox status "logged", clean up
+  $('#sch-name').value = 'SMOKE weekly digest';
+  $('#sch-to').value = 'smoke@aurora-demo.com';
+  $('#sch-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await waitFor(() => text('#alerts-body').includes('SMOKE weekly digest'), 12000, 'schedule created');
+  check('schedule created', text('#alerts-body').includes('SMOKE weekly digest'));
+  const runBtn = await waitFor(() => $$('[data-run]', window.document)[0] || false, 8000, 'run-now button')
+    .catch(() => null);
+  check('run-now offered', !!runBtn);
+  if (!runBtn) throw new Error('run-now button missing after schedule creation');
+  runBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => text('#alerts-body').includes('logged'), 12000, 'digest in outbox');
+  check('digest written to outbox as logged (never claimed sent)', text('#alerts-body').includes('logged'));
+  window.confirm = () => true; // jsdom has no native confirm dialog
+  const delBtn = await waitFor(() => $$('[data-del]', window.document)[0] || false, 8000, 'delete button')
+    .catch(() => null);
+  if (delBtn) {
+    delBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    // schedule row disappears (the outbox entry intentionally survives it)
+    await waitFor(() => $$('[data-run]', window.document).length === 0, 8000, 'schedule cleaned up');
+    check('smoke schedule cleaned up', $$('[data-run]', window.document).length === 0);
+    check('outbox entry survives schedule deletion', text('#alerts-body').includes('SMOKE weekly digest'));
+  } else {
+    check('smoke schedule cleaned up', false, 'delete button missing');
+  }
+
+  console.log('11. Search');
   window.location.hash = '#/home';
   await waitFor(() => text('#view').includes('Attention'), 8000, 'home again');
   check('home attention present (Phase 2)', $$('.attention', window.document).length > 0);
@@ -289,12 +347,12 @@ async function main() {
   check('global search returns results', $$('.search-item', window.document).length > 0);
   $('#search-close').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 
-  console.log('11. Logout');
+  console.log('12. Logout');
   $('#menu-logout').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await waitFor(() => $('#login-form'), 8000, 'login after logout');
   check('logout returns to login', !!$('#login-form'));
 
-  console.log('12. Runtime errors');
+  console.log('13. Runtime errors');
   const realErrors = errors.filter(e => !e.includes('Could not parse CSS') && !e.includes('css'));
   check('no JS runtime errors', realErrors.length === 0, JSON.stringify(realErrors.slice(0, 5)));
 

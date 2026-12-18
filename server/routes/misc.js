@@ -10,6 +10,7 @@ const { getDb } = require('../db');
 const { requireAuth } = require('../rbac');
 const { dataHealth, aggregate, parseFilters, fmtMoney } = require('../metrics');
 const { getFindingsSummary } = require('../detect');
+const { evaluateAll } = require('../alerts');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -131,6 +132,31 @@ router.get('/home', (req, res) => {
     });
   }
 
+  // 7. active alerts (Phase 4) - at most two, highest severity first
+  let alertEv = null;
+  try { alertEv = evaluateAll(req.user.companyId, req.user); } catch (e) { alertEv = null; }
+  if (alertEv && alertEv.active.length > 0) {
+    const top = alertEv.active.slice(0, 2);
+    for (const a of top) {
+      items.push({
+        id: 'alert-' + a.code, severity: a.severity === 'low' ? 'medium' : a.severity, icon: 'alert',
+        title: `Alert: ${a.label}`,
+        body: `${a.display}. ${a.detail} Thresholds are configurable on the Alerts page.`,
+        cta: { label: 'Open Alerts', href: '#/alerts' },
+        category: 'alerts',
+      });
+    }
+    if (alertEv.active.length > 2) {
+      items.push({
+        id: 'alert-more', severity: 'info', icon: 'info',
+        title: `${alertEv.active.length} alerts are active`,
+        body: 'Review them on the Alerts page - each one shows the computed value against its threshold.',
+        cta: { label: 'Open Alerts', href: '#/alerts' },
+        category: 'alerts',
+      });
+    }
+  }
+
   // Headline figures for home (max 6; dashboards also cap at 6)
   let quick = null;
   if (!health.insufficient) {
@@ -165,8 +191,9 @@ router.get('/home', (req, res) => {
       return rank[a.severity] - rank[b.severity];
     }),
     quick,
-    phase: 3,
-    phaseNote: 'Phases 1-3 are live: secure login, roles, isolation, audit, upload, cleaning, dashboards, leakage findings + the approval workflow with Decision Ledger and Stakeholder Report. Chat/forecasting/alerts (Phase 4) come next.',
+    phase: 4,
+    phaseNote: 'All 4 phases are live: secure foundation, leakage detection, the decision layer (approvals + Decision Ledger + Stakeholder Report), and now Ask with row citations, cash-flow forecast with what-if scenarios, alerts, and scheduled digests.',
+    activeAlerts: alertEv ? alertEv.active.length : 0,
   });
 });
 
@@ -279,7 +306,7 @@ router.get('/phase-status', (req, res) => {
       { n: 1, title: 'Secure foundation', status: 'live', includes: 'Login, MFA, roles, data isolation, audit log, upload, cleaning, first dashboards' },
       { n: 2, title: 'Leakage detection', status: 'live', includes: 'Leakage rules, findings with value/severity/source rows, plain-language explanations' },
       { n: 3, title: 'Decisions & proof', status: 'live', includes: 'Actions with mandatory approvals, Decision Ledger, Stakeholder Report with outcomes' },
-      { n: 4, title: 'Intelligence & alerts', status: 'planned', includes: 'Chat with citations, cash-flow forecasting, what-if scenarios, alerts, scheduled emails' },
+      { n: 4, title: 'Intelligence & alerts', status: 'live', includes: 'Ask with row citations, cash-flow forecasting, what-if scenarios, alerts, scheduled email digests (outbox)' },
     ],
   });
 });

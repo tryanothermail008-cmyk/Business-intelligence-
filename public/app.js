@@ -397,7 +397,9 @@ const routes = [
   [/^#\/actions$/, viewActions],
   [/^#\/actions\/(\d+)$/, (m) => viewActionDetail(Number(m[1]))],
   [/^#\/reports$/, viewReports],
-  [/^#\/ask$/, () => placeholder('Ask', 4, 'Plain-English questions answered ONLY from data you are permitted to see, with citations to the exact rows used.', '💬')],
+  [/^#\/ask$/, viewAsk],
+  [/^#\/forecast$/, viewForecast],
+  [/^#\/alerts$/, viewAlerts],
   [/^#\/profile$/, viewProfile],
   [/^#\/admin\/users$/, viewAdminUsers],
   [/^#\/admin\/metrics$/, viewAdminMetrics],
@@ -2649,6 +2651,432 @@ async function viewProfile() {
     if (e.message === 'Signed out.' || seq !== viewSeq) return;
     v.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
   }
+}
+
+/* ============================================================
+   PHASE 4: ASK (chat with row citations)
+   ============================================================ */
+async function viewAsk() {
+  const seq = ++viewSeq;
+  setActiveNav('ask');
+  const v = $('#view');
+  v.innerHTML = `
+    <div class="spread">
+      <div>
+        <h1>Ask your data</h1>
+        <p class="page-sub">Plain-English answers with citations to the exact rows used - computed by server code from rows you are permitted to see. Deterministic question matching, no LLM: if a question type is not supported, the answer says so instead of guessing.</p>
+      </div>
+    </div>
+    <div class="card">
+      <div id="ask-log" aria-live="polite"></div>
+      <div class="row" id="ask-sugs" style="gap:8px;flex-wrap:wrap;margin-top:10px"></div>
+      <form id="ask-form" class="row" style="gap:8px;margin-top:12px" autocomplete="off">
+        <input id="ask-input" type="text" maxlength="300" placeholder="e.g. How much is overdue?" aria-label="Your question" style="flex:1;min-width:200px" required>
+        <button class="btn btn-primary" id="ask-send" type="submit">Ask</button>
+      </form>
+    </div>`;
+  $('#ask-form').onsubmit = (e) => { e.preventDefault(); sendAsk($('#ask-input').value); };
+  try {
+    const s = await api('/api/chat/suggestions');
+    if (seq !== viewSeq) return;
+    const wrap = $('#ask-sugs');
+    wrap.innerHTML = (s.suggestions || []).map(q => `<button class="btn" type="button" data-q="${esc(q)}">${esc(q)}</button>`).join('');
+    wrap.querySelectorAll('button').forEach(b => {
+      b.onclick = () => { $('#ask-input').value = b.dataset.q; sendAsk(b.dataset.q); };
+    });
+  } catch (e) { /* suggestions are optional */ }
+}
+
+function askBubbleHtml(a) {
+  const figs = (a.figures || []).slice(0, 6);
+  const cites = a.citations || [];
+  return `
+    <div class="ask-msg" style="margin-top:12px">
+      <div style="font-weight:600;margin-bottom:4px">Answer <span class="small muted mono">${esc(a.intent || '')}</span></div>
+      <p style="margin:0">${esc(a.message)}</p>
+      ${figs.length ? `<div class="kpis" style="margin-top:10px">${figs.map(f => `
+        <div class="kpi ${esc(f.tone || '')}">
+          <div class="kpi-label">${esc(f.label)}</div>
+          <div class="kpi-value">${esc(f.value)}</div>
+          ${f.note ? `<div class="kpi-hint">${esc(f.note)}</div>` : ''}
+        </div>`).join('')}</div>` : ''}
+      ${cites.length ? `
+        <div style="margin-top:10px">
+          <span class="small muted">Rows used (click to open):</span>
+          <div class="row" style="gap:6px;flex-wrap:wrap;margin-top:4px">
+            ${cites.map(c => `<a class="badge badge-info" href="${esc(c.href)}">${esc(c.label)}</a>`).join('')}
+          </div>
+        </div>` : `<div class="small muted" style="margin-top:8px">No stored rows were needed for this answer.</div>`}
+      ${a.computedAt ? `<div class="small muted" style="margin-top:6px">Computed by server code at ${esc(a.computedAt)}</div>` : ''}
+      ${a.note ? `<div class="small" style="margin-top:4px">${esc(a.note)}</div>` : ''}
+    </div>`;
+}
+
+async function sendAsk(message) {
+  const q = String(message || '').trim();
+  if (!q) return;
+  const log = $('#ask-log');
+  const input = $('#ask-input');
+  const btn = $('#ask-send');
+  if (!log || !input || !btn) return;
+  log.insertAdjacentHTML('beforeend', `<div class="ask-msg" style="margin-top:12px"><div style="font-weight:600;margin-bottom:4px">You</div><p style="margin:0">${esc(q)}</p></div>`);
+  input.value = '';
+  btn.disabled = true;
+  const thinking = document.createElement('div');
+  thinking.className = 'ask-msg';
+  thinking.style.marginTop = '12px';
+  thinking.innerHTML = '<span class="small muted">Computing from stored rows…</span>';
+  log.appendChild(thinking);
+  try {
+    const a = await api('/api/chat', { method: 'POST', body: { message: q } });
+    thinking.outerHTML = askBubbleHtml(a);
+  } catch (e) {
+    thinking.outerHTML = `<div class="alert alert-error" style="margin-top:12px">${esc(e.message)}</div>`;
+  } finally {
+    btn.disabled = false;
+    input.focus();
+  }
+}
+
+/* ============================================================
+   PHASE 4: FORECAST (cash flow + what-if scenarios)
+   ============================================================ */
+const fcState = { weeks: 8, growthPct: 0, recoveryPct: 0 };
+
+function forecastSvg(history, forecast, currency) {
+  const W = 720, H = 240, padL = 64, padR = 12, padT = 14, padB = 40;
+  const all = [...history.map(h => h.value), ...forecast.flatMap(f => [f.scenario, f.high])];
+  const max = Math.max(...all, 1);
+  const nice = niceMax(max);
+  const iw = W - padL - padR, ih = H - padT - padB;
+  const n = history.length + forecast.length;
+  const bw = Math.min(30, (iw / n) * 0.62);
+  const x = (i) => padL + (iw / n) * (i + 0.5);
+  const y = (val) => padT + ih - (val / nice) * ih;
+  let grid = '', labels = '';
+  for (let t = 0; t <= 4; t++) {
+    const val = (nice / 4) * t, yy = y(val);
+    grid += `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="#e2e8f0" stroke-dasharray="${t ? '3 4' : ''}"/>`;
+    labels += `<text x="${padL - 7}" y="${yy + 4}" text-anchor="end" font-size="10" fill="#64748b">${shortNum(val)}</text>`;
+  }
+  let bars = '', xlab = '';
+  history.forEach((h, i) => {
+    const cx = x(i), hh = ih - (y(h.value) - padT);
+    bars += `<rect x="${cx - bw / 2}" y="${y(h.value)}" width="${bw}" height="${Math.max(hh, 0)}" fill="#4f46e5" rx="2"><title>${h.label}: actual ${money(h.value, currency)} (${h.n} payment${h.n === 1 ? '' : 's'})</title></rect>`;
+  });
+  forecast.forEach((f, j) => {
+    const i = history.length + j, cx = x(i);
+    // band (low..high) as a translucent rect behind the scenario bar
+    const yHigh = y(f.high), yLow = y(f.low);
+    bars += `<rect x="${cx - bw / 2 - 2}" y="${yHigh}" width="${bw + 4}" height="${Math.max(yLow - yHigh, 0)}" fill="#f59e0b" opacity="0.18" rx="2"><title>${f.label}: planning band ${money(f.low, currency)} - ${money(f.high, currency)}</title></rect>`;
+    const hh = ih - (y(f.scenario) - padT);
+    bars += `<rect x="${cx - bw / 2}" y="${y(f.scenario)}" width="${bw}" height="${Math.max(hh, 0)}" fill="#f59e0b" rx="2"><title>${f.label}: forecast ${money(f.scenario, currency)} (trend ${money(f.base, currency)})${f.includesRecovery ? ' incl. one-off recovery' : ''}</title></rect>`;
+    if (j % Math.max(1, Math.ceil(forecast.length / 6)) === 0) {
+      xlab += `<text x="${cx}" y="${H - 14}" text-anchor="middle" font-size="10" fill="#64748b">${f.label.replace(/^\d{4}-/, '')}</text>`;
+    }
+  });
+  history.forEach((h, i) => {
+    if (i % Math.max(1, Math.ceil(history.length / 6)) === 0) {
+      xlab += `<text x="${x(i)}" y="${H - 26}" text-anchor="middle" font-size="9" fill="#94a3b8">${h.label.replace(/^\d{4}-/, '')}</text>`;
+    }
+  });
+  return `<svg class="trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weekly actual collections versus forecast scenario">
+    ${grid}${labels}${bars}${xlab}
+    <text x="${padL}" y="10" font-size="10" fill="#64748b">${esc(currency)} per week</text>
+    <rect x="${W - 190}" y="4" width="10" height="10" fill="#4f46e5" rx="2"/><text x="${W - 176}" y="13" font-size="10" fill="#64748b">actual</text>
+    <rect x="${W - 130}" y="4" width="10" height="10" fill="#f59e0b" rx="2"/><text x="${W - 116}" y="13" font-size="10" fill="#64748b">forecast (band = ±30%)</text>
+  </svg>`;
+}
+
+function fcQuery() {
+  return `weeks=${fcState.weeks}&growthPct=${fcState.growthPct}&recoveryPct=${fcState.recoveryPct}`;
+}
+
+async function viewForecast() {
+  const seq = ++viewSeq;
+  setActiveNav('forecast');
+  const v = $('#view');
+  v.innerHTML = `
+    <div class="spread">
+      <div>
+        <h1>Cash-flow forecast &amp; what-if</h1>
+        <p class="page-sub">Projected weekly collections from your imported payment history. Every assumption is listed - forecasts are estimates, never booked receivables.</p>
+      </div>
+      <a class="btn" id="fc-csv" href="/api/forecast/csv">Download CSV</a>
+    </div>
+    <div class="card">
+      <div class="row" style="gap:12px;flex-wrap:wrap;align-items:flex-end">
+        <div class="field" style="margin:0">
+          <label for="fc-weeks">Horizon (weeks)</label>
+          <select id="fc-weeks">${[4, 8, 12, 13].map(w => `<option value="${w}" ${w === fcState.weeks ? 'selected' : ''}>${w}</option>`).join('')}</select>
+        </div>
+        <div class="field" style="margin:0">
+          <label for="fc-growth">What-if growth %</label>
+          <input id="fc-growth" type="number" min="-50" max="100" step="1" value="${fcState.growthPct}">
+        </div>
+        <div class="field" style="margin:0">
+          <label for="fc-recovery">Overdue recovery % (week 1)</label>
+          <input id="fc-recovery" type="number" min="0" max="100" step="1" value="${fcState.recoveryPct}">
+        </div>
+        <button class="btn btn-primary" id="fc-apply" type="button">Run scenario</button>
+      </div>
+      <p class="small muted" style="margin-top:8px">Growth applies flat to every projected week; recovery adds that share of the current overdue balance to week 1 only.</p>
+    </div>
+    <div id="fc-result"><div class="skeleton" style="height:120px"></div><div class="skeleton" style="height:240px;margin-top:12px"></div></div>`;
+  $('#fc-apply').onclick = () => {
+    fcState.weeks = Number($('#fc-weeks').value) || 8;
+    fcState.growthPct = Number($('#fc-growth').value) || 0;
+    fcState.recoveryPct = Number($('#fc-recovery').value) || 0;
+    $('#fc-csv').href = '/api/forecast/csv?' + fcQuery();
+    loadForecast(seq);
+  };
+  $('#fc-csv').href = '/api/forecast/csv?' + fcQuery();
+  await loadForecast(seq);
+}
+
+async function loadForecast(seq) {
+  try {
+    const fc = await api('/api/forecast?' + fcQuery());
+    if (seq !== viewSeq) return;
+    renderForecast(fc);
+  } catch (e) {
+    if (e.message === 'Signed out.' || seq !== viewSeq) return;
+    $('#fc-result').innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+  }
+}
+
+function renderForecast(fc) {
+  const el = $('#fc-result');
+  if (!fc.available) {
+    el.innerHTML = `
+      <div class="card">
+        <div class="card-title"><h2>No forecast yet</h2><span class="badge badge-neutral">honest gap</span></div>
+        <p>${esc(fc.reason)}</p>
+        <p class="small muted">Minimum ${fc.sufficiency.minWeeks} weeks of payment history are required; found ${fc.sufficiency.historyWeeks}. Upload or generate more payment data, then come back - no numbers are invented in the meantime.</p>
+        <ul class="small muted">${(fc.assumptions || []).map(a => `<li>${esc(a)}</li>`).join('')}</ul>
+      </div>`;
+    return;
+  }
+  const h = fc.headline;
+  const p = fc.params;
+  const vs = h.vsRecent4WeeksPct == null ? '—' : `${h.vsRecent4WeeksPct > 0 ? '+' : ''}${h.vsRecent4WeeksPct}%`;
+  el.innerHTML = `
+    <div class="card">
+      <div class="card-title"><h2>Scenario: ${esc(p.scenarioName)}</h2>
+        <span class="badge badge-neutral">growth ${p.growthPct >= 0 ? '+' : ''}${p.growthPct}% · recovery ${p.recoveryPct}%</span></div>
+      <div class="kpis">
+        <div class="kpi"><div class="kpi-label">Next 4 weeks (scenario)</div>
+          <div class="kpi-value">${money(h.next4Weeks, fc.currency)}</div>
+          <div class="kpi-hint">estimate, not a receivable</div></div>
+        <div class="kpi"><div class="kpi-label">Next 4 weeks (trend only)</div>
+          <div class="kpi-value">${money(h.next4WeeksBase, fc.currency)}</div>
+          <div class="kpi-hint">before what-if adjustments</div></div>
+        <div class="kpi"><div class="kpi-label">Recent 4-week average</div>
+          <div class="kpi-value">${money(h.recent4WeeksAvg, fc.currency)}</div>
+          <div class="kpi-hint">actual collections</div></div>
+        <div class="kpi"><div class="kpi-label">Scenario vs recent</div>
+          <div class="kpi-value">${vs}</div>
+          <div class="kpi-hint">first 4 weeks vs last 4</div></div>
+        <div class="kpi"><div class="kpi-label">Overdue balance (source)</div>
+          <div class="kpi-value">${money(h.overdueBase, fc.currency)}</div>
+          <div class="kpi-hint">feeds recovery assumption</div></div>
+        <div class="kpi"><div class="kpi-label">History used</div>
+          <div class="kpi-value">${fc.sufficiency.historyWeeks} weeks</div>
+          <div class="kpi-hint">${fc.sufficiency.paymentsUsed} payment rows</div></div>
+      </div>
+      ${forecastSvg(fc.history, fc.forecast, fc.currency)}
+      <table class="data" style="margin-top:12px">
+        <thead><tr><th>Week</th><th>Start</th><th>Trend (no what-if)</th><th>Scenario</th><th>Band low</th><th>Band high</th></tr></thead>
+        <tbody>
+          ${fc.forecast.map(f => `<tr>
+            <td>${esc(f.label)}${f.includesRecovery ? ' <span class="badge badge-info">incl. recovery</span>' : ''}</td>
+            <td>${esc(f.start)}</td>
+            <td>${money(f.base, fc.currency)}</td>
+            <td><strong>${money(f.scenario, fc.currency)}</strong></td>
+            <td>${money(f.low, fc.currency)}</td>
+            <td>${money(f.high, fc.currency)}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>
+      <div style="margin-top:14px">
+        <div class="card-title"><h2>Assumptions (all of them)</h2></div>
+        <ol class="small">${fc.assumptions.map(a => `<li>${esc(a)}</li>`).join('')}</ol>
+        <p class="small muted">Method: ${esc(fc.method)} · computed at ${esc(fc.computedAt)}</p>
+      </div>
+    </div>`;
+}
+
+/* ============================================================
+   PHASE 4: ALERTS + SCHEDULED EMAILS
+   ============================================================ */
+async function viewAlerts() {
+  const seq = ++viewSeq;
+  setActiveNav('alerts');
+  const v = $('#view');
+  v.innerHTML = `
+    <h1>Alerts &amp; scheduled digests</h1>
+    <p class="page-sub">Rules are evaluated live against stored rows; thresholds are configurable. Digests are generated by code and written to the outbox - with no SMTP configured nothing is ever claimed as "emailed".</p>
+    <div id="alerts-body"><div class="skeleton" style="height:100px"></div><div class="skeleton" style="height:200px;margin-top:12px"></div></div>`;
+  try {
+    const [ev, sch] = await Promise.all([api('/api/alerts'), api('/api/schedules')]);
+    if (seq !== viewSeq) return;
+    renderAlerts(ev, sch);
+  } catch (e) {
+    if (e.message === 'Signed out.' || seq !== viewSeq) return;
+    $('#alerts-body').innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+  }
+}
+
+function renderAlerts(ev, sch) {
+  const isAdmin = state.user && state.user.role === 'admin';
+  const active = ev.rules.filter(r => r.enabled && r.active);
+  const highActive = active.filter(r => r.severity === 'high').length;
+  const el = $('#alerts-body');
+  el.innerHTML = `
+    <div class="kpis">
+      <div class="kpi ${active.length ? 'bad' : ''}"><div class="kpi-label">Active alerts</div>
+        <div class="kpi-value">${active.length}</div><div class="kpi-hint">of ${ev.rules.length} rules</div></div>
+      <div class="kpi ${highActive ? 'bad' : ''}"><div class="kpi-label">High severity active</div>
+        <div class="kpi-value">${highActive}</div><div class="kpi-hint">crossed their threshold</div></div>
+      <div class="kpi"><div class="kpi-label">Rules enabled</div>
+        <div class="kpi-value">${ev.rules.filter(r => r.enabled).length}</div><div class="kpi-hint">disabled rules never fire</div></div>
+      <div class="kpi"><div class="kpi-label">Evaluated at</div>
+        <div class="kpi-value" style="font-size:15px">${esc(ev.checkedAt.slice(11, 19))} UTC</div><div class="kpi-hint">${esc(ev.checkedAt.slice(0, 10))}</div></div>
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="card-title"><h2>Alert rules</h2><span class="badge badge-neutral">live evaluation</span></div>
+      <table class="data">
+        <thead><tr><th>Rule</th><th>Severity</th><th>Status</th><th>Computed value</th><th>Go to</th>${isAdmin ? '<th>Configure</th>' : ''}</tr></thead>
+        <tbody>
+          ${ev.rules.map(r => `
+            <tr data-rule="${esc(r.code)}">
+              <td><strong>${esc(r.label)}</strong><br><span class="small muted mono">${esc(r.code)}</span></td>
+              <td><span class="badge badge-${r.severity === 'high' ? 'bad' : r.severity === 'medium' ? 'warn' : 'neutral'}">${esc(r.severity)}</span></td>
+              <td>${!r.enabled ? '<span class="badge badge-neutral">disabled</span>' : r.active ? '<span class="badge badge-bad">firing</span>' : '<span class="badge badge-info">ok</span>'}</td>
+              <td>${esc(r.display)}<br><span class="small muted">${esc(r.detail)}</span></td>
+              <td><a href="${esc(r.href)}">open</a></td>
+              ${isAdmin ? `<td>
+                <label class="small"><input type="checkbox" data-en="${esc(r.code)}" ${r.enabled ? 'checked' : ''}> enabled</label>
+                ${r.paramsSpec.map(ps => `
+                  <label class="small" style="display:block">${esc(ps.label)}
+                    <input type="number" data-p="${esc(r.code)}:${esc(ps.key)}" value="${r.params[ps.key]}" min="${ps.min}" max="${ps.max}" style="width:90px">
+                  </label>`).join('')}
+                <button class="btn" data-save="${esc(r.code)}" type="button">Save</button>
+              </td>` : ''}
+            </tr>`).join('')}
+        </tbody>
+      </table>
+      ${isAdmin ? '' : '<p class="small muted" style="margin-top:8px">Only admins can change thresholds.</p>'}
+    </div>
+
+    <div class="card" style="margin-top:14px">
+      <div class="card-title"><h2>Scheduled emails</h2>
+        <span class="badge badge-${sch.smtpConfigured ? 'info' : 'sample'}">${sch.smtpConfigured ? 'SMTP configured' : 'outbox mode'}</span></div>
+      <p class="small muted">${esc(sch.deliveryNote)}</p>
+      ${sch.schedules.length ? `
+      <table class="data">
+        <thead><tr><th>Name</th><th>Cadence</th><th>Recipients</th><th>Next run</th><th>Last run</th>${isAdmin ? '<th>Actions</th>' : ''}</tr></thead>
+        <tbody>
+          ${sch.schedules.map(s => `<tr>
+            <td><strong>${esc(s.name)}</strong>${s.enabled ? '' : ' <span class="badge badge-neutral">paused</span>'}</td>
+            <td>${esc(s.cadence)}</td>
+            <td class="small">${esc(s.recipients)}</td>
+            <td class="small">${s.next_run_at ? esc(s.next_run_at.slice(0, 16).replace('T', ' ')) : '—'}</td>
+            <td class="small">${s.last_run_at ? esc(s.last_run_at.slice(0, 16).replace('T', ' ')) : 'never'}</td>
+            ${isAdmin ? `<td>
+              <button class="btn" data-run="${s.id}" type="button">Run now</button>
+              <button class="btn" data-toggle="${s.id}" type="button">${s.enabled ? 'Pause' : 'Resume'}</button>
+              <button class="btn" data-del="${s.id}" type="button">Delete</button>
+            </td>` : ''}
+          </tr>`).join('')}
+        </tbody>
+      </table>` : '<p class="small muted">No schedules yet.</p>'}
+      ${isAdmin ? `
+      <form id="sch-form" class="row" style="gap:10px;margin-top:12px;flex-wrap:wrap;align-items:flex-end">
+        <div class="field" style="margin:0"><label for="sch-name">Name</label>
+          <input id="sch-name" type="text" maxlength="80" placeholder="Weekly finance digest" required></div>
+        <div class="field" style="margin:0"><label for="sch-cadence">Cadence</label>
+          <select id="sch-cadence"><option value="daily">daily</option><option value="weekly" selected>weekly</option><option value="monthly">monthly</option></select></div>
+        <div class="field" style="margin:0"><label for="sch-to">Recipients (comma-separated)</label>
+          <input id="sch-to" type="text" placeholder="cfo@company.com, ops@company.com" required style="min-width:260px"></div>
+        <button class="btn btn-primary" type="submit">Create schedule</button>
+      </form>` : ''}
+      ${sch.outbox.length ? `
+      <div class="card-title" style="margin-top:16px"><h2>Outbox (recent)</h2><span class="badge badge-neutral">${sch.outbox.length} latest</span></div>
+      <table class="data">
+        <thead><tr><th>Subject</th><th>To</th><th>Status</th><th>Created</th></tr></thead>
+        <tbody>
+          ${sch.outbox.map(o => `<tr>
+            <td>${esc(o.subject)}</td>
+            <td class="small">${esc(o.recipients)}</td>
+            <td><span class="badge badge-${o.status === 'sent' ? 'info' : 'sample'}">${esc(o.status)}</span></td>
+            <td class="small">${esc(o.created_at.slice(0, 16).replace('T', ' '))}</td>
+          </tr>`).join('')}
+        </tbody>
+      </table>` : ''}
+    </div>`;
+
+  // --- rule config (admin) ---
+  el.querySelectorAll('[data-save]').forEach(btn => {
+    btn.onclick = async () => {
+      const code = btn.dataset.save;
+      const en = el.querySelector(`[data-en="${code}"]`);
+      const params = {};
+      el.querySelectorAll(`[data-p^="${code}:"]`).forEach(inp => {
+        params[inp.dataset.p.split(':')[1]] = Number(inp.value);
+      });
+      btn.disabled = true;
+      try {
+        const r = await api('/api/alerts/' + encodeURIComponent(code), { method: 'PUT', body: { enabled: en.checked, params } });
+        toast('Rule updated.', 'ok');
+        renderAlerts(r.live, sch);
+      } catch (e) { toast(e.message, 'bad'); btn.disabled = false; }
+    };
+  });
+
+  // --- schedules ---
+  const reload = async () => {
+    const fresh = await api('/api/schedules');
+    const live = await api('/api/alerts');
+    renderAlerts(live, fresh);
+  };
+  const sf = $('#sch-form');
+  if (sf) {
+    sf.onsubmit = async (e) => {
+      e.preventDefault();
+      try {
+        await api('/api/schedules', { method: 'POST', body: {
+          name: $('#sch-name').value, cadence: $('#sch-cadence').value, recipients: $('#sch-to').value,
+        } });
+        toast('Schedule created.', 'ok');
+        await reload();
+      } catch (err) { toast(err.message, 'bad'); }
+    };
+  }
+  el.querySelectorAll('[data-run]').forEach(b => {
+    b.onclick = async () => {
+      b.disabled = true;
+      try {
+        const r = await api(`/api/schedules/${b.dataset.run}/run`, { method: 'POST', body: {} });
+        toast(r.result.note || 'Digest written to outbox.', 'ok', 6000);
+        await reload();
+      } catch (e) { toast(e.message, 'bad'); b.disabled = false; }
+    };
+  });
+  el.querySelectorAll('[data-toggle]').forEach(b => {
+    b.onclick = async () => {
+      try { await api(`/api/schedules/${b.dataset.toggle}`, { method: 'PUT', body: {} }); await reload(); }
+      catch (e) { toast(e.message, 'bad'); }
+    };
+  });
+  el.querySelectorAll('[data-del]').forEach(b => {
+    b.onclick = async () => {
+      if (!window.confirm('Delete this schedule?')) return;
+      try { await api(`/api/schedules/${b.dataset.del}`, { method: 'DELETE' }); toast('Schedule deleted.', 'ok'); await reload(); }
+      catch (e) { toast(e.message, 'bad'); }
+    };
+  });
 }
 
 /* ============================================================

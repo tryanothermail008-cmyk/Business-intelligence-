@@ -701,5 +701,5 @@ function unitScope(user) {
 module.exports = {
   aggregate, trendSeries, whatChanged, topOutstanding, recentRows,
   dataHealth, buildDashboard, filterOptions, parseFilters, fmtMoney,
-  round2, fxMap, fxInfo, previousRange, KINDS,
+  round2, fxMap, fxInfo, previousRange, KINDS, toBase,
 };

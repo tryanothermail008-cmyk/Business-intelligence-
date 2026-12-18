@@ -355,6 +355,48 @@ CREATE TABLE IF NOT EXISTS ledger (
   hash TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ledger_company_ts ON ledger(company_id, ts);
+
+-- Phase 4: alert rules (per company; defaults seeded lazily on first read).
+CREATE TABLE IF NOT EXISTS alert_rules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  code TEXT NOT NULL,
+  enabled INTEGER NOT NULL DEFAULT 1,
+  params_json TEXT NOT NULL DEFAULT '{}',
+  updated_at TEXT NOT NULL,
+  updated_by INTEGER,
+  UNIQUE (company_id, code)
+);
+
+-- Phase 4: scheduled digests (emails go to the outbox; SMTP is optional).
+CREATE TABLE IF NOT EXISTS schedules (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  name TEXT NOT NULL,
+  cadence TEXT NOT NULL CHECK (cadence IN ('daily','weekly','monthly')),
+  recipients TEXT NOT NULL,
+  format TEXT NOT NULL DEFAULT 'stakeholder_digest',
+  enabled INTEGER NOT NULL DEFAULT 1,
+  last_run_at TEXT,
+  next_run_at TEXT,
+  created_at TEXT NOT NULL,
+  created_by INTEGER
+);
+CREATE INDEX IF NOT EXISTS idx_schedules_company ON schedules(company_id, enabled, next_run_at);
+
+-- Phase 4: outbound email outbox. With no SMTP configured every message is
+-- stored here with status 'logged' (honest demo mode - never claims "sent").
+CREATE TABLE IF NOT EXISTS email_outbox (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  schedule_id INTEGER REFERENCES schedules(id) ON DELETE SET NULL,
+  recipients TEXT NOT NULL,
+  subject TEXT NOT NULL,
+  body TEXT NOT NULL,
+  status TEXT NOT NULL DEFAULT 'logged' CHECK (status IN ('logged','sent')),
+  created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_outbox_company ON email_outbox(company_id, created_at);
 `);
 }
 

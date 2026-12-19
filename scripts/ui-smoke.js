@@ -150,6 +150,8 @@ async function main() {
   await waitFor(() => text('#view').includes('Two-factor'), 9000, 'profile');
   check('password form present', !!$('#pw-form'));
   check('sessions listed', text('#view').includes('Sessions'));
+  check('your-access card lists capabilities',
+    text('#view').includes('Your access') && text('#view').includes('enforced by the route'));
 
   console.log('7. Admin pages');
   window.location.hash = '#/admin/users';
@@ -347,12 +349,38 @@ async function main() {
   check('global search returns results', $$('.search-item', window.document).length > 0);
   $('#search-close').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
 
-  console.log('12. Logout');
+  console.log('12. Company screening (Phase 5)');
+  window.location.hash = '#/screening';
+  await waitFor(() => text('#view').includes('Collection-risk ranking'), 9000, 'screening list');
+  check('ranking table lists entities', $$('tr[data-entity]', window.document).length >= 3,
+    `got ${$$('tr[data-entity]', window.document).length}`);
+  check('SCOA ranks first (highest collection risk)',
+    ($$('tr[data-entity]', window.document)[0] || {}).textContent?.includes('SCOA Nigeria'),
+    ($$('tr[data-entity]', window.document)[0] || {}).textContent);
+  check('run screening button offered', !!$('#scr-run'));
+  check('money-at-risk headline shown', text('#view').includes('Money at risk'));
+
+  $$('tr[data-entity]', window.document)[0].dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => text('#view').includes('Source lines'), 9000, 'screening detail');
+  check('entity detail shows source lines', text('#view').includes('Source lines'));
+  check('flags section with source citations', text('#view').includes('Flags on this entity')
+    && text('#view').includes('Nairametrics'));
+  check('detail keeps to six headline figures', $$('.kpi', window.document).length === 6,
+    `got ${$$('.kpi', window.document).length}`);
+  check('scenario inputs present', !!$('#sc-slip') && !!$('#sc-loss'));
+  check('no finance costs → honest carry-cost fallback',
+    text('#view').includes('borrowings or finance costs not in the uploaded data'));
+  $('#sc-loss').value = '25';
+  $('#sc-loss-run').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => text('#view').includes('x 25%'), 9000, 'loss scenario recompute');
+  check('loss scenario recomputes with 25%', text('#view').includes('x 25%'));
+
+  console.log('13. Logout');
   $('#menu-logout').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await waitFor(() => $('#login-form'), 8000, 'login after logout');
   check('logout returns to login', !!$('#login-form'));
 
-  console.log('13. Runtime errors');
+  console.log('14. Runtime errors');
   const realErrors = errors.filter(e => !e.includes('Could not parse CSS') && !e.includes('css'));
   check('no JS runtime errors', realErrors.length === 0, JSON.stringify(realErrors.slice(0, 5)));
 

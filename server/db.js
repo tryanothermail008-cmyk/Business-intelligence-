@@ -417,6 +417,74 @@ CREATE TABLE IF NOT EXISTS financial_metrics (
   created_at TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_fmetrics_company ON financial_metrics(company_id, entity, period, metric);
+
+-- Phase 6: cases (one scenario each), teams, stage history, comments, handoffs.
+CREATE TABLE IF NOT EXISTS cases (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  company_id INTEGER NOT NULL REFERENCES companies(id),
+  name TEXT NOT NULL,
+  summary TEXT,
+  kind TEXT NOT NULL DEFAULT 'sample' CHECK (kind IN ('sample','real')),
+  sample_label TEXT,
+  entity_code TEXT,
+  stage TEXT NOT NULL DEFAULT 'Draft',
+  severity TEXT NOT NULL DEFAULT 'medium' CHECK (severity IN ('critical','high','medium','low')),
+  due_date TEXT,
+  owner_user_id INTEGER REFERENCES users(id),
+  created_by INTEGER NOT NULL REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  updated_at TEXT NOT NULL,
+  closed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_cases_company ON cases(company_id, stage);
+CREATE TABLE IF NOT EXISTS case_members (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+  case_role TEXT NOT NULL CHECK (case_role IN ('admin','analyst','executive','department')),
+  business_unit TEXT,
+  added_by INTEGER REFERENCES users(id),
+  created_at TEXT NOT NULL,
+  UNIQUE (case_id, user_id)
+);
+CREATE INDEX IF NOT EXISTS idx_case_members_user ON case_members(user_id);
+CREATE TABLE IF NOT EXISTS case_events (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  from_value TEXT,
+  to_value TEXT,
+  reason TEXT,
+  user_id INTEGER REFERENCES users(id),
+  unit TEXT,
+  at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS idx_case_events_case ON case_events(case_id, id);
+CREATE TABLE IF NOT EXISTS case_comments (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  tab TEXT NOT NULL DEFAULT 'overview',
+  body TEXT NOT NULL,
+  mentions TEXT NOT NULL DEFAULT '[]',
+  user_id INTEGER NOT NULL REFERENCES users(id),
+  edited_at TEXT,
+  created_at TEXT NOT NULL,
+  updated_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_case_comments_case ON case_comments(case_id, id);
+CREATE TABLE IF NOT EXISTS case_handoffs (
+  id INTEGER PRIMARY KEY AUTOINCREMENT,
+  case_id INTEGER NOT NULL REFERENCES cases(id) ON DELETE CASCADE,
+  kind TEXT NOT NULL,
+  note TEXT NOT NULL,
+  from_user INTEGER NOT NULL REFERENCES users(id),
+  to_user INTEGER REFERENCES users(id),
+  to_role TEXT,
+  status TEXT NOT NULL DEFAULT 'open' CHECK (status IN ('open','done')),
+  created_at TEXT NOT NULL,
+  closed_at TEXT
+);
+CREATE INDEX IF NOT EXISTS idx_case_handoffs_case ON case_handoffs(case_id, status);
 `);
 
   // datasets.kind gained 'financials' (company screening uploads). SQLite
@@ -454,6 +522,17 @@ CREATE INDEX IF NOT EXISTS idx_datasets_company ON datasets(company_id, status);
 `);
     db.exec('PRAGMA foreign_keys = ON');
   }
+
+  // Phase 6 columns on pre-existing tables (idempotent).
+  const addColumn = (sql) => { try { db.exec(sql); } catch (e) { /* exists */ } };
+  addColumn('ALTER TABLE findings ADD COLUMN case_id INTEGER');
+  addColumn('ALTER TABLE actions ADD COLUMN case_id INTEGER');
+  addColumn('ALTER TABLE ledger ADD COLUMN case_id INTEGER');
+  addColumn('ALTER TABLE sessions ADD COLUMN switched_from INTEGER');
+  addColumn('ALTER TABLE case_comments ADD COLUMN updated_at TEXT');
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_findings_case ON findings(case_id)'); } catch (e) {}
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_actions_case ON actions(case_id)'); } catch (e) {}
+  try { db.exec('CREATE INDEX IF NOT EXISTS idx_ledger_case ON ledger(case_id)'); } catch (e) {}
 }
 
 function nowIso() { return new Date().toISOString(); }

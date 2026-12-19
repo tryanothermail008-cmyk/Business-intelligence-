@@ -72,8 +72,14 @@ router.get('/me', (req, res) => {
   const sessions = db.prepare(
     'SELECT id, created_at, last_seen, ip, user_agent FROM sessions WHERE user_id = ? AND revoked = 0 ORDER BY id DESC LIMIT 10'
   ).all(req.user.id);
+  let viewingAs = null;
+  if (req.user.switchedFrom) {
+    const orig = db.prepare('SELECT name, role FROM users WHERE id = ?').get(req.user.switchedFrom);
+    if (orig) viewingAs = { name: req.user.name, role: req.user.role, originalName: orig.name };
+  }
   res.json({
     user: req.user,
+    viewingAs,
     access: accessFor(req.user),
     session: req.session ? {
       mfaPending: req.session.mfaPending,

@@ -1,4 +1,5 @@
 'use strict';
+const { getDb } = require('./db');
 /**
  * Authorisation: role checks, business-unit scoping, field masking, export rules.
  * Every check here runs on the SERVER. The browser only ever displays what
@@ -213,7 +214,74 @@ function roleMatrix() {
   };
 }
 
+/* ============================================================
+   Phase 6: case access table (None/View/Comment/Edit/Approve family).
+   Editable in Admin settings; enforced by server/cases.js on every
+   case route. Comment is allowed wherever View is (case comments).
+   ============================================================ */
+const CASE_TABS = ['overview', 'data', 'findings', 'analysis', 'actions',
+  'ledger', 'team', 'activity', 'report'];
+
+const CASE_ACCESS_DEFAULT = {
+  overview:   { admin: 'view',      analyst: 'edit',     executive: 'view',      department: 'view' },
+  data:       { admin: 'edit',      analyst: 'edit',     executive: 'none',      department: 'none' },
+  findings:   { admin: 'view',      analyst: 'edit',     executive: 'view',      department: 'view' },
+  analysis:   { admin: 'view',      analyst: 'edit',     executive: 'view',      department: 'none' },
+  actions:    { admin: 'view',      analyst: 'propose',  executive: 'approve',   department: 'edit_own' },
+  ledger:     { admin: 'view',      analyst: 'expected', executive: 'sign',      department: 'confirm_own' },
+  team:       { admin: 'edit',      analyst: 'owner',    executive: 'none',      department: 'none' },
+  activity:   { admin: 'view_all',  analyst: 'view',     executive: 'view',      department: 'view_own' },
+  report:     { admin: 'edit',      analyst: 'edit',     executive: 'export',    department: 'none' },
+};
+
+// What each level allows. Tab access needs 'view' at minimum.
+const LEVEL_OPS = {
+  none: [],
+  view: ['view'],
+  view_own: ['view'],
+  view_all: ['view'],
+  edit: ['view', 'edit', 'export'],
+  edit_own: ['view', 'edit'],
+  propose: ['view', 'propose'],
+  approve: ['view', 'approve'],
+  expected: ['view', 'edit'],
+  sign: ['view', 'sign'],
+  confirm_own: ['view', 'confirm'],
+  export: ['view', 'export'],
+  owner: ['view', 'edit'],
+};
+
+function mergedMatrix(companyId) {
+  const db = getDb();
+  let over = {};
+  try {
+    const row = db.prepare('SELECT value FROM settings WHERE company_id = ? AND key = ?')
+      .get(companyId, 'case_matrix');
+    if (row) over = JSON.parse(row.value);
+  } catch (e) { over = {}; }
+  const out = {};
+  for (const tab of CASE_TABS) out[tab] = { ...(CASE_ACCESS_DEFAULT[tab] || {}), ...(over[tab] || {}) };
+  return out;
+}
+
+/** Effective level for (tab, case role) — default table overridden by Admin. */
+function caseAccessLevel(companyId, tab, caseRole) {
+  const m = mergedMatrix(companyId);
+  const row = m[tab];
+  if (!row) return 'none';
+  return row[caseRole] || 'none';
+}
+
+function saveCaseAccess(companyId, override) {
+  const db = getDb();
+  db.prepare(`
+    INSERT INTO settings (company_id, key, value) VALUES (?, 'case_matrix', ?)
+    ON CONFLICT(company_id, key) DO UPDATE SET value = excluded.value
+  `).run(companyId, JSON.stringify(override));
+}
+
 module.exports = {
+  CASE_TABS, CASE_ACCESS_DEFAULT, LEVEL_OPS, caseAccessLevel, saveCaseAccess,
   ROLES, ROLE_LABELS, requireAuth, requireRole, unitScope, canSeeDataset,
   maskRow, maskRows, seesUnmasked, isSensitiveField,
   canExportRows, canExportDashboard, requireExportRows, requireExportDashboard,

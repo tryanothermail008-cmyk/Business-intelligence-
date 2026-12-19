@@ -125,6 +125,7 @@ function loadSession(req, res, next) {
       mfaEnabled: !!row.mfa_enabled, mustChangePassword: !!row.must_change_password,
       companyName: row.company_name, baseCurrency: row.base_currency,
       companyIsSample: !!row.company_is_sample,
+      switchedFrom: row.switched_from || null,
     };
   }
   next();

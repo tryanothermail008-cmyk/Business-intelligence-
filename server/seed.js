@@ -607,6 +607,194 @@ Transcorp Power,HY2026,operating_cash_flow,-5570000000,NGN,TheSun (H1-2026),no,c
     }
   }
 
+  /* ===== Phase 6: case-first sample cases, teams, collaboration =====
+   * Three ready-made cases from the public-report figures already loaded
+   * by company screening. Found / approved / received stay separate;
+   * sample cases carry expected values only (no proven recoveries). */
+  db.prepare('INSERT OR REPLACE INTO settings (company_id, key, value) VALUES (?,?,?)')
+    .run(auroraId, 'sample_mode', '1');
+
+  const caseTeam = [
+    { email: 'tunde@aurora-demo.com', name: 'Tunde Adebayo', role: 'analyst', unit: null },
+    { email: 'ngozi@aurora-demo.com', name: 'Ngozi Eze', role: 'executive', unit: null },
+    { email: 'emeka@aurora-demo.com', name: 'Emeka Obi', role: 'department', unit: 'Billing' },
+    { email: 'bisi@aurora-demo.com', name: 'Bisi Okonkwo', role: 'analyst', unit: null },
+    { email: 'yusuf@aurora-demo.com', name: 'Yusuf Abubakar', role: 'executive', unit: null },
+    { email: 'chika@aurora-demo.com', name: 'Chika Eze', role: 'department', unit: 'Credit Control' },
+    { email: 'dayo@aurora-demo.com', name: 'Dayo Adeleke', role: 'department', unit: 'Sales' },
+    { email: 'femi@aurora-demo.com', name: 'Femi Balogun', role: 'department', unit: 'Revenue Collections' },
+  ];
+  for (const u of caseTeam) {
+    const id = Number(db.prepare(`
+      INSERT INTO users (company_id, email, name, role, business_unit, password_hash, created_at)
+      VALUES (?,?,?,?,?,?,?)
+    `).run(auroraId, u.email, u.name, u.role, u.unit, hashPassword(SEED_PASSWORD), ts).lastInsertRowid);
+    userIds[u.email] = id;
+    audit({
+      companyId: auroraId, userId: id, action: 'admin.user.created',
+      entityType: 'user', entityId: id, ip: null,
+      detail: { email: u.email, role: u.role, seeded: true, forCases: true },
+    });
+  }
+
+  const findEntity = (like) => {
+    const r = db.prepare(
+      'SELECT DISTINCT entity FROM financial_metrics WHERE company_id = ? AND entity LIKE ? LIMIT 1'
+    ).get(auroraId, like);
+    return r ? r.entity : null;
+  };
+  const entCwg = findEntity('CWG%');
+  const entScoa = findEntity('SCOA%');
+  const entTp = findEntity('Transcorp Power%');
+
+  const SAMPLE_LABEL = 'SAMPLE: based on public company reports, not verified findings';
+  const mkCase = (name, summary, entity, stage, severity, due, ownerEmail) => {
+    const now = nowIso();
+    const id = Number(db.prepare(`
+      INSERT INTO cases (company_id, name, summary, kind, sample_label, entity_code,
+        stage, severity, due_date, owner_user_id, created_by, created_at, updated_at)
+      VALUES (?,?,?,'sample',?,?,?,?,?,?,?,?,?)
+    `).run(auroraId, name, summary, SAMPLE_LABEL, entity, stage, severity, due,
+      userIds[ownerEmail], userIds['admin@aurora-demo.com'], now, now).lastInsertRowid);
+    audit({ companyId: auroraId, userId: userIds['admin@aurora-demo.com'], ip: null,
+      action: 'case.created', entityType: 'case', entityId: id, detail: { name, seeded: true } });
+    logEv(id, 'case_created', null, name, 'Seeded sample case', userIds['admin@aurora-demo.com']);
+    if (stage !== 'Draft') logEv(id, 'stage_change', 'Draft', stage, 'Sample scenario starts here', userIds[ownerEmail]);
+    return id;
+  };
+  const logEv = (caseId, kind, fromV, toV, reason, userId) => db.prepare(`
+    INSERT INTO case_events (case_id, kind, from_value, to_value, reason, user_id, at)
+    VALUES (?,?,?,?,?,?,?)
+  `).run(caseId, kind, fromV, toV, reason, userId, nowIso());
+  const addMember = (caseId, email, caseRole, unit) => db.prepare(`
+    INSERT OR IGNORE INTO case_members (case_id, user_id, case_role, business_unit, added_by, created_at)
+    VALUES (?,?,?,?,?,?)
+  `).run(caseId, userIds[email], caseRole, unit || null, userIds['admin@aurora-demo.com'], nowIso());
+  const linkFindings = (caseId, entity) => {
+    if (!entity) return 0;
+    return db.prepare(
+      `UPDATE findings SET case_id = ? WHERE company_id = ? AND subject_type = 'screening' AND subject_key LIKE ?`
+    ).run(caseId, auroraId, entity + '|%').changes;
+  };
+  const mkAction = (caseId, title, description, expected, proposer, opts = {}) => Number(db.prepare(`
+    INSERT INTO actions (company_id, finding_id, title, description, status, expected_value,
+      currency, proposed_by, proposed_at, approved_by, approved_at, approval_note,
+      unit, case_id, created_at, updated_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+  `).run(auroraId, null, title, description, opts.status || 'proposed', expected, 'NGN',
+    userIds[proposer], opts.proposedAt || nowIso(),
+    opts.approvedBy ? userIds[opts.approvedBy] : null,
+    opts.approvedAt || null, opts.approvalNote || null,
+    opts.unit || null, caseId, nowIso(), nowIso()).lastInsertRowid);
+
+  const case1 = mkCase('Work done but not yet billed',
+    'Technology services company: revenue grew 41% to ₦65.6bn, yet cash from operations swung from +₦5.805bn to −₦2.168bn and work done but not yet billed jumped from ₦1.6bn to ₦11.6bn. Dividend of ₦1.767bn proposed. Public annual-report figures — not a verified finding.',
+    entCwg, 'Action proposed', 'high', '2026-12-26', 'tunde@aurora-demo.com');
+  addMember(case1, 'admin@aurora-demo.com', 'admin');
+  addMember(case1, 'tunde@aurora-demo.com', 'analyst');
+  addMember(case1, 'ngozi@aurora-demo.com', 'executive');
+  addMember(case1, 'emeka@aurora-demo.com', 'department', 'Billing');
+  const c1Linked = linkFindings(case1, entCwg);
+
+  const case2 = mkCase('Customers owe more than a year of sales',
+    'Vehicles and equipment company: revenue fell 38.4% to ₦8.36bn while money customers owe us jumped from ₦0.904bn to ₦11.49bn (about 500 days of sales). Borrowings up 115% to ₦12.017bn with zero finance costs reported, cash down 74% to ₦1.05bn. Data check: sources disagree on whether the figures are audited — ask for the NGX filing. Public reports — not a verified finding.',
+    entScoa, 'Findings', 'critical', '2027-01-09', 'bisi@aurora-demo.com');
+  addMember(case2, 'admin@aurora-demo.com', 'admin');
+  addMember(case2, 'bisi@aurora-demo.com', 'analyst');
+  addMember(case2, 'yusuf@aurora-demo.com', 'executive');
+  addMember(case2, 'chika@aurora-demo.com', 'department', 'Credit Control');
+  addMember(case2, 'dayo@aurora-demo.com', 'department', 'Sales');
+  const c2Linked = linkFindings(case2, entScoa);
+
+  const case3 = mkCase('One large customer pays slowly',
+    'Power generation company: money customers owe us rose from ₦298.39bn to ₦468.39bn (+57%), mostly one government buyer. Provision for bad debts grew from ₦15.47bn to ₦23.16bn (about 5% cover). Settlement talks later reported — signed balances are not cash. Public reports — not a verified finding.',
+    entTp, 'In progress', 'critical', '2026-12-31', 'tunde@aurora-demo.com');
+  addMember(case3, 'admin@aurora-demo.com', 'admin');
+  addMember(case3, 'tunde@aurora-demo.com', 'analyst');
+  addMember(case3, 'ngozi@aurora-demo.com', 'executive');
+  addMember(case3, 'femi@aurora-demo.com', 'department', 'Revenue Collections');
+  const c3Linked = linkFindings(case3, entTp);
+
+  // Proposed / approved actions (expected values only — no recovered amounts)
+  const a1 = mkAction(case1, 'Ask for the billing schedule behind ₦11.6bn of work done but not yet billed',
+    'Finance to confirm which completed work is awaiting invoices, and when each will be billed.',
+    8070400000, 'tunde@aurora-demo.com');
+  const a2 = mkAction(case2, 'Request the trade-only breakdown of the ₦11.49bn customers owe us',
+    'Credit control needs the split inside “trade and other receivables” before we judge how old the balances are.',
+    0, 'bisi@aurora-demo.com', { unit: 'Credit Control' });
+  const a3 = mkAction(case2, 'Confirm the audited status of these figures with the NGX filing',
+    'Two sources disagree on whether the numbers are audited. Get the filing copy and settle it.',
+    0, 'bisi@aurora-demo.com');
+  const a4 = mkAction(case3, 'Chase settlement of the signed reconciliation with the buyer',
+    'Reconciliations were signed by both sides. Follow up until the cash lands; the uncovered 10% is the target.',
+    23679000000, 'tunde@aurora-demo.com', {
+      status: 'approved', approvedBy: 'ngozi@aurora-demo.com', approvedAt: nowIso(),
+      approvalNote: 'Approved — chase the amount the provisions do not cover. Report back weekly.',
+      unit: 'Revenue Collections',
+    });
+
+  // Decision Ledger: expected values only for sample cases (nothing proven received)
+  const { appendEntry } = require('./ledger');
+  appendEntry({ companyId: auroraId, actorId: userIds['tunde@aurora-demo.com'],
+    actorLabel: 'Tunde Adebayo', decision: 'expected', entityType: 'case', entityId: case1,
+    summary: 'Expected value in case “Work done but not yet billed”: up to ₦8.07bn that provisions do not cover — expected, not received.',
+    amount: 8070400000, currency: 'NGN', amountBase: null, caseId: case1 });
+  appendEntry({ companyId: auroraId, actorId: userIds['bisi@aurora-demo.com'],
+    actorLabel: 'Bisi Okonkwo', decision: 'expected', entityType: 'case', entityId: case2,
+    summary: 'Expected value in case “Customers owe more than a year of sales”: up to ₦11.49bn under review pending the NGX filing — expected, not received.',
+    amount: 11490000000, currency: 'NGN', amountBase: null, caseId: case2 });
+  appendEntry({ companyId: auroraId, actorId: userIds['tunde@aurora-demo.com'],
+    actorLabel: 'Tunde Adebayo', decision: 'expected', entityType: 'case', entityId: case3,
+    summary: 'Expected value in case “One large customer pays slowly”: ₦23.679bn uncovered by provisions (10% never-paid scenario) — expected, not received.',
+    amount: 23679000000, currency: 'NGN', amountBase: null, caseId: case3 });
+  appendEntry({ companyId: auroraId, actorId: userIds['ngozi@aurora-demo.com'],
+    actorLabel: 'Ngozi Eze', decision: 'case_action_approved', entityType: 'case_action', entityId: a4,
+    summary: 'Approved in case “One large customer pays slowly”: Chase settlement of the signed reconciliation with the buyer — chase weekly.',
+    amount: 23679000000, currency: 'NGN', amountBase: null, caseId: case3 });
+  for (const [cid, who, label] of [
+    [case1, 'tunde@aurora-demo.com', 'billing schedule'],
+    [case2, 'bisi@aurora-demo.com', 'NGX filing'],
+    [case3, 'tunde@aurora-demo.com', 'settlement chase'],
+  ]) logEv(cid, 'expected_entered', null, label, 'Expected value entered by analyst', userIds[who]);
+
+  // Collaboration: comments (@mentions among members) + an open handoff
+  db.prepare(`
+    INSERT INTO case_comments (case_id, tab, body, mentions, user_id, created_at)
+    VALUES (?,?,?,?,?,?)
+  `).run(case1, 'overview',
+    'Billing schedule requested from finance. @Ngozi this is the approval waiting for you — the gap is work we have done but not yet billed.',
+    JSON.stringify([userIds['ngozi@aurora-demo.com']]), userIds['tunde@aurora-demo.com'], nowIso());
+  db.prepare(`
+    INSERT INTO case_comments (case_id, tab, body, mentions, user_id, created_at)
+    VALUES (?,?,?,?,?,?)
+  `).run(case2, 'findings',
+    'Sources disagree on whether these figures are audited. I have asked for the NGX filing copy — nothing here is confirmed until we see it.',
+    '[]', userIds['bisi@aurora-demo.com'], nowIso());
+  db.prepare(`
+    INSERT INTO case_comments (case_id, tab, body, mentions, user_id, created_at)
+    VALUES (?,?,?,?,?,?)
+  `).run(case3, 'overview',
+    'Follow-up done with the buyer’s team. Proof of payment requested for the signed reconciliation amounts.',
+    '[]', userIds['femi@aurora-demo.com'], nowIso());
+  db.prepare(`
+    INSERT INTO case_handoffs (case_id, kind, note, from_user, to_user, to_role, status, created_at)
+    VALUES (?,?,?,?,?,?,'open',?)
+  `).run(case3, 'assign_department',
+    'Gather proof of payment for the signed reconciliation amounts and update the case by Friday.',
+    userIds['tunde@aurora-demo.com'], userIds['femi@aurora-demo.com'], 'department', nowIso());
+  db.prepare(`
+    INSERT INTO case_handoffs (case_id, kind, note, from_user, to_user, to_role, status, created_at)
+    VALUES (?,?,?,?,?,?,'open',?)
+  `).run(case1, 'send_for_approval',
+    'Please review the proposed action on unbilled work — expected value only, no cash claimed.',
+    userIds['tunde@aurora-demo.com'], userIds['ngozi@aurora-demo.com'], 'executive', nowIso());
+
+  const caseCount = db.prepare('SELECT COUNT(*) AS n FROM cases WHERE company_id = ?').get(auroraId).n;
+  const memberCount = db.prepare('SELECT COUNT(*) AS n FROM case_members').get().n;
+  const actionCount = db.prepare('SELECT COUNT(*) AS n FROM actions WHERE case_id IS NOT NULL').get().n;
+  console.log(`  Cases: ${caseCount} sample cases, ${memberCount} team memberships, ${actionCount} case actions`);
+  console.log(`  Case findings linked: CWG=${c1Linked}, SCOA=${c2Linked}, Transcorp Power=${c3Linked}`);
+
   console.log('Seed complete.');
   console.log('  Company A: Aurora Industrial Group (demo tenants)');
   console.log('  Company B: Zenith Trading Ltd (isolation check)');

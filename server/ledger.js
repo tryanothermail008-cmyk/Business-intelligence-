@@ -27,7 +27,7 @@ function hashOf(r, prevHash) {
 function appendEntry({
   companyId, actorId = null, actorLabel, decision,
   entityType, entityId, summary,
-  amount = null, currency = null, amountBase = null,
+  amount = null, currency = null, amountBase = null, caseId = null,
 }) {
   const db = getDb();
   const last = db.prepare('SELECT hash FROM ledger WHERE company_id = ? ORDER BY id DESC LIMIT 1')
@@ -44,10 +44,10 @@ function appendEntry({
   const hash = hashOf(row, prev);
   const info = db.prepare(`
     INSERT INTO ledger (company_id, ts, actor_id, actor_label, decision, entity_type,
-      entity_id, summary, amount, currency, amount_base, prev_hash, hash)
-    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?)
+      entity_id, summary, amount, currency, amount_base, case_id, prev_hash, hash)
+    VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?)
   `).run(companyId, ts, row.actor_id, row.actor_label, decision, entityType, entityId,
-    row.summary, row.amount, row.currency, row.amount_base, prev, hash);
+    row.summary, row.amount, row.currency, row.amount_base, caseId ?? null, prev, hash);
   return { id: Number(info.lastInsertRowid), ...row, prev_hash: prev, hash };
 }
 

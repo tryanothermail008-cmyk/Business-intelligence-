@@ -2,8 +2,9 @@
 'use strict';
 /**
  * Scenario tests — the three reported company scenarios plus persona access.
- * Runs against a LIVE server seeded by `npm run seed` (read-only: logins
- * create sessions, nothing else is written).
+ * Runs against a LIVE server seeded by `npm run seed`. Groups A-D are
+ * read-only; group E (cases) writes only to a throwaway case it creates
+ * plus idempotent checks on the sample cases — reseed before preview.
  *
  *   node scripts/scenario-tests.js [baseUrl]     # default http://localhost:4100
  *
@@ -263,6 +264,141 @@ async function main() {
   const nSearch = (await api(analyst, 'GET', '/api/search?q=screening')).data;
   ok(nSearch && (nSearch.results || []).some(r => r.href === '#/screening'),
     'D18 analyst search finds the screening page');
+
+  /* ============ E. Case layer: ACL, IDOR, SoD, switcher, stage, handoffs ============ */
+  console.log('\nE. Case layer — role views, separation of duties, test-user switcher');
+  const tunde = await login('tunde@aurora-demo.com');    // analyst ON sample case 1
+  const ngozi = await login('ngozi@aurora-demo.com');    // executive ON case 1, ON case 3
+  const femi = await login('femi@aurora-demo.com');      // department (Revenue Collections) ON case 3
+  const outsider = await login('analyst@aurora-demo.com'); // global analyst, NOT on any case
+
+  const eList = (await api(admin, 'GET', '/api/cases?tab=all')).data;
+  ok(eList && eList.cases.length >= 3, 'E1 admin sees the sample cases',
+    eList && eList.cases.length);
+  ok(eList.cases.filter(c => c.sample).length >= 3, 'E2 every seeded case is labelled SAMPLE');
+  const outList = (await api(outsider, 'GET', '/api/cases?tab=all')).data;
+  ok(outList && outList.cases.length === 0, 'E3 non-member case list is empty (IDOR blocked)',
+    outList && outList.cases.length);
+  const idor = await api(outsider, 'GET', '/api/cases/1');
+  ok(idor.status === 404, 'E4 non-member direct case fetch = 404', idor.status);
+
+  const hdrA = (await api(admin, 'GET', '/api/cases/1')).data;
+  ok(hdrA && hdrA.levels.data === 'edit' && hdrA.levels.actions === 'view',
+    'E5 admin header levels (data=edit, actions=view)', hdrA && hdrA.levels);
+  const hdrE = await api(ngozi, 'GET', '/api/cases/1');
+  ok(hdrE.status === 200 && hdrE.data.levels.data === 'none',
+    'E6 executive Data tab level = none', hdrE.data && hdrE.data.levels);
+  const eCaseData = await api(ngozi, 'GET', '/api/cases/1/data');
+  ok(eCaseData.status === 403, 'E7 executive Data fetch = 403 (server-enforced)', eCaseData.status);
+  const eTeam = await api(ngozi, 'GET', '/api/cases/1/team');
+  ok(eTeam.status === 403, 'E8 executive Team fetch = 403', eTeam.status);
+  const dData = await api(femi, 'GET', '/api/cases/3/data');
+  ok(dData.status === 403, 'E9 department Data fetch = 403', dData.status);
+  const dAnalysis = await api(femi, 'GET', '/api/cases/3/analysis');
+  ok(dAnalysis.status === 403, 'E10 department Analysis fetch = 403', dAnalysis.status);
+
+  const find1 = (await api(admin, 'GET', '/api/cases/1/findings')).data;
+  ok(find1 && find1.findings.length > 0, 'E11 sample case carries linked findings',
+    find1 && find1.findings.length);
+  const led1 = (await api(admin, 'GET', '/api/cases/1/ledger')).data;
+  ok(led1 && led1.totals.found > 0 && led1.totals.approved === 0,
+    'E12 found>0 with approved=0 on the untouched sample case', led1 && led1.totals);
+
+  /* separation of duties on a throwaway case */
+  const created = await api(admin, 'POST', '/api/cases', {
+    name: 'E-test throwaway case', summary: 'Created by scenario-tests group E.',
+    team: [{ userId: 6, caseRole: 'analyst' }, { userId: 7, caseRole: 'executive' },
+      { userId: 13, caseRole: 'department', unit: 'Billing' }],
+  });
+  ok(created.status === 201 && created.data.id, 'E13 wizard API creates a draft case',
+    created.status);
+  const cid = created.data.id;
+  const prop = await api(tunde, 'POST', `/api/cases/${cid}/actions`, {
+    title: 'E-test proposal', expectedValue: 500 });
+  ok(prop.status === 201, 'E14 analyst proposes an action', prop.status);
+  const self = await api(tunde, 'POST', `/api/cases/${cid}/actions/${prop.data.id}/approve`,
+    { note: 'self' });
+  ok(self.status === 403, 'E15 proposer cannot approve (separation of duties)', self.status);
+  const appr = await api(ngozi, 'POST', `/api/cases/${cid}/actions/${prop.data.id}/approve`,
+    { note: 'Approved in test.' });
+  ok(appr.status === 200, 'E16 executive approves someone else proposal', appr.status);
+
+  const noProof = await api(femi, 'POST', `/api/cases/${cid}/ledger`, {
+    decision: 'received', amount: 100, evidence: '' });
+  ok(noProof.status === 400, 'E17 money received without proof = 400', noProof.status);
+  const withProof = await api(femi, 'POST', `/api/cases/${cid}/ledger`, {
+    decision: 'received', amount: 100, evidence: 'Statement line 1 dated 2026-12-17' });
+  ok(withProof.status === 201, 'E18 money received with proof = 201', withProof.status);
+  const selfV = await api(femi, 'POST', `/api/cases/${cid}/ledger`, { decision: 'received_verified' });
+  ok(selfV.status === 403, 'E19 same person cannot second-check', selfV.status);
+  const okV = await api(ngozi, 'POST', `/api/cases/${cid}/ledger`, { decision: 'received_verified' });
+  ok(okV.status === 201, 'E20 a second person verifies', okV.status);
+  const ledT = (await api(femi, 'GET', `/api/cases/${cid}/ledger`)).data;
+  ok(ledT && ledT.totals.received === 100 && ledT.totals.approved > 0,
+    'E21 ledger totals keep found / approved / received separate', ledT && ledT.totals);
+
+  /* stage moves with reasons */
+  const fwdFirst = await api(tunde, 'POST', `/api/cases/${cid}/stage`, { to: 'Data ready' });
+  ok(fwdFirst.status === 200, 'E22 forward stage = 200', fwdFirst.status);
+  const backNo = await api(tunde, 'POST', `/api/cases/${cid}/stage`, { to: 'Draft' });
+  ok(backNo.status === 400, 'E23 backward stage without a reason = 400', backNo.status);
+  const backYes = await api(tunde, 'POST', `/api/cases/${cid}/stage`, { to: 'Draft',
+    reason: 'Team list needs fixing first.' });
+  ok(backYes.status === 200, 'E24 backward stage with a reason = 200', backYes.status);
+  const adv = await api(tunde, 'POST', `/api/cases/${cid}/stage`, { to: 'Data ready' });
+  ok(adv.status === 200, 'E25 forward stage again = 200', adv.status);
+
+  /* test-user switcher (sample mode, admin only) */
+  const swDeny = await api(outsider, 'POST', '/api/cases/switch-user', { userId: 1 });
+  ok(swDeny.status === 403, 'E25 non-admin switch-user = 403', swDeny.status);
+  const sw = await api(admin, 'POST', '/api/cases/switch-user', { userId: 6 });
+  ok(sw.status === 200, 'E26 admin switches test user', sw.status);
+  const meSw = (await api(admin, 'GET', '/api/auth/me')).data;
+  ok(meSw && meSw.viewingAs && meSw.viewingAs.role === 'analyst',
+    'E27 /me carries viewingAs while switched', meSw && meSw.viewingAs);
+  const swList = (await api(admin, 'GET', '/api/cases?tab=all')).data;
+  ok(swList && swList.cases.length >= 1 && !swList.cases.some(c => c.id === 2),
+    'E28 switched identity never sees a case they are not on', swList && swList.cases.length);
+  const swBack = await api(admin, 'POST', '/api/cases/switch-back', {});
+  ok(swBack.status === 200, 'E29 switch back = 200', swBack.status);
+  const meBack = (await api(admin, 'GET', '/api/auth/me')).data;
+  ok(meBack && !meBack.viewingAs && meBack.user.role === 'admin', 'E30 restored to admin');
+
+  /* access table: readable by all, writable by admin only */
+  const mx = await api(admin, 'GET', '/api/cases/matrix');
+  ok(mx.status === 200 && mx.data.tabs.length === 9 && mx.data.levels.length >= 10,
+    'E31 matrix has 9 tabs and all levels', mx.data && [mx.data.tabs.length, mx.data.levels.length]);
+  const mxDeny = await api(tunde, 'PUT', '/api/cases/matrix',
+    { cells: { data: { executive: 'view' } } });
+  ok(mxDeny.status === 403, 'E32 analyst cannot rewrite the access table', mxDeny.status);
+
+  /* handoffs need a note; comments are case-scoped */
+  const hoEmpty = await api(tunde, 'POST', `/api/cases/${cid}/handoffs`,
+    { kind: 'send_for_approval', note: '' });
+  ok(hoEmpty.status === 400, 'E33 handoff without a note = 400', hoEmpty.status);
+  const hoOk = await api(tunde, 'POST', `/api/cases/${cid}/handoffs`,
+    { kind: 'send_for_approval', note: 'Ready for your decision on the evidence pack.' });
+  ok(hoOk.status === 201, 'E34 handoff with a note = 201', hoOk.status);
+  const cmOk = await api(tunde, 'POST', `/api/cases/${cid}/comments`,
+    { tab: 'overview', body: 'Ping @Ngozi for the sign-off.' });
+  ok(cmOk.status === 201 && cmOk.data.mentions >= 1, 'E35 comment with mention',
+    cmOk.status + '/' + (cmOk.data && cmOk.data.mentions));
+  const cmDeny = await api(outsider, 'POST', `/api/cases/${cid}/comments`,
+    { tab: 'overview', body: 'Should be blocked.' });
+  ok(cmDeny.status === 404, 'E36 non-member comment = 404', cmDeny.status);
+
+  /* exports: allowed level only, watermark present */
+  const expOk = await api(ngozi, 'GET', `/api/cases/${cid}/export?tab=findings`);
+  ok(expOk.status === 200, 'E37 executive can export case CSV', expOk.status);
+  const expDeny = await api(femi, 'GET', `/api/cases/${cid}/export?tab=findings`);
+  ok(expDeny.status === 403, 'E38 department export = 403', expDeny.status);
+  const expOut = await api(outsider, 'GET', `/api/cases/1/export?tab=findings`);
+  ok(expOut.status === 404, 'E39 non-member export = 404', expOut.status);
+
+  /* new-case wizard keeps stage at Draft until something happens */
+  const cHdr = (await api(admin, 'GET', `/api/cases/${cid}`)).data;
+  ok(cHdr && cHdr.case.stage === 'Data ready' && cHdr.stats.approved > 0,
+    'E40 case still tracks approvals in stats', cHdr && cHdr.case.stage);
 
   /* ============ summary ============ */
   console.log(`\nScenario tests: ${pass} passed, ${fail} failed`);

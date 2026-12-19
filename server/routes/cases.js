@@ -276,7 +276,8 @@ router.post('/', requireRole('admin', 'analyst'), (req, res) => {
 
   let newId;
   try {
-    newId = db.transaction(() => {
+    db.exec('BEGIN');
+    {
       const info = db.prepare(`
         INSERT INTO cases (company_id, name, summary, kind, sample_label, entity_code,
           stage, severity, due_date, owner_user_id, created_by, created_at, updated_at)
@@ -304,9 +305,12 @@ router.post('/', requireRole('admin', 'analyst'), (req, res) => {
         `).run(cid, uid, cr, cr === 'department' ? String(m.unit || u.business_unit || null) : null, req.user.id, nowIso());
       }
       logCaseEvent(db, { caseId: cid, kind: 'case_created', toValue: name.value, userId: req.user.id });
-      return cid;
-    })();
+      newId = cid;
+      db.exec('COMMIT');
+    }
   } catch (e) {
+    try { db.exec('ROLLBACK'); } catch (_) { /* already rolled back */ }
+    console.error('[case-create]', e && e.message);
     return bad(res, 'The case could not be saved. Check the details and try again.', 500);
   }
   audit({ companyId: req.user.companyId, userId: req.user.id, ip: clientIp(req),

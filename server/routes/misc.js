@@ -232,14 +232,17 @@ router.get('/search', (req, res) => {
   const results = [];
 
   const pages = [
-    { title: 'Home', href: '#/home', keywords: 'home attention setup' },
+    { title: 'Cases', href: '#/cases', keywords: 'cases case list case workspace team stage approval waiting' },
+    { title: 'Portfolio', href: '#/portfolio', keywords: 'portfolio all cases summary totals' },
+    { title: 'Home', href: '#/home', keywords: 'home attention setup what needs my attention' },
     { title: 'Findings', href: '#/findings', keywords: 'findings leakage detect rules overdue discount contract evidence' },
     { title: 'Executive dashboard', href: '#/dashboards/executive', keywords: 'dashboard executive kpi revenue' },
     { title: 'Finance dashboard', href: '#/dashboards/finance', keywords: 'finance invoices outstanding overdue' },
     { title: 'Operations dashboard', href: '#/dashboards/operations', keywords: 'operations contracts on time' },
     { title: 'Department dashboard', href: '#/dashboards/department', keywords: 'department unit my' },
     { title: 'Data Health', href: '#/dashboards/data-health', keywords: 'data health quality duplicates missing' },
-    { title: 'Profile & security', href: '#/profile', keywords: 'profile password mfa two factor sessions' },
+    { title: 'Profile & security', href: '#/profile', keywords: 'profile password extra sign-in check mfa two factor sessions devices' },
+    { title: 'Settings', href: '#/settings', keywords: 'settings appearance theme notifications privacy language help' },
     { title: 'Findings', href: '#/findings', keywords: 'findings leakage rules explain' },
     { title: 'Actions & approvals', href: '#/actions', keywords: 'actions approvals approve reject recover workflow' },
     { title: 'Stakeholder report', href: '#/reports', keywords: 'report stakeholder outcomes approved recovered' },
@@ -257,7 +260,7 @@ router.get('/search', (req, res) => {
     pages.push(
       { title: 'Admin: users', href: '#/admin/users', keywords: 'admin users roles' },
       { title: 'Admin: metrics', href: '#/admin/metrics', keywords: 'admin metric definitions' },
-      { title: 'Admin: audit log', href: '#/admin/audit', keywords: 'admin audit log tamper' },
+      { title: 'Admin: history of who did what', href: '#/admin/audit', keywords: 'admin audit log history who did what tamper' },
       { title: 'Admin: security', href: '#/admin/security', keywords: 'admin security settings retention backup' },
     );
   }
@@ -298,6 +301,16 @@ router.get('/glossary', (req, res) => {
       { term: 'Collection rate', def: 'Collected divided by invoiced, for the selected period.' },
       { term: 'Business unit', def: 'The organisational slice you belong to (e.g. Lagos Operations). Department users only ever see their own.' },
       { term: 'Sample data', def: 'Clearly-labelled demonstration data. Not real customer records.' },
+      { term: 'Money customers owe us', def: 'What used to be called receivables: invoices we have sent but not been paid for yet.' },
+      { term: 'Work done but not yet billed', def: 'What used to be called contract assets: work completed but the invoice has not been raised yet.' },
+      { term: 'Money we may not get back', def: 'What used to be called impairment or expected credit loss: the part of what customers owe that might never be collected.' },
+      { term: 'Money we may be losing', def: 'What used to be called revenue leakage: found from data — not proven, not recovered.' },
+      { term: 'Matching our records', def: 'What used to be called reconciliation: checking that two sets of numbers agree.' },
+      { term: 'History of who did what', def: 'What used to be called the audit log: a tamper-evident record of sign-ins, views, exports and changes.' },
+      { term: 'Extra sign-in check', def: 'What used to be called MFA or two-factor: a 6-digit code from an authenticator app at sign-in.' },
+      { term: 'Who can see and do what', def: 'What used to be called RBAC or permissions: the roles and rules that decide each person\'s access.' },
+      { term: 'Something unusual', def: 'What used to be called an anomaly: a pattern that differs from what we usually see.' },
+      { term: 'Found vs received', def: '“Found” is money we may be losing, identified from data. “Received” is cash confirmed with proof and a second check. They are never mixed.' },
       { term: 'FX rate', def: 'Conversion rate to the company base currency. Sample reference data, shown with its date.' },
       { term: 'Excluded row', def: 'A row kept for evidence but left out of dashboard figures on purpose (duplicate, missing or invalid values).' },
       { term: 'Headline figure', def: 'One of the six numbers shown at the top of a dashboard. Every one is calculated by code from your rows.' },

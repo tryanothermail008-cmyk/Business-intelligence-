@@ -183,7 +183,7 @@ function showLogin(message = '', opts = {}) {
       <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
       <span class="brand-name">Decision Layer</span>
     </div>
-    <h2>${mfa ? 'Two-factor check' : 'Sign in'}</h2>
+    <h2>${mfa ? 'Extra sign-in check' : 'Sign in'}</h2>
     <p class="small muted" style="margin-top:-4px">${mfa
       ? 'Enter the 6-digit code from your authenticator app.'
       : 'Decision intelligence for large companies.'}</p>
@@ -352,7 +352,7 @@ function forcePasswordChange() {
 }
 
 /* ---------------- app shell ---------------- */
-function enterApp(user) {
+function enterApp(user, me = null) {
   state.user = user;
   $('#auth-root').hidden = true;
   $('#auth-root').innerHTML = '';
@@ -368,13 +368,28 @@ function enterApp(user) {
   const canData = ['admin', 'analyst'].includes(user.role);
   $('#nav-data-li').hidden = !canData;
   $('#nav-screening').hidden = !canData;
+  $('#more-admin').hidden = user.role !== 'admin';
+  $('#menu-switch-user').hidden = !(user.role === 'admin' && user.companyIsSample);
+  renderViewingBanner(me && me.viewingAs);
   // Change the hash (which triggers route via hashchange) or route directly -
   // never both, or views render twice and race each other.
   if (!location.hash || location.hash === '#/login' || location.hash === '#/forgot') {
-    location.hash = '#/home';
+    location.hash = '#/cases';
   } else {
     route();
   }
+}
+
+function renderViewingBanner(v) {
+  const b = $('#viewing-banner');
+  if (!v) { b.hidden = true; b.innerHTML = ''; return; }
+  b.hidden = false;
+  b.innerHTML = `Viewing as <strong>${esc(v.name)}</strong> (${esc(roleLabel(v.role))}) — sample test-user switch. Everything is enforced as if you signed in as them.
+    <button class="btn btn-sm" id="switch-back">Switch back to ${esc(v.originalName)}</button>`;
+  $('#switch-back').onclick = async () => {
+    try { await api('/api/cases/switch-back', { method: 'POST', body: {} }); location.reload(); }
+    catch (e) { toast(e.message, 'bad'); }
+  };
 }
 
 function roleLabel(r) {
@@ -393,6 +408,12 @@ const routes = [
   [/^#\/forgot$/, () => showForgot()],
   [/^#\/reset\?token=(.+)$/, (m) => showReset(m[1])],
   [/^#\/home$/, viewHome],
+  [/^#\/cases$/, () => (window.CasesUI ? CasesUI.list() : viewHome())],
+  [/^#\/cases\/new$/, () => window.CasesUI && CasesUI.wizard()],
+  [/^#\/cases\/(\d+)\/([\w-]+)$/, (m) => window.CasesUI && CasesUI.workspace(Number(m[1]), m[2])],
+  [/^#\/cases\/(\d+)$/, (m) => window.CasesUI && CasesUI.workspace(Number(m[1]), 'overview')],
+  [/^#\/portfolio$/, () => window.CasesUI && CasesUI.portfolio()],
+  [/^#\/settings$/, viewSettings],
   [/^#\/data$/, viewDataList],
   [/^#\/data\/(\d+)$/, (m) => viewDataset(Number(m[1]))],
   [/^#\/screening$/, () => viewScreening()],
@@ -421,6 +442,11 @@ function setActiveNav(key) {
     a.classList.toggle('active', on);
     if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
   });
+  $$('.bottom-nav [data-bnav]').forEach(a => {
+    const on = a.dataset.bnav === key;
+    a.classList.toggle('active', on);
+    if (on) a.setAttribute('aria-current', 'page'); else a.removeAttribute('aria-current');
+  });
 }
 
 function route() {
@@ -429,7 +455,7 @@ function route() {
   $('#sidebar').classList.remove('open');
   for (const [re, fn] of routes) {
     const m = hash.match(re);
-    if (m) { fn(m); return; }
+    if (m) { fn(m); pushRecent(); return; }
   }
   viewHome();
 }
@@ -2821,7 +2847,7 @@ async function viewProfile() {
   const seq = ++viewSeq;
   setActiveNav('profile');
   const v = $('#view');
-  v.innerHTML = `<h1>Profile &amp; security</h1><p class="page-sub">Your account, two-factor authentication and active sessions.</p>
+  v.innerHTML = `<h1>Profile &amp; security</h1><p class="page-sub">Your account, extra sign-in check and active sessions.</p>
     <div class="skeleton" style="height:200px"></div>`;
   try {
     const me = await api('/api/auth/me');
@@ -2870,12 +2896,12 @@ async function viewProfile() {
         </div>
 
         <div class="card">
-          <h2>Two-factor authentication ${u.mfaEnabled ? '<span class="badge badge-good">on</span>' : '<span class="badge badge-warn">off</span>'}</h2>
-          <p class="small muted">Adds a 6-digit code step at sign-in using any authenticator app (TOTP). Recommended for everyone.</p>
+          <h2>Extra sign-in check (authenticator app) ${u.mfaEnabled ? '<span class="badge badge-good">on</span>' : '<span class="badge badge-warn">off</span>'}</h2>
+          <p class="small muted">Adds a 6-digit code step at sign-in using any authenticator app. Required for Admin, Executive and Analyst accounts before real data is loaded. Recommended for everyone.</p>
           <div id="mfa-area">
             ${u.mfaEnabled
-              ? `<button class="btn btn-sm" id="mfa-off">Turn off two-factor</button>`
-              : `<button class="btn btn-primary btn-sm" id="mfa-on">Turn on two-factor</button>`}
+              ? `<button class="btn btn-sm" id="mfa-off">Turn off extra sign-in check</button>`
+              : `<button class="btn btn-primary btn-sm" id="mfa-on">Turn on extra sign-in check</button>`}
           </div>
         </div>
 
@@ -3581,13 +3607,13 @@ async function viewAdminAudit() {
   const seq = ++viewSeq;
   setActiveNav('admin');
   const v = $('#view');
-  v.innerHTML = `<h1>Audit log</h1><p class="page-sub">Tamper-evident record of logins, views, exports and changes.</p><div class="skeleton" style="height:240px"></div>`;
+  v.innerHTML = `<h1>History of who did what</h1><p class="page-sub">Tamper-evident record of sign-ins, views, exports and changes.</p><div class="skeleton" style="height:240px"></div>`;
   try {
     const data = await api('/api/admin/audit?limit=150');
     if (seq !== viewSeq) return;
     v.innerHTML = `
       <div class="spread">
-        <div><h1>Audit log</h1><p class="page-sub">Every entry is hash-chained. Altering or deleting any past entry breaks verification.</p></div>
+        <div><h1>History of who did what</h1><p class="page-sub">Every entry is hash-chained. Altering or deleting any past entry breaks verification.</p></div>
         <button class="btn btn-primary" id="verify-chain">Verify chain integrity</button>
       </div>
       <div id="verify-result"></div>
@@ -3718,13 +3744,73 @@ async function viewAdminSecurity() {
   } catch (e) { if (seq === viewSeq) v.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
 }
 
+
+/* ---------------- Settings hub ---------------- */
+function viewSettings() {
+  const seq = ++viewSeq;
+  setActiveNav('settings');
+  const v = $('#view');
+  const u = state.user || {};
+  const theme = document.documentElement.getAttribute('data-theme') || 'light';
+  v.innerHTML = `
+    <h1>Settings</h1>
+    <p class="page-sub">Profile, appearance, notifications, privacy and help — in one place.</p>
+    <div class="grid grid-2 section">
+      <div class="card"><h2>Profile &amp; security</h2>
+        <p class="small muted">Password, extra sign-in check, active devices and sign-ins.</p>
+        <a class="btn btn-primary btn-sm" href="#/profile">Open profile</a></div>
+      <div class="card"><h2>Appearance and accessibility</h2>
+        <div class="field"><label for="set-theme">Theme</label>
+          <select id="set-theme"><option value="light">Light</option><option value="dark">Dark</option><option value="contrast">High contrast</option></select></div>
+        <p class="small muted">Light, dark and high-contrast modes. Your system “reduce motion” setting is respected automatically. Stored on this device.</p></div>
+      <div class="card"><h2>Notifications</h2>
+        <label class="issue-check"><input type="checkbox" id="notif-inapp" checked> In-app alerts (handoffs, approvals waiting on me)</label><br>
+        <label class="issue-check" style="margin-top:8px"><input type="checkbox" id="notif-email"> Email digests (sample mode logs emails, never sends them)</label>
+        <p class="small muted">Stored on this device in sample mode.</p></div>
+      <div class="card"><h2>Language and currency</h2>
+        <p class="small muted">English (UK) · Nigerian naira (NGN). More languages are on the way — every figure already shows its currency.</p></div>
+      <div class="card"><h2>Privacy and data</h2>
+        <p class="small muted">Only the data the app needs is collected. Sample mode never uses real customer data. Ask your Admin to delete data on request — retention settings live under Admin → Security.</p>
+        <a class="btn btn-sm" href="#/admin/security">Security &amp; retention (Admin)</a></div>
+      <div class="card"><h2>Team and access</h2>
+        <p class="small muted">Who can see and do what — users, case teams and the access table.</p>
+        <a class="btn btn-sm" href="#/admin/users">Manage users</a>
+        <a class="btn btn-sm" href="#/admin/matrix">Access table</a></div>
+      <div class="card"><h2>Help and support</h2>
+        <p class="small muted">A short guide, keyboard shortcuts and who to ask.</p>
+        <button class="btn btn-sm" id="set-help">Open the guide</button></div>
+      <div class="card"><h2>Security checkup</h2>
+        <p class="small muted">Score and simple fixes for your account and workspace.</p>
+        <a class="btn btn-sm" href="#/profile">My security</a>
+        ${u.role === 'admin' ? '<a class="btn btn-sm" href="#/admin/security">Workspace security</a>' : ''}</div>
+    </div>`;
+  if (seq !== viewSeq) return;
+  $('#set-theme').value = theme;
+  $('#set-theme').onchange = (e) => {
+    document.documentElement.setAttribute('data-theme', e.target.value);
+    try { localStorage.setItem('dl-theme', e.target.value); } catch (err) { /* private mode */ }
+  };
+  $('#set-help').onclick = openHelp;
+  try {
+    const prefs = JSON.parse(localStorage.getItem('dl-notif') || '{"inapp":true,"email":false}');
+    $('#notif-inapp').checked = !!prefs.inapp;
+    $('#notif-email').checked = !!prefs.email;
+    const save = () => {
+      try { localStorage.setItem('dl-notif', JSON.stringify({ inapp: $('#notif-inapp').checked, email: $('#notif-email').checked })); } catch (e) {}
+    };
+    $('#notif-inapp').onchange = save;
+    $('#notif-email').onchange = save;
+  } catch (e) { /* ignore */ }
+}
+
 /* ============================================================
    SEARCH
    ============================================================ */
 function openSearch() {
   $('#search-overlay').hidden = false;
   $('#search-input').value = '';
-  $('#search-results').innerHTML = `<div class="search-hint">Type at least 2 characters. Try “dashboard”, “upload”, a dataset name…</div>`;
+  $('#search-results').innerHTML = recentHtml() + `<div class="search-hint">Type at least 2 characters. Try “dashboard”, “upload”, a dataset name…</div>`;
+  wireRecent();
   $('#search-input').focus();
 }
 function closeSearch() { $('#search-overlay').hidden = true; }
@@ -3738,7 +3824,8 @@ function wireSearch() {
     clearTimeout(searchTimer);
     const q = $('#search-input').value.trim();
     if (q.length < 2) {
-      $('#search-results').innerHTML = `<div class="search-hint">Type at least 2 characters.</div>`;
+      $('#search-results').innerHTML = recentHtml() + `<div class="search-hint">Type at least 2 characters.</div>`;
+      wireRecent();
       return;
     }
     searchTimer = setTimeout(async () => {
@@ -3756,6 +3843,108 @@ function wireSearch() {
       } catch (e) { /* silent */ }
     }, 220);
   };
+}
+
+/* ---------------- plain-language tips, theme, help, recently opened ---------------- */
+const MEANING = {
+  'revenue': 'Money coming in from sales before any costs.',
+  'receivables': 'Money customers owe us — invoices sent but not yet paid.',
+  'money customers owe us': 'Money customers owe us — invoices sent but not yet paid.',
+  'money customers owe us (year on year)': 'How much more (or less) customers owe than last year.',
+  'contract assets': 'Work done but not yet billed.',
+  'work done but not yet billed': 'We have done the work but have not raised the invoice yet.',
+  'money we may not get back': 'The part of what customers owe that we might never collect.',
+  'impairment': 'Money we may not get back.',
+  'expected credit loss': 'Money we may not get back.',
+  'outstanding': 'Invoiced amount not yet matched to a payment.',
+  'overdue': 'Past its due date and still unpaid.',
+  'days sales outstanding': 'How many days of sales are stuck as money customers owe us.',
+  'leverage': 'How much the company owes compared with what shareholders own.',
+  'cash from operations': 'Cash actually generated by day-to-day business.',
+  'operating cash flow': 'Cash actually generated by day-to-day business.',
+  'money at risk': 'Money we may be losing — found from data, not proven, not recovered.',
+  'money at risk (all entities)': 'Money we may be losing — found from data, not proven, not recovered.',
+  'found': 'Money we may be losing. Identified from data — not proven, not recovered.',
+  'approved': 'Money actions a manager has approved to pursue.',
+  'received': 'Cash actually confirmed as received, with proof and a second check.',
+  'expected value': 'What we expect to recover if the action works. Not cash yet.',
+  'risk score': 'A 0–100 worry score from the uploaded figures. Higher = look sooner.',
+  'collection rate': 'Share of invoiced money that has been paid.',
+  'provision for bad debts': 'Money we may not get back, set aside as a cushion.',
+  'something unusual': 'A pattern that differs from what we usually see.',
+  'anomaly': 'Something unusual.',
+  'decision ledger': 'The tamper-proof list of who decided what, and why.',
+  'money we may be losing': 'Found from data — not proven and not recovered.',
+  'days sales outstanding (dso)': 'How many days of sales are stuck as money customers owe us.',
+};
+function armTips() {
+  $$('.kpi').forEach(k => {
+    if (k.dataset.tipArmed) return;
+    const lbl = k.querySelector('.kpi-label');
+    const tip = lbl ? MEANING[lbl.textContent.trim().toLowerCase()] : null;
+    if (tip) {
+      k.dataset.tip = tip;
+      k.setAttribute('aria-label', 'What does this mean? ' + tip);
+      k.tabIndex = 0;
+    }
+    k.dataset.tipArmed = '1';
+  });
+  $$('[data-tip]:not([aria-label])').forEach(el => el.setAttribute('aria-label', el.dataset.tip));
+}
+const THEMES = ['light', 'dark', 'contrast'];
+function cycleTheme() {
+  const cur = document.documentElement.getAttribute('data-theme') || 'light';
+  const next = THEMES[(THEMES.indexOf(cur) + 1) % THEMES.length];
+  document.documentElement.setAttribute('data-theme', next);
+  try { localStorage.setItem('dl-theme', next); } catch (e) { /* private mode */ }
+  toast('Theme: ' + (next === 'contrast' ? 'high contrast' : next), '', 1800);
+}
+function openHelp() {
+  openModal(`<h2 id="modal-title">How this app works</h2>
+    <div class="small" style="color:var(--ink-2);line-height:1.7">
+      <p style="margin-top:0"><strong>Cases first.</strong> Every job starts from the case list. A case is one question — for example “Work done but not yet billed”. Open a case to see its data, findings, actions and history in one place.</p>
+      <p><strong>Your view is built for your job.</strong> Same case, same numbers — only what you see changes with your role. A banner always says which role you are viewing as, and what is hidden.</p>
+      <p><strong>Plain words.</strong> Hover or focus any headline figure for a one-line “What does this mean?” explanation. Money customers owe us = receivables. Work done but not yet billed = contract assets.</p>
+      <p><strong>Three money numbers stay separate:</strong> “found” (money we may be losing), “approved” (a manager agreed to act) and “received” (cash confirmed with proof). Nothing is counted as received until a second person verifies it.</p>
+      <p><strong>Keyboard:</strong> <span class="code-inline">/</span> search · <span class="code-inline">?</span> this help · <span class="code-inline">Esc</span> close.</p>
+      <p><strong>Stuck?</strong> Ask your case Admin — in the sample team that is Ada. Sample mode uses public-report figures only, never real customer data.</p>
+    </div>`, { wide: true });
+}
+function recentLabel(h) {
+  const known = { '#/cases': 'Cases', '#/home': 'Home', '#/findings': 'Findings', '#/actions': 'Actions',
+    '#/reports': 'Reports', '#/settings': 'Settings', '#/profile': 'Profile & security',
+    '#/screening': 'Company screening', '#/ask': 'Ask', '#/alerts': 'Alerts', '#/forecast': 'Forecast',
+    '#/portfolio': 'Portfolio' };
+  if (known[h]) return known[h];
+  if (h.startsWith('#/cases/')) return 'Case workspace';
+  if (h.startsWith('#/dashboards/')) return 'Dashboard';
+  return h;
+}
+function recentList() {
+  try { return JSON.parse(localStorage.getItem('dl-recent') || '[]').slice(0, 5); }
+  catch (e) { return []; }
+}
+function recentHtml() {
+  const list = recentList();
+  if (!list.length) return '';
+  return '<div class="search-hint">Recently opened</div>' + list.map((x, i) =>
+    `<button class="search-item" data-recent="${i}" role="option"><strong>${esc(recentLabel(x.h))}</strong><span>${esc(x.h)}</span></button>`).join('');
+}
+function pushRecent() {
+  const h = location.hash;
+  if (!h || h.startsWith('#/login')) return;
+  try {
+    const list = JSON.parse(localStorage.getItem('dl-recent') || '[]').filter(x => x.h !== h);
+    list.unshift({ h, t: Date.now() });
+    localStorage.setItem('dl-recent', JSON.stringify(list.slice(0, 8)));
+  } catch (e) { /* ignore */ }
+}
+function wireRecent() {
+  $$('#search-results [data-recent]').forEach(b => b.onclick = () => {
+    const x = recentList()[Number(b.dataset.recent)];
+    closeSearch();
+    if (x) location.hash = x.h;
+  });
 }
 
 /* ============================================================
@@ -3784,6 +3973,28 @@ function wireChrome() {
     if (e.key === '/' && !typing && $('#search-overlay').hidden) { e.preventDefault(); openSearch(); }
     if ((e.metaKey || e.ctrlKey) && e.key.toLowerCase() === 'k') { e.preventDefault(); openSearch(); }
   });
+  $('#theme-toggle').onclick = cycleTheme;
+  $('#help-btn').onclick = openHelp;
+  $('#more-sheet-btn').onclick = (e) => {
+    e.stopPropagation();
+    const s = $('#more-sheet');
+    s.hidden = !s.hidden;
+    $('#more-sheet-btn').setAttribute('aria-expanded', !s.hidden);
+  };
+  document.addEventListener('click', () => {
+    $('#more-sheet').hidden = true;
+    $('#more-sheet-btn').setAttribute('aria-expanded', 'false');
+  });
+  $('#more-logout').onclick = logout;
+  $('#menu-switch-user').onclick = () => window.CasesUI && CasesUI.switchUser();
+  window.addEventListener('offline', () => { $('#offline-banner').hidden = false; });
+  window.addEventListener('online', () => { $('#offline-banner').hidden = true; toast('Back online.', 'good'); });
+  document.addEventListener('keydown', (e) => {
+    const tag = (e.target.tagName || '').toLowerCase();
+    if (e.key === '?' && !['input', 'textarea', 'select'].includes(tag)) { e.preventDefault(); openHelp(); }
+  });
+  // Plain-language tips on every headline figure, armed as views render.
+  new MutationObserver(() => armTips()).observe($('#view'), { childList: true, subtree: true });
   wireSearch();
 }
 
@@ -3801,12 +4012,19 @@ async function boot() {
   }
   try {
     const me = await api('/api/auth/me');
-    enterApp(me.user);
+    enterApp(me.user, me);
   } catch (e) {
     if (h.startsWith('#/login') || h === '') showLogin();
     else showLogin();
   }
 }
+
+/* Bridge for cases.js (loaded after this file): shared helpers only. */
+window.__DL = {
+  api, esc, num, money, state, setActiveNav, roleLabel, fmtDate, fmtDateTime,
+  toast, openModal, closeModal, confirmDialog, nextSeq: () => ++viewSeq,
+  getSeq: () => viewSeq, armTips, greeting,
+};
 
 boot();
 

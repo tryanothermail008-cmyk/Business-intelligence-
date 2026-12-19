@@ -100,6 +100,62 @@ async function main() {
   check('sample badge shown', !$('#company-sample-badge').hidden);
   check('admin nav visible', !$('#nav-admin').hidden);
 
+  console.log('2b. Case-first layer (list, workspace, portfolio, access table)');
+  // cases.js loads after the home check above (boot routes #/cases to home
+  // when CasesUI is absent, which is the state section 2 asserts on).
+  window.eval(fs.readFileSync(path.join(ROOT, 'public', 'cases.js'), 'utf8'));
+  window.location.hash = '#/cases?tab=all';
+  await waitFor(() => $$('.case-card', window.document).length >= 3, 9000, 'case cards');
+  check('case list renders .case-card rows', $$('.case-card', window.document).length >= 3,
+    `got ${$$('.case-card', window.document).length}`);
+  check('case list carries the SAMPLE label', text('#view').includes('SAMPLE'));
+  check('case card shows my role / stage / money',
+    text('.case-card').includes('Found') && text('.case-card').includes('Stage:')
+      && text('.case-card').includes('Approved') && text('.case-card').includes('Received'),
+    text('.case-card').slice(0, 200));
+  check('waiting tab + all tab offered',
+    text('#case-tabs').includes('Waiting on me') && text('#case-tabs').includes('All I can see'));
+
+  window.location.hash = '#/cases/1';
+  await waitFor(() => $$('.tab-strip button', window.document).length >= 5, 9000, 'workspace tabs');
+  check('workspace tab strip (role-hidden tabs)', $$('.tab-strip button', window.document).length >= 5,
+    `got ${$$('.tab-strip button', window.document).length}`);
+  check('stage progress bar has 8 steps', $$('.stage-pill', window.document).length === 8,
+    `got ${$$('.stage-pill', window.document).length}`);
+  check('money found/approved/received trio', $$('.case-money', window.document).length >= 1);
+  check('role banner explains the view', text('#view').includes('You are viewing as Admin'),
+    text('#view').slice(0, 200));
+  check('overview explains figures in plain words', text('#view').includes('Money we may be losing'),
+    text('#view').slice(0, 200));
+
+  window.location.hash = '#/cases/1/findings';
+  await waitFor(() => text('#tab-body').includes('Findings') && $$('table.data tbody tr', window.document).length > 0,
+    9000, 'case findings');
+  check('case findings tab has rows with sources',
+    $$('table.data tbody tr', window.document).length >= 3,
+    `got ${$$('table.data tbody tr', window.document).length}`);
+  check('found is labelled not recovered', text('#tab-body').includes('found, not recovered'));
+
+  window.location.hash = '#/portfolio';
+  await waitFor(() => $$('.kpi', window.document).length >= 6, 9000, 'portfolio');
+  check('portfolio shows 6 KPIs max', $$('.kpi', window.document).length === 6,
+    `got ${$$('.kpi', window.document).length}`);
+  check('portfolio lists cases in a table',
+    $$('table.data tbody tr', window.document).length >= 3,
+    `got ${$$('table.data tbody tr', window.document).length}`);
+  check('portfolio attention section present', text('#view').includes('What needs my attention today') ||
+    text('#view').includes('Waiting on me') || text('#view').includes('No cases to show yet'));
+
+  window.location.hash = '#/admin/matrix';
+  await waitFor(() => $$('select[data-tab]', window.document).length === 36, 9000, 'access table');
+  check('access table editor: 9 tabs x 4 roles',
+    $$('select[data-tab]', window.document).length === 36,
+    `got ${$$('select[data-tab]', window.document).length}`);
+  check('access table explains server enforcement',
+    text('#view').includes('server refuses it either way') ||
+    text('#view').includes('enforced on the server'),
+    text('#view').slice(0, 200));
+
   console.log('3. Dashboards (6 KPIs max, charts, tables)');
   window.addEventListener('hashchange', () => {
     console.log(`    [probe] hashchange -> ${window.location.hash}`);
@@ -161,7 +217,7 @@ async function main() {
   await waitFor(() => text('#view').includes('Metric definitions'), 9000, 'metrics');
   check('one-definition metrics listed', text('#view').includes('Outstanding'));
   window.location.hash = '#/admin/audit';
-  await waitFor(() => text('#view').includes('Audit log'), 9000, 'audit');
+  await waitFor(() => text('#view').includes('History of who did what'), 9000, 'audit');
   check('verify button', !!$('#verify-chain'));
   $('#verify-chain').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await waitFor(() => text('#verify-result').includes('CHAIN INTACT') || text('#verify-result').includes('TAMPER'), 9000, 'verify result');

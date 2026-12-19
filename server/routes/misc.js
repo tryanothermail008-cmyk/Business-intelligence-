@@ -262,6 +262,7 @@ router.get('/search', (req, res) => {
       { title: 'Admin: metrics', href: '#/admin/metrics', keywords: 'admin metric definitions' },
       { title: 'Admin: history of who did what', href: '#/admin/audit', keywords: 'admin audit log history who did what tamper' },
       { title: 'Admin: security', href: '#/admin/security', keywords: 'admin security settings retention backup' },
+      { title: 'Admin: who can see and do what', href: '#/admin/matrix', keywords: 'admin access table roles permissions case matrix' },
     );
   }
   for (const p of pages) {

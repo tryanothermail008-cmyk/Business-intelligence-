@@ -408,12 +408,13 @@ const routes = [
   [/^#\/forgot$/, () => showForgot()],
   [/^#\/reset\?token=(.+)$/, (m) => showReset(m[1])],
   [/^#\/home$/, viewHome],
-  [/^#\/cases$/, () => (window.CasesUI ? CasesUI.list() : viewHome())],
+  [/^#\/cases(?:\?|$)/, () => (window.CasesUI ? CasesUI.list() : viewHome())],
   [/^#\/cases\/new$/, () => window.CasesUI && CasesUI.wizard()],
   [/^#\/cases\/(\d+)\/([\w-]+)$/, (m) => window.CasesUI && CasesUI.workspace(Number(m[1]), m[2])],
   [/^#\/cases\/(\d+)$/, (m) => window.CasesUI && CasesUI.workspace(Number(m[1]), 'overview')],
   [/^#\/portfolio$/, () => window.CasesUI && CasesUI.portfolio()],
   [/^#\/settings$/, viewSettings],
+  [/^#\/admin\/matrix$/, viewAdminMatrix],
   [/^#\/data$/, viewDataList],
   [/^#\/data\/(\d+)$/, (m) => viewDataset(Number(m[1]))],
   [/^#\/screening$/, () => viewScreening()],
@@ -3744,6 +3745,64 @@ async function viewAdminSecurity() {
   } catch (e) { if (seq === viewSeq) v.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
 }
 
+
+/* ---------------- Admin: editable case access table ---------------- */
+const MATRIX_LEVEL_WORDS = {
+  none: '—', view: 'View', view_own: 'View (own unit)', edit: 'Edit', edit_own: 'Edit own tasks',
+  propose: 'Propose', approve: 'Approve', expected: 'Enter expected values', sign: 'View + Sign',
+  confirm_own: 'Confirm own (needs proof)', export: 'View / Export', owner: 'Owner', view_all: 'View all',
+};
+async function viewAdminMatrix() {
+  if (state.user.role !== 'admin') { location.hash = '#/cases'; return; }
+  const seq = ++viewSeq;
+  setActiveNav('admin');
+  const v = $('#view');
+  v.innerHTML = `<h1>Who can see and do what</h1>
+    <p class="page-sub">The access table for cases. Every cell is enforced on the server — changing it here changes what the server allows from the next request.</p>
+    <div class="skeleton" style="height:300px"></div>`;
+  try {
+    const data = await api('/api/cases/matrix');
+    if (seq !== viewSeq) return;
+    const roles = ['admin', 'analyst', 'executive', 'department'];
+    const levels = data.levels;
+    v.innerHTML = `
+      <div class="spread">
+        <div><h1>Who can see and do what</h1>
+        <p class="page-sub">Tabs down the side, case roles across the top. “None” hides the tab; the server refuses it either way.</p></div>
+        <button class="btn btn-primary" id="mx-save">Save access table</button>
+      </div>
+      <div id="mx-msg"></div>
+      <div class="card">
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th>Tab</th>${roles.map(r => `<th>${esc(roleLabel(r))}</th>`).join('')}</tr></thead>
+          <tbody>${data.tabs.map(t => `
+            <tr><td><strong>${esc({ overview: 'Overview', data: 'Data', findings: 'Findings', analysis: 'Analysis / Forecast', actions: 'Actions', ledger: 'Decision Ledger', team: 'Team / Settings', activity: 'Activity log', report: 'Report / Export' }[t] || t)}</strong></td>
+              ${roles.map(r => `
+                <td><select data-tab="${t}" data-role="${r}" aria-label="${esc(t)} for ${esc(r)}">
+                  ${levels.map(l => `<option value="${l}" ${((data.effective[t] || {})[r] || 'none') === l ? 'selected' : ''}>${esc(MATRIX_LEVEL_WORDS[l] || l)}</option>`).join('')}
+                </select></td>`).join('')}</tr>`).join('')}</tbody>
+        </table></div>
+        <p class="small muted" style="margin-top:10px">Notes: an Admin cannot approve money actions on a case unless also on that team as Executive. Analysts enter expected values only. Department users confirm money received with proof, and a second person verifies. Nobody approves their own proposal.</p>
+      </div>`;
+    $('#mx-save').onclick = async () => {
+      const cells = {};
+      $$('select[data-tab]').forEach(sel => {
+        const t = sel.dataset.tab; const r = sel.dataset.role;
+        cells[t] = cells[t] || {};
+        cells[t][r] = sel.value;
+      });
+      try {
+        const res = await api('/api/cases/matrix', { method: 'PUT', body: { cells } });
+        $('#mx-msg').innerHTML = `<div class="alert alert-good" role="status">${esc(res.message)}</div>`;
+        toast('Access table saved.', 'good');
+      } catch (e) {
+        $('#mx-msg').innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+      }
+    };
+  } catch (e) {
+    if (seq === viewSeq) v.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+}
 
 /* ---------------- Settings hub ---------------- */
 function viewSettings() {

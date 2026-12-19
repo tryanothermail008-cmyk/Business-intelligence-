@@ -1181,6 +1181,97 @@ const PLAIN_METRIC = {
 function plainMetric(m) { return PLAIN_METRIC[m] || String(m || '').replace(/_/g, ' '); }
 
 
-window.CasesUI = { list, wizard, switchUser, workspace, portfolio: null,
+/* ============================================================
+   PORTFOLIO — every case you can see, side by side
+   ============================================================ */
+async function portfolio() {
+  const seq = nextSeq();
+  setActiveNav('cases');
+  const v = document.querySelector('#view');
+  v.innerHTML = `<h1>Portfolio</h1>
+    <p class="page-sub">Every case you can see, side by side — the group view. Figures are the same server numbers as inside each case.</p>
+    <div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div>`;
+  try {
+    const data = await api('/api/cases?tab=all&sort=money');
+    if (seq !== window.__DL.getSeq()) return;
+    const rows = data.cases || [];
+    const sum = (k) => rows.reduce((t, r) => t + (Number(r[k]) || 0), 0);
+    const waiting = rows.filter(r => r.waiting && r.waiting.waiting).length;
+    const soon = rows.filter(r => {
+      if (!r.dueDate) return false;
+      const d = (new Date(r.dueDate) - Date.now()) / 86400000;
+      return d <= 14;
+    }).length;
+    const critical = rows.filter(r => r.severity === 'critical' || r.severity === 'high').length;
+
+    v.innerHTML = `
+      <div class="spread">
+        <div><h1>Portfolio</h1>
+          <p class="page-sub">One page for the whole group: what is open, what is waiting, what may be lost.</p></div>
+        <div class="row no-print" style="gap:8px">
+          <a class="btn btn-sm" href="#/cases">Case list</a>
+          <a class="btn btn-sm" href="#/reports">Reports</a>
+        </div>
+      </div>
+      ${rows.length ? `
+      <div class="grid grid-3 section">
+        <div class="kpi"><div class="kpi-label">Cases you can see</div><div class="kpi-value">${num(rows.length)}</div>
+          <div class="kpi-hint">${critical} high or critical severity</div></div>
+        <div class="kpi"><div class="kpi-label">Money we may be losing</div><div class="kpi-value">${money(sum('moneyAtRisk'))}</div>
+          <div class="kpi-hint">found across cases — not proven, not recovered</div></div>
+        <div class="kpi"><div class="kpi-label">Approved to pursue</div><div class="kpi-value">${money(sum('moneyApproved'))}</div>
+          <div class="kpi-hint">a manager agreed on each of these</div></div>
+        <div class="kpi"><div class="kpi-label">Received (verified)</div><div class="kpi-value">${money(sum('moneyReceived'))}</div>
+          <div class="kpi-hint">cash with proof and a second check</div></div>
+        <div class="kpi"><div class="kpi-label">Waiting on me</div><div class="kpi-value">${num(waiting)}</div>
+          <div class="kpi-hint">cases where the next step is yours</div></div>
+        <div class="kpi"><div class="kpi-label">Due within 14 days</div><div class="kpi-value">${num(soon)}</div>
+          <div class="kpi-hint">deadline watch</div></div>
+      </div>
+      <div class="card section" style="margin-top:0">
+        <div class="card-title"><h2 style="margin:0">All visible cases</h2>
+          <span class="small muted">sorted by money we may be losing</span></div>
+        <div class="table-wrap"><table class="data cards">
+          <thead><tr><th>Case</th><th>My role</th><th>Stage</th><th>Severity</th>
+            <th>Found</th><th>Approved</th><th>Received</th><th>Due</th><th>Waiting</th></tr></thead>
+          <tbody>${rows.map(r => {
+            const overdue = r.dueDate && (new Date(r.dueDate) < Date.now()) && r.stage !== 'Closed';
+            return `<tr${overdue || r.severity === 'critical' ? ' class="attention high"' : ''}>
+              <td data-label="Case"><a href="#/cases/${r.id}">${esc(r.name)}</a>
+                ${r.sample ? ' <span class="badge badge-sample">SAMPLE</span>' : ''}</td>
+              <td data-label="My role">${esc(r.myRolePlain || '—')}</td>
+              <td data-label="Stage">${esc(r.stage)}</td>
+              <td data-label="Severity"><span class="badge ${SEV_BADGE[r.severity] || 'badge-neutral'}">${SEV_WORD[r.severity] || esc(r.severity)}</span></td>
+              <td data-label="Found">${money(r.moneyAtRisk)}</td>
+              <td data-label="Approved">${money(r.moneyApproved)}</td>
+              <td data-label="Received">${money(r.moneyReceived)}</td>
+              <td data-label="Due">${r.dueDate ? esc(fmtDate(r.dueDate)) + (overdue ? ' ⚠ overdue' : '') : '—'}</td>
+              <td data-label="Waiting">${r.waiting && r.waiting.waiting ? `<span class="waiting-badge" title="${esc(r.waiting.reason)}">⏳ you</span>` : '<span class="muted">—</span>'}</td>
+            </tr>`;
+          }).join('')}</tbody>
+        </table></div>
+        <p class="small muted" style="margin-top:8px">Rows highlight when a case is overdue or critical. Nothing here is a proven loss — “found” means the checks flagged it.</p>
+      </div>` : emptyState('No cases to show yet',
+        'You are not on any case teams. An Admin can add you from the case’s Team tab.',
+        '<a class="btn btn-primary" href="#/cases">Back to cases</a>')}
+      ${rows.length && rows.some(r => r.waiting && r.waiting.waiting) ? `
+      <div class="section">
+        <h2 style="font-size:17px;margin-bottom:8px">What needs my attention today</h2>
+        <div class="attention-list">
+          ${rows.filter(r => r.waiting && r.waiting.waiting).slice(0, 3).map(r => `
+            <div class="attention ${r.severity === 'critical' || r.severity === 'high' ? 'high' : 'medium'}">
+              <strong>${esc(r.name)}</strong><span>${esc(r.waiting.reason)}</span>
+              <a class="btn btn-sm" href="#/cases/${r.id}">Open case</a>
+            </div>`).join('')}
+        </div>
+      </div>` : ''}`;
+    armTips();
+  } catch (e) {
+    if (e.message === 'Signed out.') return;
+    v.innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+  }
+}
+
+window.CasesUI = { list, wizard, switchUser, workspace, portfolio,
   stageBar, moneyTrio, emptyState, TAB_LABELS, SEV_BADGE, SEV_WORD, STAGES };
 })();

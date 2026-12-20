@@ -37,14 +37,16 @@ and verifies `node:sqlite` loads. Cheap; run after every edit batch.
 ## 2. `node scripts/ui-smoke.js` — full UI walkthrough (jsdom)
 
 **What:** boots `public/index.html` in jsdom, shims `fetch` with a
-cookie-aware jar, signs in as Admin through the real form, then walks the
-entire product by setting `location.hash` and asserting on the DOM.
+cookie-aware jar, asserts the **public welcome page** (the real first screen),
+then signs in as Admin through the real form and walks the entire product by
+setting `location.hash` and asserting on the DOM.
 
-**14 groups / 126 checks:**
+**21 groups / 154 checks:**
 
 | # | Group | Highlights |
 |---|---|---|
-| 1 | Login screen | form, demo accounts, brand |
+| 1 | **Public welcome page** | promise headline, sign-in + sample CTAs, 3 how-it-works steps, language switch (en→fr→en), theme switch (light→dark→light), guest `#/sample` with 3 SAMPLE cards + not-verified warning |
+| 1b | Login screen | form, demo accounts, brand — reached from the welcome page |
 | 2 | Sign in | app shell, company, sample badge, **home attention feed (`.attention`)** |
 | 2b | **Case-first layer** | `.case-card` rows, SAMPLE labels, waiting/all tabs, workspace tab strip, 8-step stage bar, money trio, role banner, findings with “found, not recovered”, portfolio 6 KPIs + table, access-table editor 9×4, server-enforcement copy |
 | 3 | Dashboards | 5 dashboards, ≤6 KPIs, charts/empty states |
@@ -57,13 +59,18 @@ entire product by setting `location.hash` and asserting on the DOM.
 | 10 | Actions | create → detail, two-person rule copy, cancel with reason, schedules CRUD + outbox honesty |
 | 11 | Search | home attention again, global search returns results |
 | 12 | Screening | ranking, SCOA first, money-at-risk headline, entity detail, 6-figure cap, scenarios, honest fallbacks, recompute |
+| 12b | **Home money (Phase 7)** | case-money trio kept separate, “identified ≠ cash” copy, ≤6 headline figures, My-cases waiting state, recent-case links, + New case |
+| 12c | **Invites (Phase 7)** | honest no-email note, create → 64-hex `#/invite/` link shown once, pending row, revoke → revoked |
+| 12d | **Leaked-password check** | profile change-password rejects `Password123!` with the data-breaches message |
+| 12e | **Styles** | 420 px welcome media rule present; light/dark/contrast theme definitions present |
 | 13 | Logout | returns to login |
+| 13b | **Session timeout** | cookie dropped mid-session → route fetch 401 → “Your session ended. Sign in again to continue.” |
 | 14 | Runtime errors | zero jsdom/console/window errors |
 
 **Run:** `node scripts/ui-smoke.js` → prints per-check ✓/✗, final
 `ALL UI SMOKE CHECKS PASSED` or `FAILED: n check(s)` (exit 1).
 
-**Current: 126/126.**
+**Current: 154/154.**
 
 ---
 
@@ -140,6 +147,7 @@ Not automated (see [ROADMAP.md](ROADMAP.md) for automation ideas):
 | Chain verify TAMPER | A migration touched `audit_log`/`ledger` hashed fields — stop and plan chain regeneration |
 | EADDRINUSE / port clashes | Only one server per port; stop the loser before restarting |
 | Flaky pass | Two suites ran concurrently — always serial |
+| verify-security E-group all 429 | Failed-login noise inside the 15-minute window — clear it (`DELETE FROM login_attempts`) or restart the server (the IP counter is per-process) |
 
 ## 8. CI (not yet)
 

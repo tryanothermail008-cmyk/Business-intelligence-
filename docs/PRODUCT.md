@@ -199,7 +199,8 @@ Glossary labels (exact) used throughout:
 - Home = “What needs my attention today”; global search (`/`-style overlay)
   covers pages, findings, and cases (visibility-filtered); “Recently opened”.
 - Settings hub: Profile & security, Appearance, Notifications, Language &
-  currency *(placeholder cards — i18n not built)*, Privacy & data, Team &
+  currency *(public pages translated en+fr via `i18n.js`; signed-in screens
+  English for now)*, Privacy & data, Team &
   access, Help, Security checkup.
 - Responsive: phone = one column + bottom nav (Home, Cases, Actions, Reports,
   More), tables→cards, ≥44px targets; tablet two columns; desktop multi-panel.
@@ -222,3 +223,34 @@ Glossary labels (exact) used throughout:
 - **Alerts** rules + **scheduled digests** → outbox.
 - **Admin**: users/roles, metric definitions, rules, FX, audit chain
   verification, backups (manual trigger + list), security settings, retention.
+
+## 15. Public welcome page and sign-up by invite (Phase 7)
+
+- **First screen = welcome page** for anyone without a session (the app never
+  opens straight on login): the promise — *“Find the money your company is
+  losing, decide what to do, and prove it came back.”* — Sign in + See a
+  sample case, how-it-works in 3 steps, who-it-is-for strip (finance, sales,
+  operations, executives), trust note (no AI training on your data, AI never
+  acts without approval, SoD on money actions), footer help/contact/legal.
+- **Language (en/fr) and theme (light/dark/contrast) switches live in the
+  welcome header**; the public pages are translated through `public/i18n.js`
+  (signed-in screens are still English — scaffold, not full translation).
+- **`#/sample`** shows the 3 SAMPLE cases without an account, from the
+  unauthenticated `/api/sample-cases` (server-computed figures, SAMPLE label,
+  “not verified findings” warning).
+- **Sign-up is invite-only**: an Admin creates a 7-day single-use link on
+  Users & roles (shown once, copy button, revoke list). Opening
+  `#/invite/<token>` sets name + password and signs the person in with the
+  invited role. There is no mail server, and the UI says so instead of
+  pretending an email was sent.
+
+## 16. Home money summary (Phase 7)
+
+- Home leads with **three separate numbers** over the cases you can see:
+  **Identified** (money we may be losing — not yet recovered), **Approved**
+  (agreed to pursue — still not cash), **Received** (cash actually recorded
+  back). Summed server-side with the same `caseStats` the case workspace
+  uses; roles see only their visible cases.
+- Then: attention feed, **My cases** (waiting-on-me state, recent cases,
+  **+ New case** for admin/analyst), phase note. Headline budget stays at
+  ≤6 figures per view (dashboard KPI strip drops to 3 when the trio shows).

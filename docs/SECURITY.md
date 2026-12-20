@@ -27,7 +27,8 @@ refuses; nothing is trusted from the client.
 | Extra sign-in check (MFA) | TOTP via `otplib` + **backup codes**; required by policy for Admin/Executive/Analyst before real data; flows: `/api/auth/mfa/start|confirm|verify|disable` |
 | Password reset | Single-use hashed tokens (`password_reset_tokens`), expiry, consumed on use; reset links are short-lived |
 | Brute force | `express-rate-limit` on auth routes + `login_attempts` table → lock/slow-down + audited failures |
-| Invite model | Admin creates users directly with a one-time password the user must change (no open signup) |
+| Invite model | Real sign-up = admin-issued invite link: 32-byte CSPRNG token, **SHA-256 stored** (never the raw token), **7-day expiry**, **single-use** (consumed in the same transaction as user creation), revocable, audited; raw link shown once — no SMTP, the admin delivers it |
+| Leaked-password check | Embedded common-password list (`server/pwned.js`) applied at **every** password-set path through `checkPasswordPolicy` (change / reset / admin-create / invite-accept). No network call: the candidate password never leaves the box |
 
 ## 3. Authorization
 
@@ -168,3 +169,6 @@ are in the plan file.
 - No SSO/WebAuthn, no per-company encryption keys, no WAF rules beyond
   platform defaults.
 - Independent pen test outstanding (see §8).
+- Leaked-password check is a curated **offline subset**, not the full HIBP
+  corpus — deliberate trade-off: offline operation and zero password egress
+  beat completeness (the app must not phone home with a typed password).

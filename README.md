@@ -5,7 +5,7 @@ existing data and BI tools — it does not replace them. It finds money that may
 leaking, explains everything in plain language, and proves what every decision
 delivered through a tamper-evident Decision Ledger.
 
-> **This repository is the full build through Phase 6:** secure login, roles and
+> **This repository is the full build through Phase 7:** secure login, roles and
 > company data isolation; upload → cleaning → dashboards → leakage **rules and
 > findings**; two-person **actions/approvals** and the hash-chained **Decision
 > Ledger**; **Ask** (plain-English answers with row citations), **cash-flow
@@ -14,7 +14,10 @@ delivered through a tamper-evident Decision Ledger.
 > **case-first workspace**: every dashboard opens on a case list, each case is
 > one scenario with its own team, per-case roles, a server-enforced access
 > matrix, a test-user switcher, and four role-built views of the same source
-> of truth.
+> of truth; and — new in Phase 7 — a public **welcome page** (first screen for
+> visitors), **sign-up by invite** (7-day single-use links), an embedded
+> **leaked-password check**, and a home **money summary** that keeps
+> identified / approved / received separate.
 
 ---
 
@@ -135,7 +138,8 @@ docs/                 this documentation set
 
 ## Principles the code enforces
 
-1. **Case-first** — everyone lands on a case list; a case is one question.
+1. **Case-first** — first-timers land on the welcome page; everyone signed in
+   lands on a case list; a case is one question.
 2. **Server-enforced access** — the browser only hides what the server already
    refuses (404 for non-members, 403 for wrong tab level).
 3. **Separation of duties** — proposer ≠ approver; receiver ≠ verifier;

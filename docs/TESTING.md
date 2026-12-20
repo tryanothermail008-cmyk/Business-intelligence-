@@ -41,11 +41,11 @@ cookie-aware jar, asserts the **public welcome page** (the real first screen),
 then signs in as Admin through the real form and walks the entire product by
 setting `location.hash` and asserting on the DOM.
 
-**21 groups / 154 checks:**
+**22 groups / 167 checks:**
 
 | # | Group | Highlights |
 |---|---|---|
-| 1 | **Public welcome page** | promise headline, sign-in + sample CTAs, 3 how-it-works steps, language switch (en→fr→en), theme switch (light→dark→light), guest `#/sample` with 3 SAMPLE cards + not-verified warning |
+| 1 | **Public welcome page** | promise headline, sign-in + sample CTAs, 3 how-it-works steps, language switch (en→fr→en), theme switch (light→dark→light), guest `#/sample` with 3 SAMPLE cards + not-verified warning, **no workspace chrome pre-login** (`.tab-strip`/`#case-tabs` absent), **sample detail** `#/sample/:id` (money + 8-stage track + findings), **public report** `#/sample/:id/report` (`#report`, 6 KPIs, Print/CSV, SAMPLE watermark) |
 | 1b | Login screen | form, demo accounts, brand — reached from the welcome page |
 | 2 | Sign in | app shell, company, sample badge, **home attention feed (`.attention`)** |
 | 2b | **Case-first layer** | `.case-card` rows, SAMPLE labels, waiting/all tabs, workspace tab strip, 8-step stage bar, money trio, role banner, findings with “found, not recovered”, portfolio 6 KPIs + table, access-table editor 9×4, server-enforcement copy |
@@ -63,6 +63,7 @@ setting `location.hash` and asserting on the DOM.
 | 12c | **Invites (Phase 7)** | honest no-email note, create → 64-hex `#/invite/` link shown once, pending row, revoke → revoked |
 | 12d | **Leaked-password check** | profile change-password rejects `Password123!` with the data-breaches message |
 | 12e | **Styles** | 420 px welcome media rule present; light/dark/contrast theme definitions present |
+| 12f | **Stakeholder case report (Phase 8)** | `#/cases/:id/report` renders 6 KPIs from role-scoped APIs, findings table, stage track, back-link |
 | 13 | Logout | returns to login |
 | 13b | **Session timeout** | cookie dropped mid-session → route fetch 401 → “Your session ended. Sign in again to continue.” |
 | 14 | Runtime errors | zero jsdom/console/window errors |
@@ -70,7 +71,7 @@ setting `location.hash` and asserting on the DOM.
 **Run:** `node scripts/ui-smoke.js` → prints per-check ✓/✗, final
 `ALL UI SMOKE CHECKS PASSED` or `FAILED: n check(s)` (exit 1).
 
-**Current: 154/154.**
+**Current: 167/167.**
 
 ---
 

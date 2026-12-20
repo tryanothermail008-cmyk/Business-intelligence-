@@ -822,3 +822,308 @@ svg.trend { width: 100%; height: auto; display: block; }
   .w-case, .welcome-step, .welcome-trust { border-radius: 12px; }
   .welcome-foot { padding: 12px; gap: 10px; }
 }
+
+
+/* ============ Phase 8: premium landing (design.md) + stakeholder reports ============ */
+/* Landing palette: deep charcoal + warm gold (design.md §1). Light theme gets
+   a cream/gold variant; contrast gets black + gold. */
+.welcome {
+  --w-bg: #0c0b0e;
+  --w-panel: #17161b;
+  --w-ink: #f6f2ea;
+  --w-mut: #a29d93;
+  --w-gold: #d9b472;
+  --w-gold-2: #f0d9a8;
+  --w-line: rgba(217, 180, 114, 0.24);
+  background:
+    radial-gradient(900px 480px at 85% -5%, rgba(217, 180, 114, 0.16), transparent 60%),
+    radial-gradient(700px 420px at -10% 100%, rgba(217, 180, 114, 0.07), transparent 55%),
+    var(--w-bg);
+  color: var(--w-ink);
+}
+[data-theme="light"] .welcome {
+  --w-bg: #f6f1e6;
+  --w-panel: #fffdf8;
+  --w-ink: #1b1915;
+  --w-mut: #6c665b;
+  --w-gold: #926c28;
+  --w-gold-2: #b98d3e;
+  --w-line: rgba(146, 108, 40, 0.3);
+}
+[data-theme="contrast"] .welcome {
+  --w-bg: #000;
+  --w-panel: #000;
+  --w-ink: #fff;
+  --w-mut: #fff;
+  --w-gold: #ffd75e;
+  --w-gold-2: #fff3c4;
+  --w-line: #ffd75e;
+}
+.welcome-head {
+  background: color-mix(in srgb, var(--w-bg) 88%, transparent);
+  border-bottom: 1px solid var(--w-line);
+}
+.welcome .brand-name { color: var(--w-ink); letter-spacing: -0.3px; }
+.welcome-controls .wch-label { color: var(--w-mut); }
+.wch-select {
+  background: var(--w-panel);
+  border-color: var(--w-line);
+  color: var(--w-ink);
+}
+.welcome-main { color: var(--w-ink); }
+.welcome-hero h1 {
+  font-size: clamp(36px, 5.4vw, 60px);
+  max-width: 16ch;
+  letter-spacing: -1.2px;
+  color: var(--w-ink);
+}
+.welcome-sub { color: var(--w-mut); }
+.hero-grid {
+  display: grid;
+  gap: clamp(20px, 4vw, 44px);
+  grid-template-columns: 1fr;
+  align-items: center;
+}
+@media (min-width: 860px) {
+  .hero-grid { grid-template-columns: 1.05fr 0.95fr; }
+}
+.hero-visual { position: relative; }
+.hero-visual img {
+  display: block;
+  width: 100%;
+  height: auto;
+  border-radius: 18px;
+  border: 1px solid var(--w-line);
+  box-shadow: 0 30px 70px rgba(0, 0, 0, 0.45);
+}
+.sparkle {
+  position: absolute;
+  color: var(--w-gold-2);
+  font-size: 22px;
+  animation: dl-sparkle 3.2s ease-in-out infinite;
+  pointer-events: none;
+}
+.sparkle.sp1 { top: -12px; left: 7%; }
+.sparkle.sp2 { bottom: 18%; right: -6px; font-size: 15px; animation-delay: 1.2s; }
+@keyframes dl-sparkle {
+  0%, 100% { opacity: 0.35; transform: scale(0.9); }
+  50% { opacity: 1; transform: scale(1.15); }
+}
+.stat-pill {
+  position: absolute;
+  left: -6px;
+  bottom: -16px;
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  background: var(--w-panel);
+  border: 1px solid var(--w-line);
+  border-radius: 999px;
+  padding: 9px 18px;
+  box-shadow: 0 14px 34px rgba(0, 0, 0, 0.35);
+  max-width: calc(100% - 12px);
+}
+.stat-pill strong {
+  font-size: 26px;
+  color: var(--w-gold);
+  line-height: 1;
+}
+.stat-pill span {
+  font-size: 11.5px;
+  color: var(--w-mut);
+  line-height: 1.3;
+}
+.btn-gold {
+  background: linear-gradient(180deg, var(--w-gold-2, #f0d9a8), var(--w-gold, #d9b472));
+  color: #241c0e;
+  border: 1px solid transparent;
+  font-weight: 700;
+}
+.btn-gold:hover { filter: brightness(1.06); }
+.btn-ghost-gold {
+  background: transparent;
+  color: var(--w-ink, var(--ink));
+  border: 1px solid var(--w-line, var(--line));
+}
+.btn-ghost-gold:hover {
+  border-color: var(--w-gold, var(--accent));
+  color: var(--w-gold, var(--accent));
+}
+.welcome-num {
+  background: transparent;
+  border: 1px solid var(--w-line);
+  color: var(--w-gold);
+  font-weight: 800;
+  letter-spacing: 0.08em;
+  width: auto;
+  min-width: 46px;
+  height: 32px;
+  border-radius: 8px;
+  font-size: 14px;
+}
+.welcome-section { border-top-color: var(--w-line); }
+.welcome-section h2, .welcome-trust h2 { color: var(--w-ink); }
+.welcome-step, .w-case, .welcome-trust {
+  background: var(--w-panel);
+  border-color: var(--w-line);
+}
+.welcome-step h3 { color: var(--w-ink); }
+.welcome-step p, .w-case p { color: var(--w-mut); }
+.w-case-money strong { color: var(--w-ink); }
+.w-chip {
+  background: var(--w-panel);
+  border-color: var(--w-line);
+  color: var(--w-ink);
+}
+a.w-case {
+  text-decoration: none;
+  color: inherit;
+  transition: border-color 0.15s ease, transform 0.15s ease;
+}
+a.w-case:hover {
+  border-color: var(--w-gold);
+  transform: translateY(-2px);
+}
+.w-case-more {
+  margin-top: auto;
+  padding-top: 8px;
+  color: var(--w-gold);
+  font-size: 13px;
+  font-weight: 600;
+}
+.welcome-trust li { color: var(--w-mut); }
+.welcome-invite { color: var(--w-gold); }
+.linkish { color: var(--w-gold); }
+.welcome-foot { border-top-color: var(--w-line); }
+.welcome-h1 { color: var(--w-ink); }
+.welcome .skeleton {
+  background: linear-gradient(90deg, var(--w-panel) 25%, color-mix(in srgb, var(--w-panel) 70%, var(--w-gold) 8%) 37%, var(--w-panel) 63%);
+}
+.welcome .table .data th { background: color-mix(in srgb, var(--w-panel) 70%, var(--w-bg)); }
+.welcome .table-wrap .data td, .welcome .table-wrap .data th { border-color: var(--w-line); }
+
+/* ---------------- stakeholder report (sample + signed-in) ---------------- */
+.report-wrap { max-width: 1000px; }
+.report {
+  position: relative;
+  background: var(--surface);
+  border: 1px solid var(--line);
+  border-radius: 16px;
+  padding: clamp(16px, 3vw, 30px);
+  color: var(--ink);
+  overflow: hidden;
+}
+.report.sample { border-color: rgba(226, 163, 60, 0.55); }
+.report-toolbar {
+  display: flex;
+  gap: 10px;
+  align-items: center;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}
+.report-spacer { flex: 1; }
+.report-brand {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  font-weight: 700;
+  font-size: 14px;
+  color: var(--ink-2);
+}
+.report-head h1 {
+  font-size: clamp(22px, 3vw, 32px);
+  margin: 10px 0 4px;
+  letter-spacing: -0.4px;
+}
+.report-sub { color: var(--ink-2); margin: 0 0 4px; }
+.report-kpis { margin: 16px 0 4px; }
+.report-section {
+  border-top: 1px solid var(--line);
+  padding: 16px 0;
+  break-inside: avoid;
+}
+.report-section h2 { font-size: 16px; margin: 0 0 12px; }
+.rbar-row {
+  display: grid;
+  grid-template-columns: minmax(90px, 150px) 1fr minmax(110px, 180px);
+  gap: 10px;
+  align-items: center;
+  margin: 9px 0;
+}
+.rbar-label { font-size: 13px; color: var(--ink-2); }
+.rbar-track {
+  background: var(--surface-2);
+  border-radius: 999px;
+  height: 14px;
+  overflow: hidden;
+}
+.rbar {
+  display: block;
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+}
+.rbar.bad { background: #e5484d; }
+.rbar.warn { background: #e2a33c; }
+.rbar.good { background: #2f9e6e; }
+.rbar.ok { background: #8aa0b8; }
+.rbar-val {
+  font-size: 13px;
+  font-weight: 700;
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+}
+.rstage-track { display: flex; flex-wrap: wrap; gap: 6px; }
+.rstage {
+  font-size: 12px;
+  padding: 6px 10px;
+  border-radius: 999px;
+  border: 1px solid var(--line);
+  color: var(--ink-2);
+  background: var(--surface);
+}
+.rstage.done { border-color: rgba(47, 158, 110, 0.5); color: var(--ink); }
+.rstage.on {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: #fff;
+  font-weight: 700;
+}
+.report-foot {
+  border-top: 1px solid var(--line);
+  padding-top: 12px;
+  margin-top: 4px;
+  color: var(--ink-2);
+  font-size: 13px;
+}
+.report-foot p { margin: 4px 0; }
+
+/* ---------------- print / save-as-PDF layout ---------------- */
+@media print {
+  .welcome-head, .welcome-foot, .report-toolbar, .no-print,
+  .nav-toggle, .menu, .bottom-nav, .skip-link { display: none !important; }
+  body { background: #fff !important; }
+  .welcome { background: #fff !important; color: #111 !important; }
+  .report {
+    border: 0 !important;
+    border-radius: 0 !important;
+    padding: 0 !important;
+    box-shadow: none !important;
+  }
+  .report-section, .report-kpis { break-inside: avoid; }
+  .report a { color: inherit; text-decoration: none; }
+  .rbar-track { border: 1px solid #ccc; }
+  @page { margin: 14mm; }
+}
+
+/* ---------------- 360px: landing + report ---------------- */
+@media (max-width: 420px) {
+  .hero-visual img { border-radius: 12px; }
+  .stat-pill { left: 0; bottom: -12px; padding: 7px 13px; }
+  .stat-pill strong { font-size: 20px; }
+  .sparkle.sp2 { right: 2px; }
+  .rbar-row { grid-template-columns: 1fr; gap: 4px; }
+  .rbar-val { text-align: left; }
+  .report { padding: 14px 10px; border-radius: 12px; }
+  .report-toolbar .btn { flex: 1; justify-content: center; }
+}

@@ -458,6 +458,7 @@ async function workspace(id, tab) {
           <span class="waiting-badge" title="${esc(h.note)}">⏳ ${esc(HANDOFF_WORD[h.kind] || 'Handoff')}: ${esc(h.note.slice(0, 60))}</span>
           <button class="btn btn-sm" data-close-handoff="${h.id}">Mark done</button>`).join('') : ''}
         ${H.waiting.waiting ? `<span class="waiting-badge">⏳ ${esc(H.waiting.reason)}</span>` : ''}
+        <a class="btn btn-sm" href="#/cases/${id}/report" title="Stakeholder report — print or save as PDF">Report ↗</a>
       </div>
       ${moneyTrio(H.stats)}
       <div class="tab-strip no-print" role="tablist" aria-label="Case sections">

@@ -1,0 +1,148 @@
+# Decision Layer — Testing
+
+Four suites, all runnable locally against a seeded database. They are the
+quality gates used before every commit/deploy of this project.
+
+---
+
+## 0. Golden rules
+
+1. **Serial only.** Suites share `data/decisionlayer.db` — never run two at
+   once, never run ui-smoke twice concurrently (races corrupt assertions).
+2. **Seed first when a suite writes.** ui-smoke and scenario-tests mutate the
+   DB (dismissals, throwaway cases, schedules). Standing flow before
+   preview/deploy:
+   ```bash
+   rm -f data/decisionlayer.db* && npm run seed
+   ```
+3. **Server must be running** for all suites (default `http://localhost:4100`):
+   ```bash
+   npm start        # terminal 1
+   ```
+4. **Gates per change:** `node --check` on touched files + `npm run build`.
+   Full suites before commit; one full ui-smoke + restore-test at the end.
+
+---
+
+## 1. `npm run build` — syntax gate
+
+```bash
+npm run build
+```
+Runs `node --check` on `server/index.js`, `api/index.js`, `public/app.js`
+and verifies `node:sqlite` loads. Cheap; run after every edit batch.
+
+---
+
+## 2. `node scripts/ui-smoke.js` — full UI walkthrough (jsdom)
+
+**What:** boots `public/index.html` in jsdom, shims `fetch` with a
+cookie-aware jar, signs in as Admin through the real form, then walks the
+entire product by setting `location.hash` and asserting on the DOM.
+
+**14 groups / 126 checks:**
+
+| # | Group | Highlights |
+|---|---|---|
+| 1 | Login screen | form, demo accounts, brand |
+| 2 | Sign in | app shell, company, sample badge, **home attention feed (`.attention`)** |
+| 2b | **Case-first layer** | `.case-card` rows, SAMPLE labels, waiting/all tabs, workspace tab strip, 8-step stage bar, money trio, role banner, findings with “found, not recovered”, portfolio 6 KPIs + table, access-table editor 9×4, server-enforcement copy |
+| 3 | Dashboards | 5 dashboards, ≤6 KPIs, charts/empty states |
+| 4 | Evidence drill-down | modal shows the source row |
+| 5 | Data page | dropzone, datasets, tabs, quality checks |
+| 6 | Profile & security | password form, sessions, capability card |
+| 7 | Admin pages | users, metric definitions, audit “History of who did what”, **chain verify → CHAIN INTACT** |
+| 8 | Detection | run, toast, re-run idempotent |
+| 9 | Findings | plain language, rule logic, evidence tables, dismiss flow with reason + restore |
+| 10 | Actions | create → detail, two-person rule copy, cancel with reason, schedules CRUD + outbox honesty |
+| 11 | Search | home attention again, global search returns results |
+| 12 | Screening | ranking, SCOA first, money-at-risk headline, entity detail, 6-figure cap, scenarios, honest fallbacks, recompute |
+| 13 | Logout | returns to login |
+| 14 | Runtime errors | zero jsdom/console/window errors |
+
+**Run:** `node scripts/ui-smoke.js` → prints per-check ✓/✗, final
+`ALL UI SMOKE CHECKS PASSED` or `FAILED: n check(s)` (exit 1).
+
+**Current: 126/126.**
+
+---
+
+## 3. `node scripts/scenario-tests.js` — API scenarios & personas
+
+**What:** cookie-aware `fetch` against the live server; logins only in
+groups A–D; group E writes to a throwaway case it creates.
+
+| Group | Coverage |
+|---|---|
+| **A. CWG Plc** | Scenario 1 assertions: revenue vs cash, billing lag, thin provisions — figures asserted against server output with tolerances |
+| **B. SCOA Nigeria** | Scenario 2: receivables spike, leverage, audited-vs-unaudited conflict, NGX-filing ask |
+| **C. Transcorp Power** | Scenario 3: single-buyer concentration, provisions, signed≠cash, unrecognised interest excluded, what-ifs (slip ≈14 months of revenue, 10% loss ≈ ₦23.7bn uncovered), source conflicts, honest “—” for TG |
+| **D. Persona access** | Role matrix endpoints, `/me` ↔ matrix consistency, per-role API denials (exec can’t run screening/datasets; dept can’t read ledger), dashboard scope notes, visibility-filtered search |
+| **E. Case layer (40)** | Sample labels, non-member list empty + 404 IDOR, header levels, exec/dept 403s on Data/Team/Analysis, findings/ledger baselines, wizard create, propose → self-approve 403 → exec approve 200, proof required → second check rules, ledger totals separate, stage forward/back reasons, switcher (deny/switch/me/list/switch-back), matrix GET/PUT-403, handoff note required, comment mention + non-member 404, exports 200/403/404, stats after stage moves |
+
+**Run:** `node scripts/scenario-tests.js [baseUrl]` (default
+`http://localhost:4100`).
+
+**Current: 100/100.** Note: each run adds one throwaway case — reseed after
+batch runs.
+
+---
+
+## 4. `node scripts/verify-security.js` — security battery
+
+**What:** 70 checks across authentication, authorization, isolation, exports
+and tamper-evidence: login success/failure paths, lockout/limiter behaviour,
+MFA flows, single-use reset, role-denied routes for all four roles,
+cross-company zero-leak probes, export gating, upload defences, security
+headers, audit-chain verify, rate-limit headers, outbox honesty, sample-mode
+labels.
+
+**Run:** `node scripts/verify-security.js [baseUrl]`
+
+**Current: 70/70.**
+
+---
+
+## 5. `node scripts/restore-test.js` — backup & restore
+
+**What:** creates a backup of the live DB (kept in `backups/`), restores it
+into a temp file, then re-verifies row counts (findings = base + linked case
+flags), the **audit hash chain**, and the **Decision Ledger chain** on the
+restored copy.
+
+**Run:** `node scripts/restore-test.js`
+
+**Current: PASSED** (example: 91 audit entries + 25 ledger entries verified
+after restore; findings 204 = 181 + 23 case-linked).
+
+---
+
+## 6. Manual / exploratory checks
+
+Not automated (see [ROADMAP.md](ROADMAP.md) for automation ideas):
+
+- Real-browser click-through of the hand-test checklist in the README’s
+  companion STATUS doc (wizard persistence, switcher banner, mobile widths).
+- Keyboard-only navigation and screen-reader pass (WCAG 2.2 AA).
+- 200% zoom, reduced motion, high-contrast theme legibility.
+- Slow-network behaviour (first paint, skeletons, offline message — last one
+  not built).
+
+---
+
+## 7. Interpreting failures
+
+| Symptom | Likely cause |
+|---|---|
+| ui-smoke timeout on a page title | Label renamed in a plain-language pass — update the wait string to the current copy |
+| ui-smoke `.case-card` = 0 | Wrong tab (admin on *Waiting* has none) or cases.js not evaluated after app.js |
+| scenario E “throwaway” failures | User IDs shifted — personas are seeded in file order (6=tunde, 7=ngozi, 8=emeka, 9=bisi, 10=yusuf, 11=chika, 12=dayo, 13=femi) |
+| Chain verify TAMPER | A migration touched `audit_log`/`ledger` hashed fields — stop and plan chain regeneration |
+| EADDRINUSE / port clashes | Only one server per port; stop the loser before restarting |
+| Flaky pass | Two suites ran concurrently — always serial |
+
+## 8. CI (not yet)
+
+There is no GitHub Actions workflow yet; suites run manually (roadmap item).
+Suggested future pipeline: `build → verify-security → scenario-tests →
+ui-smoke → restore-test` on a seeded ephemeral DB, serial inside one job.

@@ -2,7 +2,7 @@
   "name": "decision-layer",
   "version": "0.2.0",
   "private": true,
-  "description": "Decision Layer - decision intelligence platform for large companies (Phases 1-2)",
+  "description": "Decision Layer - case-first decision intelligence platform for large companies (Phases 1-6)",
   "main": "server/index.js",
   "engines": {
     "node": "22.x"

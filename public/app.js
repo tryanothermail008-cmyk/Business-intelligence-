@@ -3522,6 +3522,48 @@ async function viewAdminUsers() {
               <td><button class="btn btn-sm" data-edit="${u.id}">Edit</button></td>
             </tr>`).join('')}</tbody>
         </table></div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <div class="spread" style="margin-bottom:6px">
+          <h2 style="margin:0">Invite someone — no email is sent</h2>
+          <span class="badge badge-info">links expire in 7 days · work once</span>
+        </div>
+        <p class="small muted">This deployment has no mail server, so nothing is sent automatically:
+          create a one-time invite link, copy it, and deliver it yourself (WhatsApp, Slack, email).
+          On first open the person sets their own name and password. The link stops working after
+          7 days or as soon as it is used — whichever comes first.</p>
+        <div class="form-row">
+          <div class="field"><label for="inv-email">Email</label>
+            <input id="inv-email" type="email" placeholder="name@company.com" autocomplete="off"></div>
+          <div class="field"><label for="inv-role">Role</label>
+            <select id="inv-role">
+              <option value="analyst">Analyst</option>
+              <option value="executive">Executive</option>
+              <option value="department">Department</option>
+              <option value="admin">Admin</option>
+            </select></div>
+          <div class="field" id="inv-unit-wrap" hidden><label for="inv-unit">Business unit</label>
+            <input id="inv-unit" placeholder="e.g. Lagos Operations"></div>
+          <div class="field" style="align-self:flex-end">
+            <button class="btn btn-primary" id="inv-create">Create invite link</button></div>
+        </div>
+        <div id="inv-msg"></div>
+        <div id="inv-link" hidden style="margin-top:10px">
+          <label class="small" for="inv-link-input"><strong>Copy this link now — it is shown once:</strong></label>
+          <div class="row" style="gap:8px;margin-top:4px">
+            <input id="inv-link-input" readonly style="flex:1;min-width:0;font-size:13px">
+            <button class="btn btn-sm" id="inv-copy">Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <div class="spread" style="margin-bottom:8px">
+          <h2 style="margin:0">Invites</h2>
+          <span class="small muted">tokens stored hashed — never shown again</span>
+        </div>
+        <div id="inv-list"><div class="skeleton" style="height:64px"></div></div>
       </div>`;
 
     $('#add-user').onclick = () => userModal(data, null);
@@ -3529,7 +3571,104 @@ async function viewAdminUsers() {
       const u = data.users.find(x => x.id === Number(b.dataset.edit));
       userModal(data, u);
     });
+    wireInviteUi();
+    loadInviteList();
   } catch (e) { if (seq === viewSeq) v.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+}
+
+function wireInviteUi() {
+  const roleSel = $('#inv-role');
+  if (roleSel) roleSel.onchange = () => { $('#inv-unit-wrap').hidden = roleSel.value !== 'department'; };
+  const btn = $('#inv-create');
+  if (!btn) return;
+  btn.onclick = async () => {
+    const msg = $('#inv-msg');
+    msg.innerHTML = '';
+    const email = String($('#inv-email').value || '').trim();
+    const role = $('#inv-role').value;
+    const businessUnit = String($('#inv-unit').value || '').trim();
+    btn.disabled = true;
+    try {
+      const r = await api('/api/admin/invites', {
+        method: 'POST',
+        body: { email, role, businessUnit: businessUnit || undefined },
+      });
+      $('#inv-email').value = '';
+      $('#inv-unit').value = '';
+      showInviteLinkOnce(r);
+      msg.innerHTML = `<div class="alert alert-good" role="status">${esc(r.message || 'Invite created.')}</div>`;
+      loadInviteList();
+    } catch (e) {
+      msg.innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+
+function showInviteLinkOnce(r) {
+  const box = $('#inv-link');
+  if (!box) return;
+  const link = `${location.origin}/#/invite/${r.token}`;
+  box.hidden = false;
+  $('#inv-link-input').value = link;
+  $('#inv-copy').onclick = async () => {
+    const input = $('#inv-link-input');
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(link);
+        copied = true;
+      }
+    } catch (e) { copied = false; }
+    if (!copied) {
+      input.focus();
+      input.select();
+      try { copied = document.execCommand('copy'); } catch (e2) { copied = false; }
+    }
+    $('#inv-copy').textContent = copied ? 'Copied ✓' : 'Press Ctrl+C';
+  };
+}
+
+async function loadInviteList() {
+  const box = $('#inv-list');
+  if (!box) return;
+  try {
+    const data = await api('/api/admin/invites');
+    const invs = data.invites || [];
+    if (!invs.length) {
+      box.innerHTML = `<p class="small muted">No invites yet. Created links appear here with their
+        status — the token itself is never shown again after creation.</p>`;
+      return;
+    }
+    const badge = { pending: 'badge-warn', used: 'badge-good', expired: 'badge-neutral', revoked: 'badge-bad' };
+    box.innerHTML = `<div class="table-wrap"><table class="data">
+      <thead><tr><th>Email</th><th>Role</th><th>Created</th><th>Expires</th><th>Status</th><th></th></tr></thead>
+      <tbody>${invs.map(i => `
+        <tr>
+          <td>${esc(i.email)}</td>
+          <td><span class="chip">${esc(i.roleLabel || i.role)}</span></td>
+          <td class="small muted">${esc(String(i.createdAt || '').slice(0, 10))}</td>
+          <td class="small muted">${esc(String(i.expiresAt || '').slice(0, 10))}</td>
+          <td><span class="badge ${badge[i.status] || 'badge-neutral'}">${esc(i.status)}</span></td>
+          <td>${i.status === 'pending'
+            ? `<button class="btn btn-sm" data-revoke="${i.id}">Revoke</button>`
+            : '<span class="small muted">—</span>'}</td>
+        </tr>`).join('')}</tbody></table></div>`;
+    $$('[data-revoke]').forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try {
+        await api(`/api/admin/invites/${b.dataset.revoke}/revoke`, { method: 'POST', body: {} });
+        loadInviteList();
+      } catch (e) {
+        b.disabled = false;
+        box.insertAdjacentHTML('afterbegin',
+          `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`);
+      }
+    });
+  } catch (e) {
+    box.innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+  }
 }
 
 function userModal(data, u) {

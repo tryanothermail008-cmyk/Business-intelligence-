@@ -764,6 +764,36 @@ function renderHome(data) {
       <a class="btn btn-primary no-print" href="#/dashboards/executive">Open dashboards →</a>
     </div>
 
+    ${data.money ? `
+    <div class="section">
+      <div class="spread" style="margin-bottom:10px">
+        <h2 style="margin:0">Case money — three numbers, kept separate</h2>
+        <span class="badge badge-neutral">cases you can see</span>
+      </div>
+      <div class="kpis">
+        <div class="kpi bad">
+          <div class="kpi-label">Identified</div>
+          <div class="kpi-value">${money(data.money.identified)}</div>
+          <div class="kpi-hint">money we may be losing across your cases — not yet recovered</div>
+        </div>
+        <div class="kpi warn">
+          <div class="kpi-label">Approved</div>
+          <div class="kpi-value">${money(data.money.approved)}</div>
+          <div class="kpi-hint">approved to pursue in the workflow — agreed, still not cash</div>
+        </div>
+        <div class="kpi good">
+          <div class="kpi-label">Received</div>
+          <div class="kpi-value">${money(data.money.received)}</div>
+          <div class="kpi-hint">cash actually recorded back — kept separate on purpose</div>
+        </div>
+      </div>
+    </div>` : (data.canCreateCase === false && data.quick ? `
+    <div class="section"><div class="attention info">
+      <div class="attention-icon" aria-hidden="true">ℹ</div>
+      <div class="attention-body"><strong>No cases in your view yet</strong>
+      <p>You are not on any case teams yet — an Admin can add you, and case money will appear here once you are on a team.</p></div>
+    </div></div>` : '')}
+
     ${data.quick ? `
       <div class="section">
         <div class="kpis">
@@ -796,6 +826,39 @@ function renderHome(data) {
             <div class="attention-body"><strong>Nothing needs you right now</strong>
             <p>New data issues, security nudges and pending items will appear here.</p></div></div>`}
       </div>
+    </div>
+
+    <div class="section">
+      <div class="spread" style="margin-bottom:10px">
+        <h2 style="margin:0">My cases</h2>
+        ${data.canCreateCase ? `<a class="btn btn-primary btn-sm no-print" href="#/cases/new">+ New case</a>` : ''}
+      </div>
+      ${data.waitingCases > 0 ? `
+        <div class="attention high" style="margin-bottom:10px">
+          <div class="attention-icon" aria-hidden="true">✋</div>
+          <div class="attention-body">
+            <strong>${data.waitingCases} case${data.waitingCases === 1 ? '' : 's'} need your action</strong>
+            <p>Handoffs, reviews and stage steps addressed to you or your role.</p>
+          </div>
+          <a class="btn btn-sm" href="#/cases?tab=waiting">Open waiting tab</a>
+        </div>` : `
+        <div class="attention info" style="margin-bottom:10px">
+          <div class="attention-icon" aria-hidden="true">✓</div>
+          <div class="attention-body"><strong>No cases waiting on you</strong>
+          <p>When a case is handed to you or reaches your step, it shows up here.</p></div>
+        </div>`}
+      ${data.recentCases && data.recentCases.length ? `
+        <div class="attention-list">
+          ${data.recentCases.map(c => `
+            <div class="attention info">
+              <div class="attention-icon" aria-hidden="true">📁</div>
+              <div class="attention-body">
+                <strong><a href="#/cases/${c.id}" style="color:inherit">${esc(c.name)}</a></strong>
+                <p>${esc(c.stage)} · ${esc(c.severity)} · found ${money(c.found)}${c.kind === 'sample' ? ' · SAMPLE' : ''}</p>
+              </div>
+              <a class="btn btn-sm" href="#/cases/${c.id}">Open</a>
+            </div>`).join('')}
+        </div>` : `<p class="small muted">No cases yet.${data.canCreateCase ? ' Create the first one to see money here.' : ''}</p>`}
     </div>
 
     <div class="card small muted">

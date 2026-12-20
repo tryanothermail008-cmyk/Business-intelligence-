@@ -1,0 +1,224 @@
+# Decision Layer — Product (as built)
+
+This is the product specification **as implemented** through Phase 6. Where a
+spec item is partial or missing it is marked *(not built)* or *(partial)* and
+listed in [STATUS.md](STATUS.md).
+
+---
+
+## 1. The case-first principle
+
+- **Every dashboard opens on a case list.** The app boots to `#/cases`.
+- **A case = one scenario → one Case Workspace** holding all analysis for that
+  case only (data, findings, analysis, actions, ledger, team, activity, report).
+- **Several people work one case**, each seeing a job-built view of the *same*
+  source of truth: Admin, Analyst, Executive, Department.
+- **Nothing leaks between cases.** Non-members get `404` before any data is
+  read; wrong-level tabs get `403`. Hiding tabs in the browser is only the
+  polite layer — enforcement is server-side on every route.
+
+## 2. The three SAMPLE cases
+
+Created by `npm run seed`, labelled **SAMPLE: based on public company reports,
+not verified findings**. Every figure carries its source; Admin can remove them
+(they are ordinary rows). Full figures and citations:
+[docs/SAMPLE-DATA.md](SAMPLE-DATA.md).
+
+| # | Name | Entity | Stage (seeded) | Severity | Due |
+|---|---|---|---|---|---|
+| 1 | Work done but not yet billed | CWG Plc (tech services) | Action proposed | high | 2026-12-26 |
+| 2 | Customers owe more than a year of sales | SCOA Nigeria (vehicles) | Findings | critical | 2027-01-09 |
+| 3 | One large customer pays slowly | Transcorp Power (power) | In progress | critical | 2026-12-31 |
+
+- Case 1: revenue +41% → ₦65.6bn, unbilled work 1.6 → 11.6bn, operating cash
+  flow +5.805 → **−2.168bn**, dividend ₦1.767bn.
+- Case 2: revenue −38.4% → ₦8.36bn, money customers owe 0.904 → 11.49bn,
+  borrowings +115% → 12.017bn, cash −74%; audited vs unaudited sources
+  disagree → action is “ask for the NGX filing”.
+- Case 3: money owed 298.39 → 468.39bn, provision 15.47 → 23.16bn, one
+  government buyer (NBET), settlement talks reported; what-ifs: 12-month
+  payment delay, 10% never paid.
+
+Seeded Decision Ledger (expected values only — **no recovered amounts**):
+case 1 ₦8.0704bn expected, case 2 ₦11.49bn expected, case 3 ₦23.679bn
+expected + ₦23.679bn action approved.
+
+## 3. Teams (fictional) and test-user switcher
+
+| Case | Team |
+|---|---|
+| 1 | Ada (Admin), **Tunde (owner/Analyst)**, Ngozi (Executive), Emeka (Billing) |
+| 2 | Ada, **Bisi (owner)**, Yusuf, Chika (Credit Control), Dayo (Sales) |
+| 3 | Ada, **Tunde (owner)**, Ngozi, Femi (Revenue Collections) |
+
+- Each member has a **case role** (Admin / Analyst / Executive / Department)
+  plus a **unit** for department users — it can differ from their global role.
+- **Team tab** lists every member, their per-case role, unit, and global role.
+- **“Switch test user”** in the user menu (sample mode, Admin only,
+  server-enforced): you are really signed in as that person; `/api/auth/me`
+  returns `viewingAs`; a banner offers **Switch back**. Every rule is enforced
+  as if they logged in themselves.
+
+## 4. Roles
+
+| Role | Can do |
+|---|---|
+| **Admin** | Set up team, data, rules, access — **cannot approve money actions unless also assigned Executive on that case** |
+| **Analyst** | Prepare, investigate, propose, forecast; enters *expected* values only |
+| **Executive** | Review, approve/reject with reason, sign off closing, confirm second checks |
+| **Department** | Own-unit tasks, upload evidence, confirm money received (second person verifies) |
+
+## 5. Access matrix (server-enforced)
+
+Levels: **None / View / Comment-level view / Edit / Approve …** as words below.
+Stored in `settings` key `case_matrix`, editable at **Settings → Who can see
+and do what** (`#/admin/matrix`), Admin only (PUT returns 403 otherwise).
+
+| Tab | Admin | Analyst | Executive | Department |
+|---|---|---|---|---|
+| Overview | View | Edit (full) | View | View (own unit) |
+| Data | Edit | Edit | **None** | **None** |
+| Findings | View | Edit (full) | View | View (own unit) |
+| Analysis | View | Edit (full) | View | **None** |
+| Actions | View | Propose | Approve | Edit own tasks |
+| Decision Ledger | View | Enter expected | View + Sign | Confirm own (needs proof) |
+| Report / Export | Edit + Export | Edit + Export | View / Export | **None** |
+| Team / Settings | Edit (Owner) | **None** | **None** | **None** |
+| Activity | All | View | View | Own unit |
+
+**Separation of duties (all server-side):**
+
+- proposer ≠ approver (self-approve → 403),
+- approver ≠ money-received marker, received needs evidence + a second check,
+- the person who confirmed receipt cannot verify it (403),
+- every stage move backwards and every override logs a reason.
+
+## 6. Stages
+
+`Draft → Data ready → Findings → Action proposed → Approval → In progress →
+Money received → Closed`
+
+- Progress bar with icons + words; **person responsible** shown per stage
+  (Draft/Data ready/Findings → analyst; Action proposed/Approval → executive;
+  In progress → department; Money received → executive; Closed → done).
+- **Going back requires a reason** (400 without one); **closing requires a
+  sign-off note**. Forward moves are confirmed; the next responsible person
+  sees the case in *Waiting on me*.
+
+## 7. Case list (first screen for everyone)
+
+Rows/cards show: name (+ SAMPLE badge), **my role**, stage, severity
+(icon + colour + word), **money we may be losing (found)**, approved,
+received, open flags, last update, due date, and a **“⏳ Waiting on you”**
+badge with the reason.
+
+- Tabs: **Waiting on me / My cases / All I can see**; search (server-side),
+  sort (last update, due date, severity, money), **+ New case** for allowed
+  roles, friendly empty states.
+- Above the list: **“What needs my attention today”** — top three items.
+- Home keeps its own attention feed (`.attention` rows).
+
+## 8. New case — 4-step wizard
+
+1. **Describe it** (name, plain summary, optional due date)
+2. **Choose the team** (pick people + case role + unit)
+3. **Data and checks** (standard-checks toggle; honest note that new cases
+   start with no figures until data is uploaded)
+4. **Review and create** → created as **Draft**
+
+Draft is saved on the device (localStorage) as you go
+*(server-side drafts: not built)*. Case copying as a template: **not built**
+(copy hint only).
+
+## 9. Case Workspace tabs
+
+Tab strip shows only tabs the role can open (server returns levels).
+
+| Tab | Content |
+|---|---|
+| **Overview** | Role-specific block (Admin quick links / Analyst workspace / Executive decision view / Department “My part”), stage bar + responsible person, money trio, top flags, due date |
+| **Data** | Figures from public reports with source + audited flag next to every number, datasets, risk score |
+| **Findings** | Flags with severity, amount (**found, not recovered**), link to full finding detail + evidence rows |
+| **Analysis** | ≤6 KPIs (worry score, money at risk, DSO, leverage, provision coverage, months in arrears), what-if runs (slip months / never-paid %) re-runnable by edit-level roles, full metric table with sources |
+| **Actions** | Propose form, status badges, SoD badges (“You proposed this”), approve/reject/start/complete with required notes |
+| **Decision Ledger** | Totals kept **separate** (found / approved / received), append-only entries, enter-expected (Analyst), sign-off (Exec), confirm received with proof (Dept), second check (different person) |
+| **Team** | Members, add/remove (owner), read-only matrix of who-can-do-what |
+| **Activity** | Comment composer (@mentions), four handoff buttons with required notes, merged history of events/comments/handoffs (who/when/why) |
+| **Report** | Printable report with watermark line (“Exported by … — sample data”), Print/PDF, CSV exports (watermarked, audited, level-gated) |
+
+**Found / approved / received are always kept separate** — expected value
+never counts as cash.
+
+## 10. Collaboration
+
+- **@mentions** in comments → mentioned users get an outbox email *and* the
+  comment is visible only to the case team.
+- **Handoffs** with a required note: *Send for approval, Assign to department,
+  Ask for more proof, Return to analyst* → target sees it in *Waiting on me*.
+- **Alerts**: in-app attention rows + waiting badges + `#/alerts` page;
+  email goes to the **outbox** (status `logged`, never claimed sent — no SMTP).
+- **Concurrent edits**: comments return `409` and keep both versions
+  *(keep-both for other forms: not built — they fail safely)*.
+- Every change is logged with who/when/why (case events + audit log).
+
+## 11. Portfolio and reports
+
+- **`#/portfolio`** — every case you can see side by side: exactly 6 KPIs
+  (cases, found, approved, received, waiting on me, due ≤14 days), a sortable
+  table with overdue/critical rows highlighted, attention list.
+- **Case report** — per-case printable/CSV report.
+- **`#/reports`** — existing company-level reports (stakeholder report with
+  approved/recovered figures, CSV export).
+
+## 12. Plain language
+
+Glossary labels (exact) used throughout:
+
+| Term | Shown as |
+|---|---|
+| Revenue leakage | Money we may be losing |
+| Receivables | Money customers owe us |
+| Contract assets | Work done but not yet billed |
+| Impairment / ECL | Money we may not get back |
+| Reconciliation | Matching our records |
+| Audit log | History of who did what |
+| MFA | Extra sign-in check |
+| RBAC | Who can see and do what |
+| Anomaly | Something unusual |
+
+- Every number has a one-line “What does this mean?” tooltip.
+- Errors say what happened and how to fix it; no codes shown to users.
+- Short guide + Help entry points on every page (topbar Help, settings hub).
+
+## 13. Design and responsiveness
+
+- Calm/premium, one primary action per screen; status = colour + icon + word.
+- **Light / dark / high-contrast** themes (topbar toggle + Settings).
+- Instant shell + skeletons; auto-save (wizard draft); confirm risky actions;
+  undo where safe (e.g. restore dismissed finding).
+- Home = “What needs my attention today”; global search (`/`-style overlay)
+  covers pages, findings, and cases (visibility-filtered); “Recently opened”.
+- Settings hub: Profile & security, Appearance, Notifications, Language &
+  currency *(placeholder cards — i18n not built)*, Privacy & data, Team &
+  access, Help, Security checkup.
+- Responsive: phone = one column + bottom nav (Home, Cases, Actions, Reports,
+  More), tables→cards, ≥44px targets; tablet two columns; desktop multi-panel.
+  WCAG-friendly markup (aria labels, focus states, reduced-motion support)
+  — **formal AA audit: not done**.
+
+## 14. Company (portfolio-level) features carried from Phases 1–5
+
+- Upload → auto-map → quality checks → cleaning → datasets (labelled SAMPLE).
+- Dashboards: executive, finance, operations, department, data-health
+  (≤6 KPIs each, charts, honest empty states).
+- Detection rules → findings with evidence rows; dismiss/restore with reason.
+- Actions workflow (two-person), hash-chained Decision Ledger, stakeholder
+  report.
+- **Ask**: plain-English answers computed from stored rows with citations.
+- **Forecast**: cash-flow + what-if with explicit assumptions.
+- **Screening** (Phase 5): Nigerian companies ranked by collection risk from
+  public filing figures; entity detail with source lines, scenarios, honest
+  fallbacks when components are missing (Transcorp Group scores “—”).
+- **Alerts** rules + **scheduled digests** → outbox.
+- **Admin**: users/roles, metric definitions, rules, FX, audit chain
+  verification, backups (manual trigger + list), security settings, retention.

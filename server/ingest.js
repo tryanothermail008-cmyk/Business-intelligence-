@@ -1,0 +1,134 @@
+'use strict';
+/**
+ * File upload validation and parsing (CSV / Excel).
+ * SECURITY: uploaded file content is treated strictly as DATA.
+ *  - No formulas are evaluated; cells are read as display text only.
+ *  - Exported cells starting with = + - @ are prefixed to block spreadsheet
+ *    formula injection (CSV/Excel injection).
+ *  - Binary / oversized / too-many-row files are rejected up front.
+ */
+const xlsx = require('xlsx');
+
+const MAX_MB = parseInt(process.env.MAX_UPLOAD_MB || '25', 10);
+const MAX_ROWS = parseInt(process.env.MAX_ROWS_PER_FILE || '200000', 10);
+const ALLOWED_EXT = ['.csv', '.xlsx', '.xls'];
+
+function extOf(filename) {
+  const m = /\.([A-Za-z0-9]+)$/.exec(String(filename || ''));
+  return m ? '.' + m[1].toLowerCase() : '';
+}
+
+function validateUpload({ filename, sizeBytes }) {
+  const ext = extOf(filename);
+  if (!ALLOWED_EXT.includes(ext)) {
+    return { error: `Unsupported file type "${ext || 'unknown'}". Upload .csv, .xlsx or .xls files.` };
+  }
+  if (sizeBytes > MAX_MB * 1024 * 1024) {
+    return { error: `File is larger than ${MAX_MB} MB. Split it and upload in parts.` };
+  }
+  if (sizeBytes === 0) return { error: 'The file is empty.' };
+  return { ok: true, ext };
+}
+
+/** Minimal, strict CSV parser (RFC 4180-ish): quotes, embedded commas/newlines. */
+function parseCsv(text) {
+  const rows = [];
+  let row = [];
+  let field = '';
+  let inQuotes = false;
+  let i = 0;
+  const n = text.length;
+  // strip UTF-8 BOM
+  if (text.charCodeAt(0) === 0xfeff) { i = 1; }
+  while (i < n) {
+    const ch = text[i];
+    if (inQuotes) {
+      if (ch === '"') {
+        if (text[i + 1] === '"') { field += '"'; i += 2; continue; }
+        inQuotes = false; i++; continue;
+      }
+      field += ch; i++; continue;
+    }
+    if (ch === '"') { inQuotes = true; i++; continue; }
+    if (ch === ',') { row.push(field); field = ''; i++; continue; }
+    if (ch === '\r') { i++; continue; }
+    if (ch === '\n') { row.push(field); rows.push(row); row = []; field = ''; i++; continue; }
+    field += ch; i++;
+  }
+  if (field.length || row.length) { row.push(field); rows.push(row); }
+  return rows.filter(r => r.some(c => String(c).trim() !== ''));
+}
+
+function looksBinary(buf) {
+  const head = buf.subarray(0, 4096);
+  for (const b of head) {
+    if (b === 0) return true; // NUL byte
+    if (b < 9) return true;
+  }
+  return false;
+}
+
+function normalizeHeader(h) {
+  return String(h || '').replace(/\s+/g, ' ').trim();
+}
+
+/**
+ * Parse an uploaded buffer into { headers, rows } where rows are
+ * arrays of plain strings. No evaluation of any kind.
+ */
+function parseUpload(filename, buffer) {
+  const v = validateUpload({ filename, sizeBytes: buffer.length });
+  if (v.error) return { error: v.error };
+
+  if (v.ext === '.csv') {
+    if (looksBinary(buffer)) {
+      return { error: 'This looks like a binary file, not a CSV. Re-save as CSV (UTF-8) and try again.' };
+    }
+    const text = buffer.toString('utf8');
+    const grid = parseCsv(text);
+    if (grid.length < 2) return { error: 'The CSV needs a header row and at least one data row.' };
+    const headers = grid[0].map(normalizeHeader);
+    if (headers.some(h => !h)) return { error: 'One of the header cells is empty. Name every column and re-upload.' };
+    const rows = grid.slice(1).map(r => {
+      const o = {};
+      headers.forEach((h, idx) => { o[h] = r[idx] !== undefined ? String(r[idx]) : ''; });
+      return o;
+    });
+    if (rows.length > MAX_ROWS) return { error: `File has ${rows.length.toLocaleString()} rows; the limit is ${MAX_ROWS.toLocaleString()}.` };
+    return { headers, rows };
+  }
+
+  // Excel
+  let wb;
+  try {
+    wb = xlsx.read(buffer, { type: 'buffer', cellDates: true, cellText: true, cellFormula: false, sheetStubs: false });
+  } catch (e) {
+    return { error: 'Could not read this Excel file. It may be corrupt or password-protected.' };
+  }
+  const sheetName = wb.SheetNames[0];
+  if (!sheetName) return { error: 'The workbook has no sheets.' };
+  const ws = wb.Sheets[sheetName];
+  // raw:false -> formatted display text; formulas are never evaluated here.
+  const grid = xlsx.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+  const clean = grid.filter(r => Array.isArray(r) && r.some(c => String(c).trim() !== ''));
+  if (clean.length < 2) return { error: 'The first sheet needs a header row and at least one data row.' };
+  const headers = clean[0].map(normalizeHeader);
+  if (headers.some(h => !h)) return { error: 'One of the header cells is empty. Name every column and re-upload.' };
+  const rows = clean.slice(1).map(r => {
+    const o = {};
+    headers.forEach((h, idx) => { o[h] = r[idx] !== undefined ? String(r[idx]) : ''; });
+    return o;
+  });
+  if (rows.length > MAX_ROWS) return { error: `File has ${rows.length.toLocaleString()} rows; the limit is ${MAX_ROWS.toLocaleString()}.` };
+  return { headers, rows, sheet: sheetName, sheetCount: wb.SheetNames.length };
+}
+
+/** Neutralise spreadsheet formula injection when writing exported cells. */
+function safeCell(v) {
+  if (v === null || v === undefined) return '';
+  const s = String(v);
+  if (/^[=+\-@\t\r]/.test(s)) return "'" + s;
+  return s;
+}
+
+module.exports = { parseUpload, validateUpload, safeCell, extOf, MAX_MB, MAX_ROWS };

@@ -1,0 +1,170 @@
+# Decision Layer — Security
+
+What protects the data, how access is proven, and what to do when something
+goes wrong. The written incident runbook lives in
+[../INCIDENT-PLAN.md](../INCIDENT-PLAN.md).
+
+---
+
+## 1. Model in one paragraph
+
+Sample-mode, multi-company SaaS-style app: every request carries a hashed
+session cookie; the server resolves the user’s **company** and **roles**,
+applies **global capability checks** and — for case routes — the
+**per-case access matrix**, then answers with data scoped to that company
+(and unit, for own-unit views). All mutations are appended to a
+**hash-chained audit log**; money decisions are additionally appended to a
+**hash-chained Decision Ledger**. The browser hides what the server already
+refuses; nothing is trusted from the client.
+
+## 2. Authentication
+
+| Control | Implementation |
+|---|---|
+| Passwords | bcryptjs hashing; strength checks at set/reset; demo password is deliberately weak-labelled for sample mode |
+| Sessions | Random token in `dl_session` cookie (HttpOnly, SameSite=Lax); DB stores **SHA-256 hash only** (`sessions.token_hash`) |
+| Session lifetime | Expiry column + periodic sweep; Profile → Sessions lists devices/sign-ins; “sign out everywhere” revokes all; “sign out other devices” keeps current |
+| Extra sign-in check (MFA) | TOTP via `otplib` + **backup codes**; required by policy for Admin/Executive/Analyst before real data; flows: `/api/auth/mfa/start|confirm|verify|disable` |
+| Password reset | Single-use hashed tokens (`password_reset_tokens`), expiry, consumed on use; reset links are short-lived |
+| Brute force | `express-rate-limit` on auth routes + `login_attempts` table → lock/slow-down + audited failures |
+| Invite model | Admin creates users directly with a one-time password the user must change (no open signup) |
+
+## 3. Authorization
+
+### Global RBAC
+- Four roles: Admin, Analyst, Executive, Department (per company).
+- Capability catalogue (~28) in `server/rbac.js`; routers use
+  `requireRole(...)`; `/api/admin/roles` serves the matrix; `/me` returns
+  `access.capabilities` with `{granted, label, enforcedBy}` so the UI and the
+  server share one source (scenario D-group asserts they match).
+- Business-unit scoping: department users only receive their unit’s rows
+  (`business_unit`), in dashboards, findings, exports, search.
+
+### Per-case matrix (Phase 6)
+- 9 tabs × 4 case roles, default table in `CASE_ACCESS_DEFAULT`, company
+  overrides in `settings.case_matrix`, merged by `mergedMatrix()`.
+- Levels: none, view, view_own, view_all, edit, edit_own, propose, approve,
+  expected, sign, confirm_own, export, owner → mapped to operations in
+  `LEVEL_OPS`.
+- Guard: `loadTab()` → membership check (**404**, no existence leak) →
+  level check (**403**, plain-language reason). Applied to *every* case
+  sub-route: data, findings, analysis, actions, ledger, team, activity,
+  report, export, comments, handoffs, stage.
+- Editable only by Admin via `PUT /api/cases/matrix` (non-admin → 403);
+  UI at Settings → Who can see and do what.
+
+### Separation of duties (money paths)
+- Proposer **cannot** approve/reject their own action (403).
+- Executive cannot approve when the action is their own proposal.
+- Money **received** requires: Department confirmation **with proof text**
+  (empty evidence → 400) **and** a second check by a *different* person
+  (self-verify → 403).
+- Stage **backward** requires a reason (400 without); **close** requires a
+  sign-off note; Admin **cannot** approve money actions unless also on the
+  case team as Executive.
+- Every override lands in `case_events` + `audit_log` with who/when/why.
+
+### Exports
+- Report/CSV export is level-gated (Department: none → 403; non-member → 404),
+  **watermarked** (“Exported by X at T — sample data”), and **audited**
+  (`case.export` / report export entries).
+
+## 4. Company isolation (the core guarantee)
+
+- Single tenant boundary = `companies.id`. Every table carries `company_id`
+  directly or through a company-scoped parent; every repository query takes
+  `req.user.companyId` as a parameter.
+- Proven by: second demo company (`admin@zenith-demo.com` sees zero Aurora
+  rows), scenario group D (persona access), group E (case IDOR 404s),
+  verify-security battery (cross-tenant probes).
+- Search (`/api/search`) filters by role **and** company **and** case
+  membership — a non-member never sees a case title in results.
+
+## 5. Input/output defence
+
+- Helmet (CSP, frameguard, nosniff, etc.) + same-origin checks on mutating
+  routes; JSON body limits.
+- Validation helpers (`str/num/z`) on every write; length caps; enum checks
+  (stage, decision, handoff kind, case role…).
+- SQL: prepared statements everywhere (no string-concatenated user input).
+- XSS: output escaped through `esc()` in templates; uploaded/asked text is
+  rendered as data, never as HTML/JS.
+- Uploads: extension + MIME + size checks; spreadsheet **formulas written as
+  text** (no execution); row counts bounded; duplicates flagged by quality
+  checks.
+- Rate limits on auth and expensive endpoints; login lockout (above).
+- Errors to users are plain sentences; details only in server logs.
+
+## 6. Tamper evidence
+
+| Store | Mechanism | Verification |
+|---|---|---|
+| `audit_log` | `prev_hash → hash` chain over canonical fields | `POST /api/admin/audit/verify`; UI button → **CHAIN INTACT**; scenario/ui-smoke assert |
+| `ledger` | same pattern; canonical field list frozen across phases | chain verified in restore-test after backup restore |
+| Backups | `backup_log` rows; files in `backups/` | `scripts/restore-test.js` restores a copy and re-verifies **both** chains |
+
+Nothing ever deletes/updates audit or ledger rows in application code
+(dismissals are state changes *on findings*, themselves audited).
+
+## 7. Data handling
+
+- **Sample mode first**: demo company flagged `is_sample`; SAMPLE cases
+  labelled; outbox email says “logged, not sent”; no real customer data is
+  loaded (standing rule).
+- **Secrets** server-side only (env / server files); client bundle contains
+  no keys.
+- **Transit**: HTTPS via Vercel; local dev is http on localhost only.
+- **At rest**: SQLite file on disk (host: platform volume /tmp on serverless);
+  backups are plain copies in `backups/` — **encryption at rest for backups:
+  not implemented** (roadmap).
+- **Retention**: admin security page holds retention notes/settings; actual
+  scheduled purge: not implemented (roadmap). Delete-on-request is a manual
+  operator procedure today.
+- **No training**: no model training anywhere in the codebase; Ask computes
+  from stored rows deterministically.
+
+## 8. Verification (what proves the above)
+
+| Suite | Scope | Score |
+|---|---|---|
+| `scripts/verify-security.js` | Login lockout, MFA, reset single-use, role enforcement, cross-company probes, export gating, audit chain, upload defences, rate limits, headers | **70/70** |
+| `scripts/scenario-tests.js` D-group | Persona capabilities ↔ `/me` ↔ matrix consistency; role page/API denials | part of **100/100** |
+| `scripts/scenario-tests.js` E-group | Case IDOR (404), tab levels (403), SoD, switcher, matrix PUT, handoff notes, export gates | part of **100/100** |
+| `scripts/ui-smoke.js` | Role banner, hidden tabs, access-table editor, chain-verify button | part of **126/126** |
+| `scripts/restore-test.js` | Backup → restore → chains intact | **PASSED** |
+
+Run instructions: [TESTING.md](TESTING.md).
+
+**Not yet done (spec requirement before real data):** an *independent*
+third-party security test. The internal battery is necessary but not
+sufficient — real customer data must not be loaded until that happens.
+
+## 9. Incident response
+
+Follow [../INCIDENT-PLAN.md](../INCIDENT-PLAN.md):
+
+1. **Contain** — sign out everywhere / suspend the user (instant, server-side).
+2. **Record** — export the audit log immediately (it is append-only).
+3. **Assess** — which company/data could have been seen.
+4. **Fix** — rotate credentials, close the hole, re-run
+   `node scripts/verify-security.js`.
+5. **Recover** — restore backup if needed (`scripts/restore-test.js` proves
+   the restore path first).
+6. **Tell** — plain-language notice: what happened, what data, what we did.
+7. **Review within 7 days** — write the outcome back into the plan.
+
+Severity guide, contact order and standing rules (sample mode stays frozen
+during incidents; exports off unless evidential; never delete audit rows)
+are in the plan file.
+
+## 10. Known security gaps (honest list)
+
+- No SMTP → email notifications are outbox-only (no delivery, no phishing
+  surface either — but no real alerting).
+- Backups unencrypted, not offsite.
+- No new-device/odd-hours anomaly alerting (data exists: sessions + audit).
+- MFA not enforced by *server policy* for Admin/Exec/Analyst (policy text
+  says required; enforcement is soft) — roadmap: hard gate.
+- No SSO/WebAuthn, no per-company encryption keys, no WAF rules beyond
+  platform defaults.
+- Independent pen test outstanding (see §8).

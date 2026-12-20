@@ -1,0 +1,171 @@
+# Decision Layer — Status: done / partial / not done
+
+Snapshot of what exists in this repository, what is half-built, and what is
+missing. Evidence for “done” = the commit that landed it plus the test that
+proves it. Test scores are from the last full run (see [TESTING.md](TESTING.md)).
+
+---
+
+## 1. Build history (all pushed to `arena/70080740-business-intelligence`)
+
+| Phase / step | Commit(s) | What landed |
+|---|---|---|
+| Phase 1 | `39d92df` | Login, roles, company isolation, audit chain, upload/clean, dashboards |
+| Phase 2 | `9c692f8` | Rules, findings, actions/approvals, Decision Ledger, stakeholder report |
+| Vercel prep | `bbf1688` `9b45732` `6f6443b` `f49efe6` `fcf4ba0` | Serverless entry, vercel.json, env, deploy hardening |
+| Phase 3 | `f6dea39` | Evidence detail, two-person rule UX, attention feed |
+| Phase 4 | `74cea10` | Ask with citations, cash-flow forecast + what-ifs, alerts, scheduled digests |
+| Phase 5 | `a22e39a` | Company screening from filing figures, persona access (28 capabilities) |
+| Phase 5 labels | `6ec43f8` `4bee9b2` | Plain-language labels across the app |
+| ui-smoke gap closure | `7dd0636` | Screening group + profile access card in ui-smoke |
+| **Phase 6 Step 1** | `3078a6b` | Plain-language labels, case-first nav shell, themes, settings hub, phone bottom nav, help |
+| **Phase 6 Step 2** | `c19a328` | Case list first screen, 3 SAMPLE cases + teams, per-case roles, editable access table, test-user switcher, 4-step wizard |
+| **Phase 6 Step 3** | `bee476c` | Case Workspace: 9 tabs, four role views, stage progress with reasons, admin access-table editor |
+| **Phase 6 Step 4** | `d973023` | Actions/approvals/SoD/Decision Ledger proven end-to-end (scenario group E, 40 checks), case-create transaction fix |
+| **Phase 6 Step 5** | `56cda11` | Written incident plan + security battery re-run (70/70) |
+| **Phase 6 Step 6** | `e4f1af2` | Portfolio group view; comments/handoffs/outbox email already live from the case API |
+| ui-smoke case group | `4d893b1` | 16 new case checks; full run 126/126 |
+| Cleanup | `4d68ff9` | Scratch probe scripts removed (coverage lives in the suites) |
+
+Production: https://decision-layer-green.vercel.app — promoted at `4d893b1`
+(Phase 6 code). Preview deployments are created automatically per push.
+
+---
+
+## 2. DONE — complete and tested
+
+### Platform (Phases 1–5)
+- Email/password login, sessions (timeout, revoke-others, sign-out-everywhere),
+  password reset (single-use tokens), rate-limited/lockout on failures.
+- Extra sign-in check (TOTP MFA + backup codes), required for Admin/Executive/
+  Analyst in policy text; enforced at login.
+- Four global roles + **company data isolation** (every query scoped by
+  `company_id`; second demo company proves it).
+- Tamper-evident **audit log** (hash chain, UI verification “CHAIN INTACT”)
+  and hash-chained **Decision Ledger** (canonical field list unchanged across
+  phases — chain verifies).
+- Upload (CSV/XLSX) → mapping → quality checks → cleaning → datasets;
+  spreadsheet-formula-as-text defence; file type/size checks.
+- Dashboards (5, ≤6 KPIs), detection rules → findings with evidence rows,
+  dismiss/restore with reason.
+- Two-person actions workflow (propose → approve/reject → start → complete),
+  stakeholder report with approved/recovered figures + CSV.
+- **Ask** with row citations; **forecast** with what-ifs and explicit
+  assumptions; **alerts** evaluated against stored rows; **digests** written
+  to outbox (`logged`, never claimed sent).
+- **Screening** (Phase 5): entity ranking, entity detail with source lines,
+  scenarios, honest “—” when components are missing; persona access
+  (`/api/admin/roles`, `/me` capabilities, 28 capabilities, D-group asserts).
+- Admin: users, metric definitions, rules, FX, security settings, audit
+  verify, **backups** (manual trigger + list + `backup_log`), retention page.
+
+### Phase 6 — case-first layer
+- **Case list** as first screen: tabs (Waiting/My/All), search, sort, SAMPLE
+  labels, waiting badges with reasons, attention top-3, friendly empties,
+  `.case-card` rendering (ui-smoke-verified).
+- **3 SAMPLE cases** seeded with public-report figures, linked findings
+  (CWG 5, SCOA 12, Transcorp Power 6 = 23 screening flags), 13 memberships,
+  4 case actions, 4 ledger entries (expected/approved), 3 comments,
+  2 open handoffs, stage events.
+- **Per-case roles + units**, team tab with add/remove (owner), read-only
+  matrix display.
+- **Access matrix** server-enforced: 9 tabs × 4 roles, stored in settings
+  (`case_matrix`), editable at `#/admin/matrix` (Admin only; non-admin PUT →
+  403). Non-member case fetch → **404**; wrong-level tab → **403**
+  (proven in scenario group E).
+- **Test-user switcher**: sample-mode + Admin only, real session swap with
+  `switched_from`, `viewingAs` on `/me`, banner + switch-back, scoped lists
+  (switched identity never sees a case they are not on).
+- **Case Workspace** with all 9 tabs and four role-built views (Admin quick
+  links, Analyst full detail, Executive decision view, Department “My part”);
+  stage bar with responsible person; forward confirm, backward **reason
+  required**, close **sign-off note required**.
+- **4-step wizard** (Describe → Team → Data → Review) creating Draft cases;
+  device-local draft persistence.
+- **Actions UI**: propose/approve/reject/start/complete with required notes,
+  SoD badges, expected-value wording.
+- **Decision Ledger UI**: totals kept separate, enter-expected (Analyst),
+  sign-off (Exec), confirm-with-proof (Dept), second-check (different person).
+- **Collaboration**: comments with @mentions (visible to case team only;
+  409 keep-both on concurrent edit), four handoff kinds with required notes,
+  outbox email for mentions + handoffs, merged Activity timeline.
+- **Portfolio** `#/portfolio` (6 KPIs, table with overdue/critical highlight,
+  attention list).
+- **Case report** with watermark, Print/PDF, CSV export (level-gated,
+  audited).
+- **Global search includes cases** (visibility-filtered); admin extra pages.
+- **Glossary/plain language** applied (labels table in PRODUCT.md), “What does
+  this mean?” tooltips, plain error messages.
+- **Themes** light/dark/high-contrast, reduced motion, bottom nav ≤760px,
+  table→cards, ≥1600 layout, print/watermark styles.
+- **Incident plan** written (`INCIDENT-PLAN.md`).
+
+### Test evidence (last full run)
+- ui-smoke **126/126** (14 groups incl. 16 case checks)
+- scenario-tests **100/100** (A–E, incl. 40 case-layer checks)
+- verify-security **70/70**
+- restore-test **PASSED** (audit + ledger chains verified on restored copy)
+- `npm run build` clean
+
+---
+
+## 3. PARTIAL — exists but with limits
+
+| Area | What exists | Limit |
+|---|---|---|
+| Email | Outbox writes for @mentions, handoffs, digests (status `logged`) | **No SMTP** — never sent, never claimed sent |
+| New-case drafts | Saved per device (localStorage) until “Create case” | No server-side draft rows; drafts don’t follow you across devices |
+| Concurrent editing | Comments: 409 + keep both versions | Other forms fail safely on stale save but do **not** offer keep-both |
+| Notifications | In-app attention/waiting/alerts page; settings toggles (in-app, email digests) | Email digests only; stage changes/approvals have no email; no per-user notification preferences persisted as a matrix |
+| Undo | Restore dismissed finding; stage-move-back with reason; wizard draft | No general undo/redo across forms |
+| Settings hub | All 8 cards present and linked | Language & currency cards are informational (no i18n, no currency picker beyond NGN default + FX table) |
+| Backups | Manual backup trigger, list, `backup_log`, restore-test script | No automatic schedule in-app (scheduler covers digests only); no offsite/encrypted copies |
+| Retention / delete-on-request | Admin security page + retention notes; data is all local | No self-serve DSAR export/delete flow |
+| Accessibility | aria labels, focus states, reduced motion, semantic tables, ≥44px targets | No formal WCAG 2.2 AA audit, no screen-reader pass, no200%-zoom verification recorded |
+| Offline / slow network | Small static pages, skeletons | No cached-last-view, no offline message, no upload retry UI |
+| Alerts coverage | Alert rules engine + `#/alerts` + attention feed | No new-device sign-in alert (devices are listed, not alerted); no odd-hours/large-export admin alerts beyond audit entries |
+| Case editing | Stage moves, team edits, actions | No edit of case name/summary/due date/severity after creation (`PUT /api/cases/:id` not built) |
+| Screening data | 4 entities (CWG, SCOA, Transcorp Power, Transcorp Group) | One period set each; no automated filing ingestion |
+
+---
+
+## 4. NOT DONE
+
+- **Case copy-as-template** (spec: “any case copyable as template”) — hint
+  text only.
+- **Server-side case drafts** and draft listing/resume across devices.
+- **Keep-both concurrent-edit UI** outside comments.
+- **SMTP / real email delivery** and delivery receipts.
+- **Language & currency switching** (i18n), non-NGN display currency.
+- **New-device alerts**, odd-hours/large-export admin alerting rules.
+- **Formal accessibility audit** (WCAG 2.2 AA) and assistive-tech pass.
+- **Offline mode** (cached last view, offline banner, safe upload retry).
+- **Independent security test** before real data (internal battery only —
+  required by spec before loading real customer data).
+- **Real-data operation** — app technically accepts uploads, but the standing
+  rule is sample-mode only until the independent test happens.
+- **Keyboard shortcut map** (global search exists; shortcut help does not).
+- **Automated backups** (schedule, encryption, offsite) and restore drills on
+  a timer.
+- **CI pipeline** — tests are manual scripts; no GitHub Actions running them
+  on push.
+- **Observability** — no error tracking/monitoring service, no structured
+  logs beyond stdout.
+- **API versioning / public API** for integrations.
+- **SSO/SCIM**, WebAuthn security keys.
+- **Pagination** on largest lists (findings/screens assume demo scale).
+
+---
+
+## 5. Known quirks / notes for maintainers
+
+- `node:sqlite` is experimental — the flag `--experimental-sqlite` is
+  required everywhere (npm scripts and Vercel `NODE_OPTIONS`).
+- ui-smoke must run **serially** (shared DB); never two suites concurrently.
+- The ledger hash chain uses a fixed canonical field list — do not add fields
+  to hashed rows without a migration + chain regeneration plan.
+- Seed is deterministic: `rm -f data/decisionlayer.db* && npm run seed`
+  before preview/deploy (standing rule).
+- Scenario group E creates a throwaway case per run — reseed afterwards.
+- `public/app.js` and `public/cases.js` are single-file IIFEs; batch edits to
+  the same file race — edit one file per operation and `node --check` after.

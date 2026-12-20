@@ -1,0 +1,31 @@
+{
+  "name": "decision-layer",
+  "version": "0.2.0",
+  "private": true,
+  "description": "Decision Layer - case-first decision intelligence platform for large companies (Phases 1-6)",
+  "main": "server/index.js",
+  "engines": {
+    "node": "22.x"
+  },
+  "scripts": {
+    "start": "node --experimental-sqlite server/index.js",
+    "dev": "node --experimental-sqlite --watch server/index.js",
+    "seed": "node --experimental-sqlite server/seed.js",
+    "build": "node --check server/index.js && node --check api/index.js && node --check public/app.js && node -e \"require('node:sqlite'); console.log('node:sqlite available')\"",
+    "restore-test": "node --experimental-sqlite scripts/restore-test.js"
+  },
+  "dependencies": {
+    "bcryptjs": "^2.4.3",
+    "cookie-parser": "^1.4.7",
+    "dotenv": "^16.4.7",
+    "express": "^4.21.2",
+    "express-rate-limit": "^7.5.0",
+    "helmet": "^8.0.0",
+    "otplib": "^12.0.1",
+    "qrcode": "^1.5.4",
+    "xlsx": "^0.18.5"
+  },
+  "devDependencies": {
+    "jsdom": "^31.3.0"
+  }
+}

@@ -1,1 +1,146 @@
-# Business-intelligence-
+# Decision Layer
+
+**Case-first decision intelligence for large companies.** Decision Layer sits *on top of*
+existing data and BI tools — it does not replace them. It finds money that may be
+leaking, explains everything in plain language, and proves what every decision
+delivered through a tamper-evident Decision Ledger.
+
+> **This repository is the full build through Phase 6:** secure login, roles and
+> company data isolation; upload → cleaning → dashboards → leakage **rules and
+> findings**; two-person **actions/approvals** and the hash-chained **Decision
+> Ledger**; **Ask** (plain-English answers with row citations), **cash-flow
+> forecast** with what-ifs, **alerts** and **outbox digests**; **company
+> screening** from public filing figures (Phase 5); and — new in Phase 6 — a
+> **case-first workspace**: every dashboard opens on a case list, each case is
+> one scenario with its own team, per-case roles, a server-enforced access
+> matrix, a test-user switcher, and four role-built views of the same source
+> of truth.
+
+---
+
+## Quick start
+
+```bash
+npm install
+npm run seed      # two demo companies, sample data, 3 SAMPLE cases, demo users
+npm start         # http://localhost:4100
+```
+
+Open **http://localhost:4100** and sign in (password for all accounts:
+`ChangeMe!2026` — shown on the login screen).
+
+**Core accounts**
+
+| Account | Role | What it proves |
+|---|---|---|
+| `admin@aurora-demo.com` | Admin | Users, data, definitions, security, audit, access table |
+| `analyst@aurora-demo.com` | Analyst | Investigates data; can clean/import/export |
+| `exec@aurora-demo.com` | Executive | Sees impact; no row-level export |
+| `ops@aurora-demo.com` | Department | Sees only its own business-unit rows |
+| `admin@zenith-demo.com` | Admin, 2nd company | **Data isolation** — sees nothing of Aurora |
+
+**Case-persona accounts** (Phase 6 — each is on specific case teams):
+
+`tunde@` (Analyst), `ngozi@` (Executive), `emeka@`, `bisi@` (Executive),
+`yusuf@`, `chika@`, `dayo@`, `femi@` — all `@aurora-demo.com`.
+Tunde owns sample cases 1 and 3, Bisi owns case 2, Ngozi is the Executive on
+cases 1 and 3, Femi is Revenue Collections on case 3.
+
+The app boots on the **case list** (Phase 6): three clearly labelled
+`SAMPLE` cases built from public annual reports — see
+[docs/SAMPLE-DATA.md](docs/SAMPLE-DATA.md) for every figure and its source.
+
+### Requirements
+
+- Node.js 22+ (uses built-in `node:sqlite`, hence the `--experimental-sqlite`
+  flag already in the npm scripts — no native compilation)
+- No external services: SQLite file, local uploads, in-process app, outbox email
+
+### Deploying to Vercel
+
+**Live demo:** https://decision-layer-green.vercel.app
+
+`vercel.json` + `api/index.js` run the same code as a serverless function:
+static assets (`public/`) are served by the CDN, `/api/*` is rewritten to
+Express, `NODE_OPTIONS=--experimental-sqlite` is set on the project. Pushing
+the working branch creates a preview deployment automatically; production is
+promoted explicitly from a READY deployment.
+
+---
+
+## Documentation
+
+| Document | What it covers |
+|---|---|
+| [docs/PRODUCT.md](docs/PRODUCT.md) | The product as built: case-first model, sample cases, roles, access matrix, stages, workspace, wizard, collaboration, glossary, design |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Runtime, file layout, all 30 database tables, API surface, auth/session model, frontend structure, deployment |
+| [docs/STATUS.md](docs/STATUS.md) | Everything done, partially done, and not done — with commit history and test evidence |
+| [docs/ROADMAP.md](docs/ROADMAP.md) | Future improvements, grouped by product / engineering / security / operations |
+| [docs/SECURITY.md](docs/SECURITY.md) | Security model: MFA, RBAC, company isolation, SoD, audit chain, incident response |
+| [docs/TESTING.md](docs/TESTING.md) | The four test suites, how to run them, what each proves, current scores |
+| [docs/SAMPLE-DATA.md](docs/SAMPLE-DATA.md) | The three SAMPLE cases, every figure with its published source, seed contents |
+| [INCIDENT-PLAN.md](INCIDENT-PLAN.md) | Written incident plan (contain → record → assess → fix → recover → tell → review) |
+| [BOOK-PRINCIPLES-VERIFICATION.md](BOOK-PRINCIPLES-VERIFICATION.md) | Verification notes for the original book principles |
+
+---
+
+## Quality gates (last full run)
+
+| Suite | Result |
+|---|---|
+| `node scripts/ui-smoke.js` — 14 groups, full UI walkthrough in jsdom | **126 / 126** |
+| `node scripts/scenario-tests.js` — groups A–E (scenarios, personas, case layer) | **100 / 100** |
+| `node scripts/verify-security.js` — security battery | **70 / 70** |
+| `node scripts/restore-test.js` — backup restore + chain verification | **PASSED** |
+| `npm run build` — syntax gate on server + client | **clean** |
+
+All figures shown anywhere in the app are computed by server code from stored
+rows. Nothing is invented; where data is insufficient the UI shows an honest
+“—”. Sample-mode data is labelled `SAMPLE` everywhere.
+
+---
+
+## Repository layout
+
+```
+api/index.js          Vercel serverless entry → server/index.js
+server/               Express app
+  index.js            app wiring, middleware, mounts, health
+  db.js               schema + migrations (node:sqlite)
+  seed.js             demo companies, users, sample data, SAMPLE cases
+  auth.js             sessions, MFA, password reset, rate limits
+  rbac.js             role capabilities + per-case access matrix
+  cases.js            case core: roles, tabs, stats, waiting, stages
+  ledger.js           hash-chained append-only Decision Ledger
+  audit.js            tamper-evident audit log (hash chain)
+  screen.js           company screening from filing figures
+  detect.js           leakage detection rules → findings
+  actionflow.js       propose → approve → start → complete (two-person)
+  forecast.js         cash-flow forecast + what-if scenarios
+  chat.js             Ask (answers with row citations)
+  alerts.js           alert rules evaluated against stored rows
+  scheduler.js        digest generation → email_outbox
+  routes/             one file per API area (auth, cases, admin, …)
+public/               frontend (no framework)
+  index.html          shell, themes, nav
+  app.js              hash router + all non-case views (~4k lines)
+  cases.js            case list, wizard, workspace, portfolio (~1.3k lines)
+  styles.css          design system, light/dark/high-contrast, responsive
+scripts/              ui-smoke, scenario-tests, verify-security, restore-test
+data/                 SQLite DB + SAMPLE CSVs (git-ignored)
+docs/                 this documentation set
+```
+
+---
+
+## Principles the code enforces
+
+1. **Case-first** — everyone lands on a case list; a case is one question.
+2. **Server-enforced access** — the browser only hides what the server already
+   refuses (404 for non-members, 403 for wrong tab level).
+3. **Separation of duties** — proposer ≠ approver; receiver ≠ verifier;
+   every override carries a reason into the history.
+4. **One source of truth** — four role-built views, same numbers, same rows.
+5. **Honest figures** — computed, cited, never fabricated; “found ≠ received”.
+6. **Plain language** — glossary labels everywhere; no jargon, no error codes.
+7. **Sample mode is never real data** — labelled, removable, outbox-only email.

@@ -65,13 +65,20 @@ async function main() {
     const authRoot = w.document.getElementById('auth-root');
     check('A0 both shells hidden in static HTML', appRoot.hasAttribute('hidden') && authRoot.hasAttribute('hidden'));
 
+    // index.html loads i18n.js before app.js — mirror that here, because
+    // boot() without a session now renders the public welcome page.
+    w.eval(fs.readFileSync(path.join(ROOT, 'public', 'i18n.js'), 'utf8'));
     const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
     w.eval(appJs); // boot() now pending on the delayed auth check
     check('A1 during pending auth check: menu (app-root) still hidden', appRoot.hasAttribute('hidden') && !meSettled);
     await sleep(700); // let the 401 settle
-    check('A2 after failed auth check: sign-in screen shown', !authRoot.hasAttribute('hidden'));
+    check('A2 after failed auth check: public shell shown', !authRoot.hasAttribute('hidden'));
     check('A3 after failed auth check: menu stays hidden', appRoot.hasAttribute('hidden'));
-    check('A4 login form present', !!w.document.querySelector('#login-form'));
+    // Phase 7: a visitor with no session lands on the welcome page, never
+    // straight on the login form — sign-in is one click away from it.
+    check('A4 first screen is the public welcome page (not the login form)',
+      !!w.document.querySelector('.welcome-hero h1')
+        && !!w.document.querySelector('a[href="#/login"]'));
     check('A5 no JS errors during boot', errors.length === 0, errors.join(' | '));
     w.close();
   }

@@ -7,6 +7,7 @@
 const { getDb, nowIso } = require('./db');
 const { randomToken, sha256, verifyPassword, hashPassword, encryptField, decryptField } = require('./crypto');
 const { audit } = require('./audit');
+const { isBreachedPassword } = require('./pwned');
 const { authenticator } = require('otplib');
 
 const SESSION_COOKIE = 'dl_session';
@@ -151,6 +152,10 @@ function checkPasswordPolicy(pw) {
   if (!/[A-Z]/.test(pw || '')) problems.push('an uppercase letter');
   if (!/[0-9]/.test(pw || '')) problems.push('a number');
   if (!/[^A-Za-z0-9]/.test(pw || '')) problems.push('a symbol');
+  // Leaked-password check (embedded list, no network): every path that SETS
+  // a password goes through this function — change, reset, admin-create,
+  // invite-accept — so the check has exactly one home.
+  if (isBreachedPassword(pw)) problems.push('something not found in known data breaches');
   return problems;
 }
 

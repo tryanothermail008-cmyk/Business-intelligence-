@@ -26,6 +26,9 @@ proves it. Test scores are from the last full run (see [TESTING.md](TESTING.md))
 | **Phase 6 Step 6** | `e4f1af2` | Portfolio group view; comments/handoffs/outbox email already live from the case API |
 | ui-smoke case group | `4d893b1` | 16 new case checks; full run 126/126 |
 | Cleanup | `4d68ff9` | Scratch probe scripts removed (coverage lives in the suites) |
+| **Phase 7 Step A** | `232ebe2` | Public welcome page (first screen), guest `#/sample`, i18n scaffold (en+fr), language + theme switches, 360 px rules |
+| **Phase 7 Step B** | `5637506` | Home completion: role-safe case-money trio, waiting-on-me, recent cases, + New case |
+| **Phase 7 Step C** | `46f4ba4` | Invite sign-up (7-day single-use SHA-256 tokens, admin UI, honest no-SMTP copy) + embedded leaked-password check |
 
 Production: https://decision-layer-green.vercel.app — promoted at `4d893b1`
 (Phase 6 code). Preview deployments are created automatically per push.
@@ -100,8 +103,26 @@ Production: https://decision-layer-green.vercel.app — promoted at `4d893b1`
   table→cards, ≥1600 layout, print/watermark styles.
 - **Incident plan** written (`INCIDENT-PLAN.md`).
 
+### Phase 7 (public layer, sign-up, home)
+- **Welcome page** is the first screen when there is no session — the app never
+  opens straight onto login. Promise headline, Sign in + See a sample case,
+  how-it-works (3 steps), audience strip, trust note, footer help/contact/legal,
+  **language switch (en/fr)** and **3-theme switch**, no sideways scroll at 360 px.
+- **Guest sample page** (`#/sample`): the 3 SAMPLE cases from the unauthenticated
+  `/api/sample-cases` — server-computed figures only, labelled not-verified.
+- **Sign-up by invite** (no open registration): admin issues a 7-day, single-use
+  token stored as SHA-256; link shown once; the accept page sets name + password
+  and signs the user in with the invited role; revoke + status list; audited.
+  Honest copy: “no email is sent — deliver the link yourself”.
+- **Leaked-password check** on every password-set path (change / reset /
+  admin-create / invite-accept) via an embedded common-password list — no
+  network call ever carries the candidate password.
+- **Home**: case-money trio (identified / approved / received — kept separate),
+  waiting-on-me state, recent cases, + New case (admin/analyst only);
+  role-varied and summed server-side over visible cases only.
+
 ### Test evidence (last full run)
-- ui-smoke **126/126** (14 groups incl. 16 case checks)
+- ui-smoke **154/154** (21 groups incl. welcome/invites/breach/timeout checks)
 - scenario-tests **100/100** (A–E, incl. 40 case-layer checks)
 - verify-security **70/70**
 - restore-test **PASSED** (audit + ledger chains verified on restored copy)

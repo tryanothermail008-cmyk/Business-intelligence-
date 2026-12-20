@@ -11,6 +11,7 @@ const { requireAuth } = require('../rbac');
 const { dataHealth, aggregate, parseFilters, fmtMoney } = require('../metrics');
 const { getFindingsSummary } = require('../detect');
 const { evaluateAll } = require('../alerts');
+const { visibleCaseIds, caseStats, computeWaiting, caseRoleFor } = require('../cases');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -185,6 +186,49 @@ router.get('/home', (req, res) => {
     }
   }
 
+  // Case money summary (Phase 7 home): summed server-side over ONLY the
+  // cases this user can see (same visibility helper as GET /api/cases).
+  // identified / approved / received are kept apart — never merged.
+  const cIds = visibleCaseIds(db, req.user);
+  let money = null;
+  let waitingCases = 0;
+  let recentCases = [];
+  const canCreateCase = ['admin', 'analyst'].includes(req.user.role);
+  if (cIds.length) {
+    const ph2 = cIds.map(() => '?').join(',');
+    const cRows = db.prepare(
+      `SELECT * FROM cases WHERE id IN (${ph2}) ORDER BY updated_at DESC`
+    ).all(...cIds);
+    const tot = { identified: 0, approved: 0, received: 0 };
+    for (const c of cRows) {
+      const st = caseStats(db, c);
+      tot.identified += st.found || 0;
+      tot.approved += st.approved || 0;
+      tot.received += st.received || 0;
+      const role = caseRoleFor(db, c, req.user);
+      if (computeWaiting(db, c, req.user, role).waiting) waitingCases += 1;
+    }
+    money = tot;
+    recentCases = cRows.slice(0, 4).map((c) => {
+      const st = caseStats(db, c);
+      return {
+        id: c.id, name: c.name, stage: c.stage, severity: c.severity, kind: c.kind,
+        found: st.found, approved: st.approved, received: st.received,
+      };
+    });
+  }
+
+  // Headline budget: max 6 figures per view. With the case-money trio on
+  // screen, keep at most 3 dashboard KPIs (the two leakage lines are
+  // covered by the money block and live in full on Findings) so the home
+  // page never turns into a wall of numbers.
+  if (money && quick) {
+    const drop = ['Leakage identified', 'Money recovered'];
+    const base = quick.filter((k) => !drop.includes(k.label));
+    const keep = ['Outstanding', 'Overdue', 'Health score'];
+    quick = keep.map((l) => base.find((k) => k.label === l)).filter(Boolean);
+  }
+
   res.json({
     items: items.sort((a, b) => {
       const rank = { high: 0, medium: 1, low: 2, info: 3 };
@@ -194,6 +238,11 @@ router.get('/home', (req, res) => {
     phase: 4,
     phaseNote: 'All 4 phases are live: secure foundation, leakage detection, the decision layer (approvals + Decision Ledger + Stakeholder Report), and now Ask with row citations, cash-flow forecast with what-if scenarios, alerts, and scheduled digests.',
     activeAlerts: alertEv ? alertEv.active.length : 0,
+    money,
+    waitingCases,
+    recentCases,
+    canCreateCase,
+    currency: process.env.BASE_CURRENCY || 'NGN',
   });
 });
 

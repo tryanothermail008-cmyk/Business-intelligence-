@@ -73,10 +73,64 @@ async function main() {
   const text = (s) => { const el = $(s); return el ? el.textContent : ''; };
 
   // ---- boot ----
+  // index.html loads i18n.js before app.js; the public welcome page needs it.
+  window.eval(fs.readFileSync(path.join(ROOT, 'public', 'i18n.js'), 'utf8'));
   const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
   window.eval(appJs);
 
-  console.log('1. Login screen');
+  console.log('1. Public welcome page (a first visit opens here, not on login)');
+  await waitFor(() => $('.welcome-hero h1'), 9000, 'welcome hero');
+  check('welcome renders with the promise headline',
+    text('.welcome-hero h1').length > 30, text('.welcome-hero h1').slice(0, 90));
+  check('sign in + sample CTAs offered',
+    text('.welcome-cta').includes('Sign in') && text('.welcome-cta').includes('sample'),
+    text('.welcome-cta').slice(0, 120));
+  check('how-it-works has 3 steps', $$('.welcome-step', window.document).length === 3,
+    `got ${$$('.welcome-step', window.document).length}`);
+  check('language + theme switches in the header', !!$('#w-lang') && !!$('#w-theme'));
+  await waitFor(() => $$('.w-case', window.document).length >= 3, 9000, 'sample preview cards');
+  check('3 sample cases previewed from the public endpoint',
+    $$('.w-case', window.document).length >= 3,
+    `got ${$$('.w-case', window.document).length}`);
+  check('previewed cases carry the SAMPLE label', text('.welcome-main').includes('SAMPLE'));
+
+  // language switch: FR re-renders the welcome, then back to EN
+  $('#w-lang').value = 'fr';
+  $('#w-lang').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => text('.welcome-hero h1').includes('Trouvez'), 6000, 'french welcome');
+  check('language switch re-renders the welcome in French',
+    text('.welcome-hero h1').includes('Trouvez'), text('.welcome-hero h1').slice(0, 60));
+  $('#w-lang').value = 'en';
+  $('#w-lang').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => text('.welcome-hero h1').includes('Find the money'), 6000, 'english welcome');
+  check('switching back restores the English promise headline',
+    text('.welcome-hero h1').includes('Find the money'));
+
+  // theme switch: applies to <html>, then back to light for the rest of the run
+  $('#w-theme').value = 'dark';
+  $('#w-theme').dispatchEvent(new window.Event('change', { bubbles: true }));
+  check('theme switch applies dark theme to the document',
+    window.document.documentElement.getAttribute('data-theme') === 'dark',
+    String(window.document.documentElement.getAttribute('data-theme')));
+  $('#w-theme').value = 'light';
+  $('#w-theme').dispatchEvent(new window.Event('change', { bubbles: true }));
+  check('theme switch restores the light theme',
+    window.document.documentElement.getAttribute('data-theme') === 'light');
+
+  // guest sample page — reachable with no account at all
+  window.location.hash = '#/sample';
+  await waitFor(() => text('.welcome-h1').includes('sample case'), 9000, 'guest sample page');
+  check('guest #/sample page renders without a session',
+    text('.welcome-main').includes('SAMPLE'), text('.welcome-main').slice(0, 140));
+  await waitFor(() => $$('.w-case', window.document).length >= 3, 9000, 'sample cards on #/sample');
+  check('sample page lists the 3 sample cases',
+    $$('.w-case', window.document).length >= 3,
+    `got ${$$('.w-case', window.document).length}`);
+  check('sample page keeps the not-verified-findings warning',
+    text('.welcome-main').includes('not verified findings'));
+
+  console.log('1b. Login screen (reachable from the welcome page)');
+  window.location.hash = '#/login';
   await waitFor(() => $('#login-form'), 8000, 'login form');
   check('login form renders', !!$('#login-form'));
   check('demo accounts listed', text('.demo-box').includes('admin@aurora-demo.com'));
@@ -431,10 +485,85 @@ async function main() {
   await waitFor(() => text('#view').includes('x 25%'), 9000, 'loss scenario recompute');
   check('loss scenario recomputes with 25%', text('#view').includes('x 25%'));
 
+  console.log('12b. Home money summary + My cases (Phase 7)');
+  window.location.hash = '#/home';
+  await waitFor(() => text('#view').includes('Case money'), 9000, 'home money section');
+  check('home shows the case-money trio, kept separate',
+    text('#view').includes('Identified') && text('#view').includes('Approved')
+      && text('#view').includes('Received'),
+    text('#view').slice(0, 220));
+  check('money section explains identified is not cash',
+    text('#view').includes('not yet recovered') && text('#view').includes('kept separate on purpose'));
+  check('home headline figures capped at 6',
+    $$('.kpi', window.document).length <= 6,
+    `got ${$$('.kpi', window.document).length}`);
+  check('My cases section with waiting state',
+    text('#view').includes('My cases')
+      && (text('#view').includes('need your action') || text('#view').includes('No cases waiting on you')));
+  check('recent cases listed with links',
+    $$('.attention-list a[href^="#/cases/"]', window.document).length >= 1,
+    `got ${$$('.attention-list a[href^="#/cases/"]', window.document).length}`);
+  check('+ New case offered to admin', text('#view').includes('+ New case'));
+
+  console.log('12c. Admin invite flow (UI: token shown once, then revocable)');
+  window.location.hash = '#/admin/users';
+  await waitFor(() => $('#inv-create'), 9000, 'invite form');
+  check('invite form present with the honest no-email note',
+    text('#view').includes('no email is sent') && text('#view').includes('7 days'));
+  $('#inv-email').value = `smoke-invite-${Date.now()}@aurora-demo.com`;
+  $('#inv-role').value = 'analyst';
+  $('#inv-create').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+  await waitFor(() => $('#inv-link') && !$('#inv-link').hidden, 9000, 'invite link box');
+  const inviteLink = $('#inv-link-input').value;
+  check('invite link shown once with a 64-hex #/invite/ token',
+    inviteLink.includes('/#/invite/') && inviteLink.split('/#/invite/')[1].length === 64,
+    inviteLink.slice(0, 90));
+  await waitFor(() => text('#inv-list').includes('pending'), 9000, 'pending invite row');
+  check('invite listed as pending', text('#inv-list').includes('pending'));
+  const revokeBtn = $('#inv-list [data-revoke]');
+  check('revoke offered while pending', !!revokeBtn);
+  if (revokeBtn) {
+    revokeBtn.dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
+    await waitFor(() => text('#inv-list').includes('revoked'), 9000, 'revoked status');
+    check('revoked status shown after revoking', text('#inv-list').includes('revoked'));
+  }
+
+  console.log('12d. Leaked-password check at the set-time choke point');
+  window.location.hash = '#/profile';
+  await waitFor(() => $('#pw-form'), 9000, 'profile password form');
+  $('#pw-cur').value = 'ChangeMe!2026';
+  $('#pw-new').value = 'Password123!';
+  $('#pw-new2').value = 'Password123!';
+  $('#pw-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await waitFor(() => text('#pw-msg').length > 0, 9000, 'password policy message');
+  check('change-password rejects a known-breached password',
+    text('#pw-msg').includes('data breaches'), text('#pw-msg').slice(0, 220));
+
+  console.log('12e. Styles: 360px safety + the three themes');
+  const css = fs.readFileSync(path.join(ROOT, 'public', 'styles.css'), 'utf8');
+  check('welcome 360px media rule exists',
+    /@media \(max-width: 420px\)/.test(css) && css.includes('.welcome-cta .btn { width: 100%'));
+  check('three themes defined (light, dark, contrast)',
+    css.includes('[data-theme="dark"]') && css.includes('[data-theme="contrast"]'));
+
   console.log('13. Logout');
   $('#menu-logout').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
   await waitFor(() => $('#login-form'), 8000, 'login after logout');
   check('logout returns to login', !!$('#login-form'));
+
+  console.log('13b. Session-timeout message (401 path)');
+  // sign back in, drop the cookie client-side (session "expired"), then
+  // navigate: the route's own fetch hits 401 and must show the message.
+  $('#login-email').value = 'admin@aurora-demo.com';
+  $('#login-password').value = 'ChangeMe!2026';
+  $('#login-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));
+  await waitFor(() => !$('#app-root').hidden, 9000, 're-login for timeout test');
+  delete cookies['dl_session'];
+  window.location.hash = '#/findings';
+  await waitFor(() => $('#login-form'), 9000, 'login after 401');
+  check('401 shows the session-ended message',
+    text('.auth-card').includes('Your session ended. Sign in again to continue.'),
+    text('.auth-card').slice(0, 220));
 
   console.log('14. Runtime errors');
   const realErrors = errors.filter(e => !e.includes('Could not parse CSS') && !e.includes('css'));

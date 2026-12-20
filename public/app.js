@@ -105,7 +105,7 @@ function confirmDialog({ title, message, confirmLabel = 'Confirm', danger = fals
 }
 
 /* ---------------- api ---------------- */
-async function api(path, { method = 'GET', body, raw = false, headers = {} } = {}) {
+async function api(path, { method = 'GET', body, raw = false, headers = {}, silent401 = false } = {}) {
   const opts = { method, headers: { ...headers }, credentials: 'same-origin' };
   if (body !== undefined && !(body instanceof Blob) && !(body instanceof File) && typeof body !== 'string') {
     opts.headers['Content-Type'] = 'application/json';
@@ -120,7 +120,7 @@ async function api(path, { method = 'GET', body, raw = false, headers = {} } = {
     throw new Error('Cannot reach the server. Check your connection and try again.');
   }
   if (res.status === 401) {
-    showLogin('Your session ended. Sign in again to continue.');
+    if (!silent401) showLogin('Your session ended. Sign in again to continue.');
     throw new Error('Signed out.');
   }
   let data = null;
@@ -451,7 +451,7 @@ function setActiveNav(key) {
 }
 
 function route() {
-  if (!state.user) return;
+  if (!state.user) return routeUnauth(location.hash || '#/');
   const hash = location.hash || '#/home';
   $('#sidebar').classList.remove('open');
   for (const [re, fn] of routes) {
@@ -764,6 +764,36 @@ function renderHome(data) {
       <a class="btn btn-primary no-print" href="#/dashboards/executive">Open dashboards →</a>
     </div>
 
+    ${data.money ? `
+    <div class="section">
+      <div class="spread" style="margin-bottom:10px">
+        <h2 style="margin:0">Case money — three numbers, kept separate</h2>
+        <span class="badge badge-neutral">cases you can see</span>
+      </div>
+      <div class="kpis">
+        <div class="kpi bad">
+          <div class="kpi-label">Identified</div>
+          <div class="kpi-value">${money(data.money.identified)}</div>
+          <div class="kpi-hint">money we may be losing across your cases — not yet recovered</div>
+        </div>
+        <div class="kpi warn">
+          <div class="kpi-label">Approved</div>
+          <div class="kpi-value">${money(data.money.approved)}</div>
+          <div class="kpi-hint">approved to pursue in the workflow — agreed, still not cash</div>
+        </div>
+        <div class="kpi good">
+          <div class="kpi-label">Received</div>
+          <div class="kpi-value">${money(data.money.received)}</div>
+          <div class="kpi-hint">cash actually recorded back — kept separate on purpose</div>
+        </div>
+      </div>
+    </div>` : (data.canCreateCase === false && data.quick ? `
+    <div class="section"><div class="attention info">
+      <div class="attention-icon" aria-hidden="true">ℹ</div>
+      <div class="attention-body"><strong>No cases in your view yet</strong>
+      <p>You are not on any case teams yet — an Admin can add you, and case money will appear here once you are on a team.</p></div>
+    </div></div>` : '')}
+
     ${data.quick ? `
       <div class="section">
         <div class="kpis">
@@ -796,6 +826,39 @@ function renderHome(data) {
             <div class="attention-body"><strong>Nothing needs you right now</strong>
             <p>New data issues, security nudges and pending items will appear here.</p></div></div>`}
       </div>
+    </div>
+
+    <div class="section">
+      <div class="spread" style="margin-bottom:10px">
+        <h2 style="margin:0">My cases</h2>
+        ${data.canCreateCase ? `<a class="btn btn-primary btn-sm no-print" href="#/cases/new">+ New case</a>` : ''}
+      </div>
+      ${data.waitingCases > 0 ? `
+        <div class="attention high" style="margin-bottom:10px">
+          <div class="attention-icon" aria-hidden="true">✋</div>
+          <div class="attention-body">
+            <strong>${data.waitingCases} case${data.waitingCases === 1 ? '' : 's'} need your action</strong>
+            <p>Handoffs, reviews and stage steps addressed to you or your role.</p>
+          </div>
+          <a class="btn btn-sm" href="#/cases?tab=waiting">Open waiting tab</a>
+        </div>` : `
+        <div class="attention info" style="margin-bottom:10px">
+          <div class="attention-icon" aria-hidden="true">✓</div>
+          <div class="attention-body"><strong>No cases waiting on you</strong>
+          <p>When a case is handed to you or reaches your step, it shows up here.</p></div>
+        </div>`}
+      ${data.recentCases && data.recentCases.length ? `
+        <div class="attention-list">
+          ${data.recentCases.map(c => `
+            <div class="attention info">
+              <div class="attention-icon" aria-hidden="true">📁</div>
+              <div class="attention-body">
+                <strong><a href="#/cases/${c.id}" style="color:inherit">${esc(c.name)}</a></strong>
+                <p>${esc(c.stage)} · ${esc(c.severity)} · found ${money(c.found)}${c.kind === 'sample' ? ' · SAMPLE' : ''}</p>
+              </div>
+              <a class="btn btn-sm" href="#/cases/${c.id}">Open</a>
+            </div>`).join('')}
+        </div>` : `<p class="small muted">No cases yet.${data.canCreateCase ? ' Create the first one to see money here.' : ''}</p>`}
     </div>
 
     <div class="card small muted">
@@ -3459,6 +3522,48 @@ async function viewAdminUsers() {
               <td><button class="btn btn-sm" data-edit="${u.id}">Edit</button></td>
             </tr>`).join('')}</tbody>
         </table></div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <div class="spread" style="margin-bottom:6px">
+          <h2 style="margin:0">Invite someone — no email is sent</h2>
+          <span class="badge badge-info">links expire in 7 days · work once</span>
+        </div>
+        <p class="small muted">This deployment has no mail server, so nothing is sent automatically:
+          create a one-time invite link, copy it, and deliver it yourself (WhatsApp, Slack, email).
+          On first open the person sets their own name and password. The link stops working after
+          7 days or as soon as it is used — whichever comes first.</p>
+        <div class="form-row">
+          <div class="field"><label for="inv-email">Email</label>
+            <input id="inv-email" type="email" placeholder="name@company.com" autocomplete="off"></div>
+          <div class="field"><label for="inv-role">Role</label>
+            <select id="inv-role">
+              <option value="analyst">Analyst</option>
+              <option value="executive">Executive</option>
+              <option value="department">Department</option>
+              <option value="admin">Admin</option>
+            </select></div>
+          <div class="field" id="inv-unit-wrap" hidden><label for="inv-unit">Business unit</label>
+            <input id="inv-unit" placeholder="e.g. Lagos Operations"></div>
+          <div class="field" style="align-self:flex-end">
+            <button class="btn btn-primary" id="inv-create">Create invite link</button></div>
+        </div>
+        <div id="inv-msg"></div>
+        <div id="inv-link" hidden style="margin-top:10px">
+          <label class="small" for="inv-link-input"><strong>Copy this link now — it is shown once:</strong></label>
+          <div class="row" style="gap:8px;margin-top:4px">
+            <input id="inv-link-input" readonly style="flex:1;min-width:0;font-size:13px">
+            <button class="btn btn-sm" id="inv-copy">Copy</button>
+          </div>
+        </div>
+      </div>
+
+      <div class="card" style="margin-top:14px">
+        <div class="spread" style="margin-bottom:8px">
+          <h2 style="margin:0">Invites</h2>
+          <span class="small muted">tokens stored hashed — never shown again</span>
+        </div>
+        <div id="inv-list"><div class="skeleton" style="height:64px"></div></div>
       </div>`;
 
     $('#add-user').onclick = () => userModal(data, null);
@@ -3466,7 +3571,104 @@ async function viewAdminUsers() {
       const u = data.users.find(x => x.id === Number(b.dataset.edit));
       userModal(data, u);
     });
+    wireInviteUi();
+    loadInviteList();
   } catch (e) { if (seq === viewSeq) v.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`; }
+}
+
+function wireInviteUi() {
+  const roleSel = $('#inv-role');
+  if (roleSel) roleSel.onchange = () => { $('#inv-unit-wrap').hidden = roleSel.value !== 'department'; };
+  const btn = $('#inv-create');
+  if (!btn) return;
+  btn.onclick = async () => {
+    const msg = $('#inv-msg');
+    msg.innerHTML = '';
+    const email = String($('#inv-email').value || '').trim();
+    const role = $('#inv-role').value;
+    const businessUnit = String($('#inv-unit').value || '').trim();
+    btn.disabled = true;
+    try {
+      const r = await api('/api/admin/invites', {
+        method: 'POST',
+        body: { email, role, businessUnit: businessUnit || undefined },
+      });
+      $('#inv-email').value = '';
+      $('#inv-unit').value = '';
+      showInviteLinkOnce(r);
+      msg.innerHTML = `<div class="alert alert-good" role="status">${esc(r.message || 'Invite created.')}</div>`;
+      loadInviteList();
+    } catch (e) {
+      msg.innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+    } finally {
+      btn.disabled = false;
+    }
+  };
+}
+
+function showInviteLinkOnce(r) {
+  const box = $('#inv-link');
+  if (!box) return;
+  const link = `${location.origin}/#/invite/${r.token}`;
+  box.hidden = false;
+  $('#inv-link-input').value = link;
+  $('#inv-copy').onclick = async () => {
+    const input = $('#inv-link-input');
+    let copied = false;
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(link);
+        copied = true;
+      }
+    } catch (e) { copied = false; }
+    if (!copied) {
+      input.focus();
+      input.select();
+      try { copied = document.execCommand('copy'); } catch (e2) { copied = false; }
+    }
+    $('#inv-copy').textContent = copied ? 'Copied ✓' : 'Press Ctrl+C';
+  };
+}
+
+async function loadInviteList() {
+  const box = $('#inv-list');
+  if (!box) return;
+  try {
+    const data = await api('/api/admin/invites');
+    const invs = data.invites || [];
+    if (!invs.length) {
+      box.innerHTML = `<p class="small muted">No invites yet. Created links appear here with their
+        status — the token itself is never shown again after creation.</p>`;
+      return;
+    }
+    const badge = { pending: 'badge-warn', used: 'badge-good', expired: 'badge-neutral', revoked: 'badge-bad' };
+    box.innerHTML = `<div class="table-wrap"><table class="data">
+      <thead><tr><th>Email</th><th>Role</th><th>Created</th><th>Expires</th><th>Status</th><th></th></tr></thead>
+      <tbody>${invs.map(i => `
+        <tr>
+          <td>${esc(i.email)}</td>
+          <td><span class="chip">${esc(i.roleLabel || i.role)}</span></td>
+          <td class="small muted">${esc(String(i.createdAt || '').slice(0, 10))}</td>
+          <td class="small muted">${esc(String(i.expiresAt || '').slice(0, 10))}</td>
+          <td><span class="badge ${badge[i.status] || 'badge-neutral'}">${esc(i.status)}</span></td>
+          <td>${i.status === 'pending'
+            ? `<button class="btn btn-sm" data-revoke="${i.id}">Revoke</button>`
+            : '<span class="small muted">—</span>'}</td>
+        </tr>`).join('')}</tbody></table></div>`;
+    $$('[data-revoke]').forEach(b => b.onclick = async () => {
+      b.disabled = true;
+      try {
+        await api(`/api/admin/invites/${b.dataset.revoke}/revoke`, { method: 'POST', body: {} });
+        loadInviteList();
+      } catch (e) {
+        b.disabled = false;
+        box.insertAdjacentHTML('afterbegin',
+          `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`);
+      }
+    });
+  } catch (e) {
+    box.innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+  }
 }
 
 function userModal(data, u) {
@@ -4062,20 +4264,361 @@ function wireChrome() {
    ============================================================ */
 async function boot() {
   wireChrome();
-  // hash-driven auth screens first
   const h = location.hash;
+  // hash-driven auth screens first
   if (h.startsWith('#/forgot')) return showForgot();
   if (h.startsWith('#/reset')) {
     const token = (h.split('token=')[1] || '').split('&')[0];
     return showReset(token);
   }
   try {
-    const me = await api('/api/auth/me');
+    const me = await api('/api/auth/me', { silent401: true });
     enterApp(me.user, me);
   } catch (e) {
-    if (h.startsWith('#/login') || h === '') showLogin();
-    else showLogin();
+    // No session (or it ended): a first-time visitor lands on the public
+    // welcome page — the app never opens straight onto the login screen.
+    routeUnauth(h);
   }
+}
+
+
+/* ---------------- Public layer: welcome, guest sample, invites ---------- */
+let authScreen = null; // last unauth screen shown (hashchange re-render guard)
+
+function setAuthChrome() {
+  const root = $('#auth-root');
+  root.hidden = false;
+  $('#app-root').hidden = true;
+  return root;
+}
+
+function welcomeControls(withSignIn) {
+  const T = (k) => window.__I18N.t(k);
+  const cur = document.documentElement.getAttribute('data-theme') || 'light';
+  const langs = window.__I18N.languages().map(l =>
+    `<option value="${l.id}" ${window.__I18N.lang === l.id ? 'selected' : ''}>${esc(l.label)}</option>`).join('');
+  return `<div class="welcome-controls">
+    <label class="wch-label" for="w-lang">${esc(T('welcome.langLabel'))}</label>
+    <select id="w-lang" class="wch-select" aria-label="${esc(T('welcome.langLabel'))}">${langs}</select>
+    <label class="wch-label" for="w-theme">${esc(T('welcome.themeLabel'))}</label>
+    <select id="w-theme" class="wch-select" aria-label="${esc(T('welcome.themeLabel'))}">
+      <option value="light" ${cur === 'light' ? 'selected' : ''}>${esc(T('welcome.themeLight'))}</option>
+      <option value="dark" ${cur === 'dark' ? 'selected' : ''}>${esc(T('welcome.themeDark'))}</option>
+      <option value="contrast" ${cur === 'contrast' ? 'selected' : ''}>${esc(T('welcome.themeContrast'))}</option>
+    </select>
+    ${withSignIn ? `<a class="btn btn-primary btn-sm" href="#/login">${esc(T('welcome.signin'))}</a>` : ''}
+  </div>`;
+}
+
+function wireWelcomeChrome(rerender) {
+  const th = $('#w-theme');
+  if (th) th.onchange = (e) => {
+    document.documentElement.setAttribute('data-theme', e.target.value);
+    try { localStorage.setItem('dl-theme', e.target.value); } catch (err) { /* private mode */ }
+  };
+  const lg = $('#w-lang');
+  if (lg) lg.onchange = (e) => { window.__I18N.setLang(e.target.value); rerender(); };
+}
+
+function welcomeFooter() {
+  const T = (k) => window.__I18N.t(k);
+  return `<footer class="welcome-foot">
+    <button class="linkish" id="w-help">${esc(T('welcome.help'))}</button>
+    <button class="linkish" id="w-contact">${esc(T('welcome.contact'))}</button>
+    <button class="linkish" id="w-legal">${esc(T('welcome.legal'))}</button>
+    <span class="small muted">© ${new Date().getFullYear()} Decision Layer — sample deployment</span>
+  </footer>`;
+}
+
+function wireWelcomeFooter() {
+  const T = (k) => window.__I18N.t(k);
+  const help = $('#w-help');
+  if (help) help.onclick = () => {
+    const el = document.querySelector('#how');
+    if (el) el.scrollIntoView({ behavior: 'smooth' });
+  };
+  const contact = $('#w-contact');
+  if (contact) contact.onclick = () => {
+    const m = openModal(`<h2 id="modal-title">${esc(T('welcome.contact'))}</h2>
+      <p class="small">In this sample deployment there is no support desk yet. The person who set up your
+      workspace — your Admin — is your contact. A production deployment would list a real support address here.</p>
+      <div class="modal-actions"><button class="btn btn-primary" id="wc-close">Close</button></div>`);
+    $('#wc-close').onclick = closeModal;
+  };
+  const legal = $('#w-legal');
+  if (legal) legal.onclick = () => {
+    const m = openModal(`<h2 id="modal-title">${esc(T('welcome.legal'))}</h2>
+      <p class="small">Sample deployment. The three cases are built from public annual reports and are
+      labelled SAMPLE — they are not verified findings and accuse no one. No real customer data is stored
+      here. Nothing in this app trains an AI model on your data. Every action is recorded in a history
+      that cannot be quietly changed.</p>
+      <div class="modal-actions"><button class="btn btn-primary" id="wl-close">Close</button></div>`);
+    $('#wl-close').onclick = closeModal;
+  };
+}
+
+const SEV_W = { critical: 'badge-bad', high: 'badge-bad', medium: 'badge-warn', low: 'badge-neutral' };
+
+function sampleCardsHtml(cases, T, { withMoney = true } = {}) {
+  return cases.map(c => `
+    <article class="w-case">
+      <div class="w-case-top">
+        <span class="badge badge-sample">SAMPLE</span>
+        <span class="badge badge-neutral">${esc(c.stage)}</span>
+        <span class="badge ${SEV_W[c.severity] || 'badge-neutral'}">${esc(c.severity)}</span>
+      </div>
+      <h3>${esc(c.name)}</h3>
+      <p class="small">${esc(String(c.summary || '').slice(0, 180))}${String(c.summary || '').length > 180 ? '…' : ''}</p>
+      ${withMoney ? `<p class="w-case-money">
+        <strong>${money(c.found)}</strong>
+        <span>${esc(T('sample.foundHint'))}</span></p>` : ''}
+      <p class="small muted">${esc(T('sample.source'))} — ${esc(c.sampleLabel || '')}</p>
+    </article>`).join('');
+}
+
+async function fetchSampleCases() {
+  const data = await api('/api/sample-cases', { silent401: true });
+  return data && Array.isArray(data.cases) ? data.cases : [];
+}
+
+async function showWelcome() {
+  authScreen = 'welcome';
+  const T = (k) => window.__I18N.t(k);
+  const root = setAuthChrome();
+  root.innerHTML = `
+  <div class="welcome">
+    <header class="welcome-head">
+      <div class="brand">
+        <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
+        <span class="brand-name">${esc(T('app.name'))}</span>
+      </div>
+      ${welcomeControls(false)}
+    </header>
+    <main class="welcome-main">
+      <section class="welcome-hero">
+        <h1>${esc(T('welcome.promise'))}</h1>
+        <p class="welcome-sub">${esc(T('welcome.sub'))}</p>
+        <div class="welcome-cta">
+          <a class="btn btn-primary btn-lg" href="#/login">${esc(T('welcome.signin'))}</a>
+          <a class="btn btn-lg" href="#/sample">${esc(T('welcome.sampleCta'))}</a>
+        </div>
+        <a class="welcome-invite" href="#/invite">${esc(T('login.invite'))}</a>
+      </section>
+
+      <section class="welcome-section" id="how">
+        <h2>${esc(T('welcome.how'))}</h2>
+        <div class="welcome-steps">
+          <div class="welcome-step"><span class="welcome-num" aria-hidden="true">1</span>
+            <h3>${esc(T('welcome.step1t'))}</h3><p>${esc(T('welcome.step1d'))}</p></div>
+          <div class="welcome-step"><span class="welcome-num" aria-hidden="true">2</span>
+            <h3>${esc(T('welcome.step2t'))}</h3><p>${esc(T('welcome.step2d'))}</p></div>
+          <div class="welcome-step"><span class="welcome-num" aria-hidden="true">3</span>
+            <h3>${esc(T('welcome.step3t'))}</h3><p>${esc(T('welcome.step3d'))}</p></div>
+        </div>
+      </section>
+
+      <section class="welcome-section">
+        <h2>${esc(T('welcome.audience'))}</h2>
+        <div class="welcome-audience">
+          <span class="w-chip">💳 ${esc(T('welcome.audience finance'))}</span>
+          <span class="w-chip">🧾 ${esc(T('welcome.audience sales'))}</span>
+          <span class="w-chip">⚙️ ${esc(T('welcome.audience ops'))}</span>
+          <span class="w-chip">📈 ${esc(T('welcome.audience exec'))}</span>
+        </div>
+      </section>
+
+      <section class="welcome-section">
+        <h2>${esc(T('welcome.samples'))}</h2>
+        <p class="small muted" style="margin-top:-6px">${esc(T('welcome.samplesSub'))}</p>
+        <div class="welcome-samples" id="w-samples">
+          <div class="skeleton" style="height:170px;border-radius:12px"></div>
+          <div class="skeleton" style="height:170px;border-radius:12px"></div>
+          <div class="skeleton" style="height:170px;border-radius:12px"></div>
+        </div>
+      </section>
+
+      <section class="welcome-trust">
+        <h2>${esc(T('welcome.trust'))}</h2>
+        <ul>
+          <li>🛡 ${esc(T('welcome.trust1'))}</li>
+          <li>📜 ${esc(T('welcome.trust2'))}</li>
+          <li>✅ ${esc(T('welcome.trust3'))}</li>
+        </ul>
+      </section>
+    </main>
+    ${welcomeFooter()}
+  </div>`;
+  wireWelcomeChrome(() => showWelcome());
+  wireWelcomeFooter();
+  try {
+    const cases = await fetchSampleCases();
+    if (authScreen !== 'welcome') return;
+    const box = $('#w-samples');
+    if (box) box.innerHTML = cases.length
+      ? sampleCardsHtml(cases, T)
+      : `<p class="small muted">${esc(T('welcome.samplesSub'))}</p>`;
+  } catch (e) {
+    const box = $('#w-samples');
+    if (box && authScreen === 'welcome') {
+      box.innerHTML = `<div class="alert alert-warn" role="status">The sample preview is unavailable right now.
+        Try again in a moment, or sign in if you have an account.</div>`;
+    }
+  }
+}
+
+async function showSamplePage() {
+  authScreen = 'sample';
+  const T = (k) => window.__I18N.t(k);
+  const root = setAuthChrome();
+  root.innerHTML = `
+  <div class="welcome">
+    <header class="welcome-head">
+      <div class="brand">
+        <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
+        <span class="brand-name">${esc(T('app.name'))}</span>
+      </div>
+      ${welcomeControls(true)}
+    </header>
+    <main class="welcome-main">
+      <a class="small" href="#/">← ${esc(T('sample.back'))}</a>
+      <h1 class="welcome-h1">${esc(T('sample.title'))}</h1>
+      <p class="welcome-sub">${esc(T('sample.sub'))}</p>
+      <div class="alert alert-warn" role="status">SAMPLE: based on public company reports, not verified findings.</div>
+      <div class="welcome-samples" id="w-samples">
+        <div class="skeleton" style="height:170px;border-radius:12px"></div>
+        <div class="skeleton" style="height:170px;border-radius:12px"></div>
+        <div class="skeleton" style="height:170px;border-radius:12px"></div>
+      </div>
+      <div class="welcome-cta" style="justify-content:center">
+        <a class="btn btn-primary btn-lg" href="#/login">${esc(T('sample.signinCta'))}</a>
+      </div>
+    </main>
+    ${welcomeFooter()}
+  </div>`;
+  wireWelcomeChrome(() => showSamplePage());
+  wireWelcomeFooter();
+  try {
+    const cases = await fetchSampleCases();
+    if (authScreen !== 'sample') return;
+    const box = $('#w-samples');
+    if (box) box.innerHTML = cases.length
+      ? sampleCardsHtml(cases, T)
+      : `<div class="alert alert-warn">No sample cases are loaded on this deployment. Run <code>npm run seed</code> first.</div>`;
+  } catch (e) {
+    const box = $('#w-samples');
+    if (box && authScreen === 'sample') {
+      box.innerHTML = `<div class="alert alert-warn" role="status">The sample preview is unavailable right now — try again in a moment.</div>`;
+    }
+  }
+}
+
+function showInvitePaste() {
+  authScreen = 'invite-paste';
+  const T = (k) => window.__I18N.t(k);
+  const root = setAuthChrome();
+  root.innerHTML = `
+  <div class="welcome">
+    <header class="welcome-head">
+      <div class="brand"><span class="brand-name">${esc(T('app.name'))}</span></div>
+      ${welcomeControls(true)}
+    </header>
+    <main class="welcome-main" style="max-width:560px">
+      <a class="small" href="#/">← ${esc(T('sample.back'))}</a>
+      <div class="card" style="margin-top:12px">
+        <h1 class="welcome-h1" style="font-size:24px">${esc(T('invite.pasteTitle'))}</h1>
+        <p class="small muted">${esc(T('invite.pasteSub'))}</p>
+        <div class="field">
+          <label for="iv-paste">${esc(T('invite.pasteLabel'))}</label>
+          <input id="iv-paste" placeholder="https://…/#/invite/AbC…" autocomplete="off">
+        </div>
+        <div id="iv-msg"></div>
+        <button class="btn btn-primary" id="iv-go">${esc(T('invite.open'))}</button>
+      </div>
+    </main>
+    ${welcomeFooter()}
+  </div>`;
+  wireWelcomeChrome(() => showInvitePaste());
+  wireWelcomeFooter();
+  $('#iv-go').onclick = () => {
+    let v = String($('#iv-paste').value || '').trim();
+    const i = v.indexOf('#/invite/');
+    if (i >= 0) v = v.slice(i + '#/invite/'.length);
+    v = v.replace(/^\/+/, '').split(/[?#]/)[0];
+    if (!v) { $('#iv-msg').innerHTML = `<div class="alert alert-error" role="alert">Paste the invite link or code you were given.</div>`; return; }
+    location.hash = '#/invite/' + encodeURIComponent(v);
+  };
+  $('#iv-paste').addEventListener('keydown', (e) => { if (e.key === 'Enter') $('#iv-go').click(); });
+}
+
+function showInviteAccept(token) {
+  authScreen = 'invite';
+  const T = (k) => window.__I18N.t(k);
+  const root = setAuthChrome();
+  root.innerHTML = `
+  <div class="welcome">
+    <header class="welcome-head">
+      <div class="brand"><span class="brand-name">${esc(T('app.name'))}</span></div>
+      ${welcomeControls(true)}
+    </header>
+    <main class="welcome-main" style="max-width:560px">
+      <a class="small" href="#/">← ${esc(T('sample.back'))}</a>
+      <div class="card" style="margin-top:12px">
+        <h1 class="welcome-h1" style="font-size:24px">${esc(T('invite.acceptTitle'))}</h1>
+        <p class="small muted">${esc(T('invite.acceptSub'))}</p>
+        <div class="field">
+          <label for="iv-name">${esc(T('invite.name'))}</label>
+          <input id="iv-name" autocomplete="name" maxlength="120" required>
+        </div>
+        <div class="field">
+          <label for="iv-pw">${esc(T('invite.password'))}</label>
+          <input id="iv-pw" type="password" autocomplete="new-password" required>
+          <p class="small muted">${esc(T('invite.hint'))}</p>
+        </div>
+        <div id="iv-msg"></div>
+        <button class="btn btn-primary" id="iv-submit">${esc(T('invite.submit'))}</button>
+      </div>
+    </main>
+    ${welcomeFooter()}
+  </div>`;
+  wireWelcomeChrome(() => showInviteAccept(token));
+  wireWelcomeFooter();
+  $('#iv-submit').onclick = async () => {
+    const msg = $('#iv-msg');
+    msg.innerHTML = '';
+    const name = String($('#iv-name').value || '').trim();
+    const pw = $('#iv-pw').value;
+    if (name.length < 2) { msg.innerHTML = `<div class="alert alert-error" role="alert">Enter your name.</div>`; return; }
+    $('#iv-submit').disabled = true;
+    try {
+      const r = await api('/api/auth/invite-accept', { method: 'POST', body: { token, name, password: pw } });
+      msg.innerHTML = `<div class="alert alert-good" role="status">${esc(r.message || 'Account created.')}</div>`;
+      const me = await api('/api/auth/me');
+      enterApp(me.user, me);
+    } catch (e) {
+      $('#iv-submit').disabled = false;
+      msg.innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+    }
+  };
+}
+
+function routeUnauth(hash) {
+  const h = String(hash || '#/');
+  if (h.startsWith('#/forgot')) { authScreen = 'forgot'; return showForgot(); }
+  if (h.startsWith('#/reset')) {
+    const token = (h.split('token=')[1] || '').split('&')[0];
+    authScreen = 'reset';
+    return showReset(token);
+  }
+  if (h.startsWith('#/login')) { if (authScreen === 'login') return; authScreen = 'login'; return showLogin(); }
+  if (h.startsWith('#/sample')) { if (authScreen === 'sample') return; return showSamplePage(); }
+  if (h.startsWith('#/invite/')) {
+    const token = decodeURIComponent(h.slice('#/invite/'.length)).split(/[?#]/)[0];
+    authScreen = 'invite';
+    return showInviteAccept(token);
+  }
+  if (h.startsWith('#/invite')) { if (authScreen === 'invite-paste') return; return showInvitePaste(); }
+  if ((h === '#/' || h === '' || h === '#/welcome') && authScreen === 'welcome') return;
+  return showWelcome();
 }
 
 /* Bridge for cases.js (loaded after this file): shared helpers only. */

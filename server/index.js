@@ -82,6 +82,7 @@ app.use('/api/alerts', require('./routes/alerts'));
 app.use('/api/schedules', require('./routes/schedules'));
 app.use('/api/screening', require('./routes/screening'));
 app.use('/api/cases', require('./routes/cases'));
+app.use('/api', require('./routes/public')); // no-auth sample preview (before authed /api routes)
 app.use('/api', require('./routes/misc'));
 
 app.use(express.static(path.join(__dirname, '..', 'public'), {

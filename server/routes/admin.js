@@ -354,4 +354,92 @@ router.put('/fx/:currency', (req, res) => {
   res.json({ ok: true, message: 'Sample FX rate updated. All conversions recompute immediately.' });
 });
 
+/* ---------------- invite links: the real sign-up path ----------------
+ * An admin issues a random 32-byte token; the DB stores only its SHA-256.
+ * The raw token is returned exactly once (shown in the admin UI) so the
+ * admin can deliver it themselves — this deployment has no SMTP, and we
+ * say that instead of pretending an email was sent. Links expire after
+ * 7 days and work exactly once (consumed in the same transaction that
+ * creates the user). */
+const INVITE_TTL_DAYS = 7;
+
+router.post('/invites', (req, res) => {
+  const db = getDb();
+  const { email, role, businessUnit } = req.body || {};
+  if (!email || !role) return res.status(400).json({ error: 'Email and role are required.' });
+  if (!ROLES.includes(role)) return res.status(400).json({ error: 'Unknown role.' });
+  if (role === 'department' && !businessUnit) {
+    return res.status(400).json({ error: 'Department users need an assigned business unit.' });
+  }
+  const emailNorm = String(email).trim().toLowerCase();
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailNorm)) {
+    return res.status(400).json({ error: 'Enter a valid email address.' });
+  }
+  const exists = db.prepare('SELECT id FROM users WHERE company_id = ? AND email = ?')
+    .get(req.user.companyId, emailNorm);
+  if (exists) return res.status(409).json({ error: 'A user with that email already exists.' });
+
+  const token = cryptoMod.randomToken(32); // 64 hex chars from the CSPRNG
+  const ts = nowIso();
+  const expiresAt = new Date(Date.now() + INVITE_TTL_DAYS * 24 * 3600 * 1000).toISOString();
+  const info = db.prepare(`
+    INSERT INTO invite_tokens (company_id, email, role, business_unit, token_hash,
+      created_by, created_at, expires_at)
+    VALUES (?,?,?,?,?,?,?,?)
+  `).run(req.user.companyId, emailNorm, role,
+    role === 'department' ? String(businessUnit).trim() : null,
+    cryptoMod.sha256(token), req.user.id, ts, expiresAt);
+
+  audit({
+    companyId: req.user.companyId, userId: req.user.id, action: 'admin.invite.created',
+    entityType: 'invite', entityId: Number(info.lastInsertRowid), ip: null,
+    detail: { email: emailNorm, role, expiresAt },
+  });
+  res.status(201).json({
+    ok: true,
+    id: Number(info.lastInsertRowid),
+    token, // ONCE, to this admin only — the DB keeps only the SHA-256
+    email: emailNorm, role, expiresAt,
+    message: `Invite created. Copy the link now — it works once and expires in ${INVITE_TTL_DAYS} days.`,
+  });
+});
+
+router.get('/invites', (req, res) => {
+  const db = getDb();
+  const rows = db.prepare(
+    'SELECT * FROM invite_tokens WHERE company_id = ? ORDER BY id DESC LIMIT 50'
+  ).all(req.user.companyId);
+  const now = nowIso();
+  res.json({
+    invites: rows.map((i) => ({
+      id: i.id, email: i.email, role: i.role,
+      roleLabel: ROLE_LABELS[i.role] || i.role,
+      businessUnit: i.business_unit,
+      createdAt: i.created_at, expiresAt: i.expires_at,
+      status: i.revoked_at ? 'revoked'
+        : i.used_at ? 'used'
+        : (i.expires_at < now ? 'expired' : 'pending'),
+    })),
+    note: 'Tokens are stored hashed and are never shown again after creation.',
+  });
+});
+
+router.post('/invites/:id/revoke', (req, res) => {
+  const db = getDb();
+  const id = Number(req.params.id);
+  const row = db.prepare('SELECT * FROM invite_tokens WHERE id = ? AND company_id = ?')
+    .get(id, req.user.companyId);
+  if (!row) return res.status(404).json({ error: 'Invite not found.' });
+  if (row.used_at) {
+    return res.status(409).json({ error: 'That invite was already used — disable the user instead.' });
+  }
+  if (row.revoked_at) return res.json({ ok: true, message: 'Already revoked.' });
+  db.prepare('UPDATE invite_tokens SET revoked_at = ? WHERE id = ?').run(nowIso(), id);
+  audit({
+    companyId: req.user.companyId, userId: req.user.id, action: 'admin.invite.revoked',
+    entityType: 'invite', entityId: id, ip: null, detail: { email: row.email },
+  });
+  res.json({ ok: true, message: 'Invite revoked. The link will not work.' });
+});
+
 module.exports = router;

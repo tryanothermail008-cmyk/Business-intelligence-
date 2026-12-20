@@ -4,14 +4,15 @@ const express = require('express');
 const rateLimit = require('express-rate-limit');
 const qrcode = require('qrcode');
 const {
-  login, verifyMfa, setSessionCookie, revokeSession, revokeAllSessions,
+  login, verifyMfa, createSession, setSessionCookie, revokeSession, revokeAllSessions,
   clientIp, checkPasswordPolicy, startMfaEnrol, confirmMfa, disableMfa,
   changePassword, requestPasswordReset, resetPassword, publicUser,
   SESSION_COOKIE, IDLE_TIMEOUT_S,
 } = require('../auth');
 const { audit } = require('../audit');
 const { requireAuth, accessFor } = require('../rbac');
-const { getDb } = require('../db');
+const { getDb, tx, nowIso } = require('../db');
+const { sha256, hashPassword } = require('../crypto');
 
 const router = express.Router();
 
@@ -146,6 +147,84 @@ router.post('/sessions/revoke-others', requireAuth, (req, res) => {
     entityType: 'user', entityId: req.user.id, ip: null, detail: {},
   });
   res.json({ ok: true, message: 'All other sessions were signed out.' });
+});
+
+/* ---------------- invite acceptance (public — the token is the credential) ---------------- */
+router.post('/invite-accept', authLimiter, (req, res) => {
+  const db = getDb();
+  const { token, name, password } = req.body || {};
+  if (!token || !name || !password) {
+    return res.status(400).json({ error: 'Enter your name and a password.' });
+  }
+  const cleanName = String(name).trim();
+  if (cleanName.length < 2) {
+    return res.status(400).json({ error: 'Enter your name.' });
+  }
+  const inv = db.prepare('SELECT * FROM invite_tokens WHERE token_hash = ?')
+    .get(sha256(String(token)));
+  if (!inv) {
+    return res.status(400).json({ error: 'This invite link is not valid. Ask your Admin for a new one.' });
+  }
+  if (inv.used_at) {
+    return res.status(400).json({ error: 'This invite link has already been used. Ask your Admin for a new one.' });
+  }
+  if (inv.revoked_at) {
+    return res.status(400).json({ error: 'This invite was revoked. Ask your Admin for a new one.' });
+  }
+  if (inv.expires_at < nowIso()) {
+    return res.status(400).json({ error: 'This invite link expired (invites last 7 days). Ask your Admin for a new one.' });
+  }
+  const emailNorm = String(inv.email).trim().toLowerCase();
+  const exists = db.prepare('SELECT id FROM users WHERE company_id = ? AND email = ?')
+    .get(inv.company_id, emailNorm);
+  if (exists) {
+    return res.status(409).json({ error: 'An account for that email already exists — sign in instead.' });
+  }
+  // Same password rules as change/reset/admin-create, leaked-password list included.
+  const problems = checkPasswordPolicy(password);
+  if (problems.length) {
+    return res.status(400).json({ error: 'Password needs ' + problems.join(', ') + '.' });
+  }
+
+  let userId;
+  try {
+    userId = tx((d) => {
+      const ts = nowIso();
+      // Consume the invite in the SAME transaction as user creation, so a
+      // single-use token can never survive a partial failure.
+      const upd = d.prepare(
+        'UPDATE invite_tokens SET used_at = ? WHERE id = ? AND used_at IS NULL'
+      ).run(ts, inv.id);
+      if (upd.changes !== 1) throw new Error('INVITE_TAKEN');
+      const info = d.prepare(`
+        INSERT INTO users (company_id, email, name, role, business_unit, password_hash,
+          must_change_password, created_at)
+        VALUES (?,?,?,?,?,?,0,?)
+      `).run(inv.company_id, emailNorm, cleanName, inv.role, inv.business_unit,
+        hashPassword(password), ts);
+      return Number(info.lastInsertRowid);
+    });
+  } catch (e) {
+    if (e.message === 'INVITE_TAKEN') {
+      return res.status(409).json({ error: 'This invite link was just used. Ask your Admin for a new one.' });
+    }
+    throw e;
+  }
+
+  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(userId);
+  const company = db.prepare('SELECT * FROM companies WHERE id = ?').get(inv.company_id);
+  const sToken = createSession(req, userRow, false);
+  setSessionCookie(res, sToken, IDLE_TIMEOUT_S);
+  audit({
+    companyId: inv.company_id, userId, action: 'auth.invite.accepted',
+    entityType: 'user', entityId: userId, ip: clientIp(req),
+    detail: { role: inv.role, email: emailNorm },
+  });
+  res.status(201).json({
+    ok: true,
+    message: 'Account created — you are signed in.',
+    user: publicUser(userRow, company),
+  });
 });
 
 module.exports = router;

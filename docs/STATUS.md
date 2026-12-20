@@ -121,8 +121,22 @@ Production: https://decision-layer-green.vercel.app — promoted at `4d893b1`
   waiting-on-me state, recent cases, + New case (admin/analyst only);
   role-varied and summed server-side over visible cases only.
 
+### Phase 8 (design refresh, stakeholder reports)
+- **Design language codified** in `design.md` (charcoal + gold, split hero,
+  numbered 01/02/03 steps, SAMPLE stat pill, ghost/solid header CTAs) and
+  applied to the welcome surface; generated hero asset `public/img/hero-gold.jpg`.
+- **Workspace chrome only after login**: public welcome / sample / invite /
+  report pages carry no menu, tab strip or case tabs — asserted in ui-smoke.
+- **Sample case detail** (`#/sample/:id` + `GET /api/sample-cases/:id`): money
+  trio, 8-stage track with responsible level, top findings with explanations +
+  source links, decisions taken — public, no account, SAMPLE labelled.
+- **Stakeholder reports** for SAMPLE (`#/sample/:id/report`, public) and
+  signed-in cases (`#/cases/:id/report`): 6-KPI band, money + severity bars,
+  stage track, findings/actions tables, Print/PDF (`window.print()`) + CSV,
+  print stylesheet; role-scoped data server-side for signed-in reports.
+
 ### Test evidence (last full run)
-- ui-smoke **154/154** (21 groups incl. welcome/invites/breach/timeout checks)
+- ui-smoke **167/167** (22 groups incl. welcome/detail/report/no-chrome checks)
 - scenario-tests **100/100** (A–E, incl. 40 case-layer checks)
 - verify-security **70/70**
 - restore-test **PASSED** (audit + ledger chains verified on restored copy)

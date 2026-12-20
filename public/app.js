@@ -410,6 +410,7 @@ const routes = [
   [/^#\/home$/, viewHome],
   [/^#\/cases(?:\?|$)/, () => (window.CasesUI ? CasesUI.list() : viewHome())],
   [/^#\/cases\/new$/, () => window.CasesUI && CasesUI.wizard()],
+  [/^#\/cases\/(\d+)\/report$/, (m) => viewCaseReport(Number(m[1]))],
   [/^#\/cases\/(\d+)\/([\w-]+)$/, (m) => window.CasesUI && CasesUI.workspace(Number(m[1]), m[2])],
   [/^#\/cases\/(\d+)$/, (m) => window.CasesUI && CasesUI.workspace(Number(m[1]), 'overview')],
   [/^#\/portfolio$/, () => window.CasesUI && CasesUI.portfolio()],
@@ -4306,7 +4307,8 @@ function welcomeControls(withSignIn) {
       <option value="dark" ${cur === 'dark' ? 'selected' : ''}>${esc(T('welcome.themeDark'))}</option>
       <option value="contrast" ${cur === 'contrast' ? 'selected' : ''}>${esc(T('welcome.themeContrast'))}</option>
     </select>
-    ${withSignIn ? `<a class="btn btn-primary btn-sm" href="#/login">${esc(T('welcome.signin'))}</a>` : ''}
+    <a class="btn btn-ghost-gold btn-sm" href="#/login">${esc(T('login.login'))}</a>
+    <a class="btn btn-gold btn-sm" href="#/invite">${esc(T('login.signup'))}</a>
   </div>`;
 }
 
@@ -4361,7 +4363,7 @@ const SEV_W = { critical: 'badge-bad', high: 'badge-bad', medium: 'badge-warn', 
 
 function sampleCardsHtml(cases, T, { withMoney = true } = {}) {
   return cases.map(c => `
-    <article class="w-case">
+    <a class="w-case" href="#/sample/${c.id}">
       <div class="w-case-top">
         <span class="badge badge-sample">SAMPLE</span>
         <span class="badge badge-neutral">${esc(c.stage)}</span>
@@ -4373,7 +4375,8 @@ function sampleCardsHtml(cases, T, { withMoney = true } = {}) {
         <strong>${money(c.found)}</strong>
         <span>${esc(T('sample.foundHint'))}</span></p>` : ''}
       <p class="small muted">${esc(T('sample.source'))} — ${esc(c.sampleLabel || '')}</p>
-    </article>`).join('');
+      <span class="w-case-more">View full case details →</span>
+    </a>`).join('');
 }
 
 async function fetchSampleCases() {
@@ -4396,23 +4399,35 @@ async function showWelcome() {
     </header>
     <main class="welcome-main">
       <section class="welcome-hero">
-        <h1>${esc(T('welcome.promise'))}</h1>
-        <p class="welcome-sub">${esc(T('welcome.sub'))}</p>
-        <div class="welcome-cta">
-          <a class="btn btn-primary btn-lg" href="#/login">${esc(T('welcome.signin'))}</a>
-          <a class="btn btn-lg" href="#/sample">${esc(T('welcome.sampleCta'))}</a>
+        <div class="hero-grid">
+          <div class="hero-copy">
+            <h1>${esc(T('welcome.promise'))}</h1>
+            <p class="welcome-sub">${esc(T('welcome.sub'))}</p>
+            <div class="welcome-cta">
+              <a class="btn btn-gold btn-lg" href="#/sample">${esc(T('welcome.sampleCta'))}</a>
+              <a class="btn btn-ghost-gold btn-lg" href="#/login">${esc(T('welcome.signin'))}</a>
+            </div>
+            <a class="welcome-invite" href="#/invite">${esc(T('login.invite'))}</a>
+          </div>
+          <div class="hero-visual">
+            <img src="/img/hero-gold.jpg" width="560" height="420" loading="eager"
+              alt="Illustration: gold dashboard cards floating above an open hand">
+            <span class="sparkle sp1" aria-hidden="true">✦</span>
+            <span class="sparkle sp2" aria-hidden="true">✦</span>
+            <div class="stat-pill"><strong id="w-stat-num">—</strong>
+              <span>${esc(T('welcome.statLabel'))}</span></div>
+          </div>
         </div>
-        <a class="welcome-invite" href="#/invite">${esc(T('login.invite'))}</a>
       </section>
 
       <section class="welcome-section" id="how">
         <h2>${esc(T('welcome.how'))}</h2>
         <div class="welcome-steps">
-          <div class="welcome-step"><span class="welcome-num" aria-hidden="true">1</span>
+          <div class="welcome-step"><span class="welcome-num" aria-hidden="true">01</span>
             <h3>${esc(T('welcome.step1t'))}</h3><p>${esc(T('welcome.step1d'))}</p></div>
-          <div class="welcome-step"><span class="welcome-num" aria-hidden="true">2</span>
+          <div class="welcome-step"><span class="welcome-num" aria-hidden="true">02</span>
             <h3>${esc(T('welcome.step2t'))}</h3><p>${esc(T('welcome.step2d'))}</p></div>
-          <div class="welcome-step"><span class="welcome-num" aria-hidden="true">3</span>
+          <div class="welcome-step"><span class="welcome-num" aria-hidden="true">03</span>
             <h3>${esc(T('welcome.step3t'))}</h3><p>${esc(T('welcome.step3d'))}</p></div>
         </div>
       </section>
@@ -4457,6 +4472,8 @@ async function showWelcome() {
     if (box) box.innerHTML = cases.length
       ? sampleCardsHtml(cases, T)
       : `<p class="small muted">${esc(T('welcome.samplesSub'))}</p>`;
+    const stat = $('#w-stat-num');
+    if (stat) stat.textContent = String(cases.length);
   } catch (e) {
     const box = $('#w-samples');
     if (box && authScreen === 'welcome') {
@@ -4610,6 +4627,10 @@ function routeUnauth(hash) {
     return showReset(token);
   }
   if (h.startsWith('#/login')) { if (authScreen === 'login') return; authScreen = 'login'; return showLogin(); }
+  let sm = h.match(/^#\/sample\/(\d+)\/report$/);
+  if (sm) { authScreen = 'sample-report'; return showSampleReport(Number(sm[1])); }
+  sm = h.match(/^#\/sample\/(\d+)$/);
+  if (sm) { authScreen = 'sample-detail'; return showSampleDetail(Number(sm[1])); }
   if (h.startsWith('#/sample')) { if (authScreen === 'sample') return; return showSamplePage(); }
   if (h.startsWith('#/invite/')) {
     const token = decodeURIComponent(h.slice('#/invite/'.length)).split(/[?#]/)[0];
@@ -4619,6 +4640,366 @@ function routeUnauth(hash) {
   if (h.startsWith('#/invite')) { if (authScreen === 'invite-paste') return; return showInvitePaste(); }
   if ((h === '#/' || h === '' || h === '#/welcome') && authScreen === 'welcome') return;
   return showWelcome();
+}
+
+
+/* ------- Sample detail, stakeholder reports (Phase 8: design refresh) ------- */
+
+const REPORT_STAGES = ['Draft', 'Data ready', 'Findings', 'Action proposed',
+  'Approval', 'In progress', 'Money received', 'Closed'];
+
+function downloadReportCsv(o) {
+  try {
+    const q = (v) => '"' + String(v == null ? '' : v).replace(/"/g, '""') + '"';
+    const rows = [['Title', 'Severity', 'Subject', 'Value', 'Currency', 'Status', 'Explanation']];
+    for (const f of (o.findings || [])) {
+      rows.push([f.title, f.severity, f.subject, f.value, f.currency, f.status, f.explanation]);
+    }
+    const csv = rows.map(r => r.map(q).join(',')).join('\r\n');
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = o.csvName || 'decision-layer-report.csv';
+    document.body.appendChild(a);
+    a.click();
+    setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+  } catch (e) { /* export is a convenience; the on-screen report is the source */ }
+}
+
+function wireReportActions(o) {
+  const pr = $('#rep-print');
+  if (pr) pr.onclick = () => { if (window.print) window.print(); };
+  const cs = $('#rep-csv');
+  if (cs) cs.onclick = () => downloadReportCsv(o);
+}
+
+/* Stakeholder-grade report shared by the public sample pages and the
+ * signed-in workspace: KPI band (max 6), money/severity bar charts, stage
+ * track, findings + actions tables, print + CSV exports, watermark. */
+function buildReportHtml(o) {
+  const findings = o.findings || [];
+  const actions = o.actions || [];
+  const sevCounts = { critical: 0, high: 0, medium: 0, low: 0 };
+  findings.forEach(f => { sevCounts[f.severity] = (sevCounts[f.severity] || 0) + 1; });
+  const stats = o.stats || { found: 0, approved: 0, received: 0, openFindings: 0 };
+  const moneyMax = Math.max(stats.found || 0, stats.approved || 0, stats.received || 0, 1);
+  const sevMax = Math.max(sevCounts.critical, sevCounts.high, sevCounts.medium, sevCounts.low, 1);
+
+  const moneyBar = (label, val, tone) => `
+    <div class="rbar-row">
+      <span class="rbar-label">${esc(label)}</span>
+      <span class="rbar-track"><i class="rbar ${tone}" style="width:${Math.max(2, Math.round(((val || 0) / moneyMax) * 100))}%"></i></span>
+      <span class="rbar-val">${money(val || 0)}</span>
+    </div>`;
+  const sevBar = (label, n, tone) => `
+    <div class="rbar-row">
+      <span class="rbar-label">${esc(label)}</span>
+      <span class="rbar-track"><i class="rbar ${tone}" style="width:${Math.max(n ? 4 : 0, Math.round((n / sevMax) * 100))}%"></i></span>
+      <span class="rbar-val">${n}</span>
+    </div>`;
+  const stageTrack = REPORT_STAGES.map((s, i) =>
+    `<span class="rstage ${i === o.stageIndex ? 'on' : ''} ${i < o.stageIndex ? 'done' : ''}">${i + 1}. ${esc(s)}</span>`).join('');
+
+  const kp = (label, val, hint, tone) => `
+    <div class="kpi ${tone || ''}">
+      <div class="kpi-label">${esc(label)}</div>
+      <div class="kpi-value">${esc(val)}</div>
+      ${hint ? `<div class="kpi-hint">${esc(hint)}</div>` : ''}
+    </div>`;
+
+  const today = new Date().toISOString().slice(0, 10);
+  return `
+  <div class="report ${o.sample ? 'sample' : ''}" id="report">
+    <div class="report-toolbar no-print">
+      <a class="btn btn-sm" href="${esc(o.backHref)}">← ${esc(o.backLabel)}</a>
+      <span class="report-spacer"></span>
+      <button class="btn btn-sm" id="rep-csv">Download findings CSV</button>
+      <button class="btn btn-primary btn-sm" id="rep-print">Print / Save as PDF</button>
+    </div>
+    <header class="report-head">
+      <div class="report-brand">
+        <span class="brand-mark"><svg width="22" height="22" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
+        Decision Layer · Case Report
+      </div>
+      <span class="badge ${o.sample ? 'badge-sample' : 'badge-info'}">${o.sample ? 'SAMPLE — NOT VERIFIED FINDINGS' : 'INTERNAL'}</span>
+      <h1>${esc(o.title)}</h1>
+      ${o.subtitle ? `<p class="report-sub">${esc(o.subtitle)}</p>` : ''}
+      <p class="small muted">Generated ${today} · ${esc(o.roleNote || '')}</p>
+    </header>
+    ${o.bannerNote ? `<div class="alert ${o.sample ? 'alert-warn' : 'alert-info'}" role="note">${esc(o.bannerNote)}</div>` : ''}
+
+    <section class="report-kpis kpis">
+      ${kp('Identified', money(stats.found || 0), 'money we may be losing — not yet recovered', 'bad')}
+      ${kp('Approved', money(stats.approved || 0), 'agreed to pursue — still not cash', 'warn')}
+      ${kp('Received', money(stats.received || 0), 'cash actually recorded back', 'good')}
+      ${kp('Open findings', String(stats.openFindings || 0), 'awaiting review', '')}
+      ${kp('Stage', o.stage || '—', '', '')}
+      ${kp('Severity', o.severity || '—', '', '')}
+    </section>
+
+    <section class="report-section">
+      <h2>Money, kept separate</h2>
+      ${moneyBar('Identified', stats.found, 'bad')}
+      ${moneyBar('Approved', stats.approved, 'warn')}
+      ${moneyBar('Received', stats.received, 'good')}
+      <p class="small muted">The same three numbers as the KPI band, drawn to scale — identified, approved and received are never merged.</p>
+    </section>
+
+    <section class="report-section">
+      <h2>Findings by severity</h2>
+      ${sevBar('Critical', sevCounts.critical, 'bad')}
+      ${sevBar('High', sevCounts.high, 'bad')}
+      ${sevBar('Medium', sevCounts.medium, 'warn')}
+      ${sevBar('Low', sevCounts.low, 'ok')}
+    </section>
+
+    <section class="report-section">
+      <h2>Stage track</h2>
+      <div class="rstage-track">${stageTrack}</div>
+      ${o.stageResponsible ? `<p class="small muted">Next step is with the ${esc(o.stageResponsible)}.</p>` : ''}
+    </section>
+
+    <section class="report-section">
+      <h2>Findings (${findings.length})</h2>
+      ${findings.length ? `
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>Finding</th><th>Severity</th><th>Subject</th><th>Value</th><th>Status</th></tr></thead>
+        <tbody>${findings.map(f => `
+          <tr>
+            <td><strong>${esc(f.title)}</strong><br><span class="small muted">${esc(String(f.explanation || '').slice(0, 160))}</span></td>
+            <td><span class="badge ${f.severity === 'critical' || f.severity === 'high' ? 'badge-bad' : f.severity === 'medium' ? 'badge-warn' : 'badge-neutral'}">${esc(f.severity)}</span></td>
+            <td class="small">${esc(f.subject || '—')}</td>
+            <td>${money(f.value || 0)}</td>
+            <td class="small">${esc(f.status)}</td>
+          </tr>`).join('')}</tbody>
+      </table></div>` : `<p class="small muted">No open findings on this case.</p>`}
+      <p class="small muted">Found amounts are identified, not proven, not recovered.</p>
+    </section>
+
+    ${actions.length ? `
+    <section class="report-section">
+      <h2>Actions (${actions.length})</h2>
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>Action</th><th>Status</th><th>Expected value</th></tr></thead>
+        <tbody>${actions.map(a => `
+          <tr><td>${esc(a.title)}</td>
+            <td><span class="badge ${a.status === 'completed' ? 'badge-good' : a.status === 'rejected' || a.status === 'cancelled' ? 'badge-bad' : 'badge-warn'}">${esc(String(a.status).replace('_', ' '))}</span></td>
+            <td>${money(a.expectedValue || 0)}</td></tr>`).join('')}</tbody>
+      </table></div>
+      <p class="small muted">Separation of duties: proposer ≠ approver; receiver ≠ verifier. Nothing executes without approval.</p>
+    </section>` : ''}
+
+    <footer class="report-foot">
+      <p>${esc(o.footNote || 'Computed from source data by Decision Layer rules. No AI acted without approval — every approval is recorded in the Decision Ledger.')}</p>
+      <p class="small muted">${o.sample
+        ? 'Sample report: built from public annual-report figures — screening only, not verified findings.'
+        : 'Internal report: figures are limited to what your role can see (server-enforced).'}</p>
+      <p class="small muted">Decision Layer · generated ${today}</p>
+    </footer>
+  </div>`;
+}
+
+async function showSampleDetail(id) {
+  authScreen = 'sample-detail';
+  const T = (k) => window.__I18N.t(k);
+  const root = setAuthChrome();
+  root.innerHTML = `
+  <div class="welcome">
+    <header class="welcome-head">
+      <div class="brand">
+        <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
+        <span class="brand-name">${esc(T('app.name'))}</span>
+      </div>
+      ${welcomeControls()}
+    </header>
+    <main class="welcome-main" id="sd-main">
+      <a class="small" href="#/sample">← ${esc(T('sample.back'))}</a>
+      <div class="skeleton" style="height:300px;border-radius:14px;margin-top:12px"></div>
+    </main>
+    ${welcomeFooter()}
+  </div>`;
+  wireWelcomeChrome(() => showSampleDetail(id));
+  wireWelcomeFooter();
+
+  let data = null;
+  try {
+    data = await api(`/api/sample-cases/${id}`, { silent401: true });
+  } catch (e) {
+    if (authScreen !== 'sample-detail') return;
+    $('#sd-main').innerHTML = `
+      <a class="small" href="#/sample">← ${esc(T('sample.back'))}</a>
+      <div class="alert alert-error" role="alert" style="margin-top:12px">${esc(e.message)}</div>`;
+    return;
+  }
+  if (authScreen !== 'sample-detail') return;
+  const c = data.case;
+  const stageTrack = c.stages.map((s, i) =>
+    `<span class="rstage ${i === c.stageIndex ? 'on' : ''} ${i < c.stageIndex ? 'done' : ''}">${i + 1}. ${esc(s)}</span>`).join('');
+  $('#sd-main').innerHTML = `
+    <a class="small" href="#/sample">← ${esc(T('sample.back'))}</a>
+    <div class="sd-head">
+      <div class="w-case-top" style="margin-top:8px">
+        <span class="badge badge-sample">SAMPLE</span>
+        <span class="badge badge-neutral">${esc(c.stage)}</span>
+        <span class="badge ${SEV_W[c.severity] || 'badge-neutral'}">${esc(c.severity)}</span>
+        ${c.dueDate ? `<span class="badge badge-neutral">due ${esc(String(c.dueDate).slice(0, 10))}</span>` : ''}
+      </div>
+      <h1 class="welcome-h1">${esc(c.name)}</h1>
+      <p class="welcome-sub">${esc(c.summary)}</p>
+    </div>
+
+    <div class="kpis" style="margin-top:6px">
+      <div class="kpi bad"><div class="kpi-label">Identified</div><div class="kpi-value">${money(c.found)}</div>
+        <div class="kpi-hint">money we may be losing — not yet recovered</div></div>
+      <div class="kpi warn"><div class="kpi-label">Approved</div><div class="kpi-value">${money(c.approved)}</div>
+        <div class="kpi-hint">agreed to pursue — still not cash</div></div>
+      <div class="kpi good"><div class="kpi-label">Received</div><div class="kpi-value">${money(c.received)}</div>
+        <div class="kpi-hint">cash actually recorded back</div></div>
+    </div>
+
+    <section class="welcome-section">
+      <h2>Where this case stands</h2>
+      <div class="rstage-track">${stageTrack}</div>
+      <p class="small muted">${c.stageResponsible
+        ? `Next step is with the <strong>${esc(c.stageResponsible)}</strong>. ${c.openFindings} open finding(s).`
+        : `Case closed. ${c.openFindings} open finding(s).`}</p>
+    </section>
+
+    <section class="welcome-section">
+      <h2>What the rules found (${data.findings.length})</h2>
+      <div class="welcome-samples">
+        ${data.findings.map(f => `
+          <article class="w-case">
+            <div class="w-case-top">
+              <span class="badge ${f.severity === 'critical' || f.severity === 'high' ? 'badge-bad' : f.severity === 'medium' ? 'badge-warn' : 'badge-neutral'}">${esc(f.severity)}</span>
+              <span class="badge badge-neutral">${esc(f.rule)}</span>
+            </div>
+            <h3>${esc(f.title)}</h3>
+            <p class="small">${esc(String(f.explanation || '').slice(0, 260))}</p>
+            <p class="w-case-money"><strong>${money(f.value)}</strong>
+              <span>${esc(f.subject || '')}${f.unit ? ' · ' + esc(f.unit) : ''} · ${esc(f.status)}</span></p>
+          </article>`).join('') || '<p class="small muted">No open findings.</p>'}
+      </div>
+    </section>
+
+    ${data.actions.length ? `
+    <section class="welcome-section">
+      <h2>Decisions taken (${data.actions.length})</h2>
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>Action</th><th>Status</th><th>Expected value</th></tr></thead>
+        <tbody>${data.actions.map(a => `
+          <tr><td>${esc(a.title)}</td>
+            <td><span class="badge ${a.status === 'completed' ? 'badge-good' : a.status === 'rejected' || a.status === 'cancelled' ? 'badge-bad' : 'badge-warn'}">${esc(String(a.status).replace('_', ' '))}</span></td>
+            <td>${money(a.expectedValue || 0)}</td></tr>`).join('')}</tbody>
+      </table></div>
+    </section>` : ''}
+
+    <section class="welcome-trust">
+      <h2>Report for stakeholders</h2>
+      <p class="small">Same case, presentation-grade: KPI band, charts, stage track and tables — print-ready.</p>
+      <div class="welcome-cta" style="margin-top:10px">
+        <a class="btn btn-gold" href="#/sample/${c.id}/report">Open the full report</a>
+        <a class="btn btn-ghost-gold" href="#/login">${esc(T('welcome.signin'))} to work real cases</a>
+      </div>
+      <p class="small muted" style="margin-top:12px">${esc(c.sampleLabel || '')}</p>
+    </section>`;
+}
+
+async function showSampleReport(id) {
+  authScreen = 'sample-report';
+  const T = (k) => window.__I18N.t(k);
+  const root = setAuthChrome();
+  root.innerHTML = `
+  <div class="welcome">
+    <header class="welcome-head">
+      <div class="brand">
+        <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
+        <span class="brand-name">${esc(T('app.name'))}</span>
+      </div>
+      ${welcomeControls()}
+    </header>
+    <main class="welcome-main" id="sr-main">
+      <div class="skeleton" style="height:320px;border-radius:14px"></div>
+    </main>
+    ${welcomeFooter()}
+  </div>`;
+  wireWelcomeChrome(() => showSampleReport(id));
+  wireWelcomeFooter();
+
+  let data = null;
+  try {
+    data = await api(`/api/sample-cases/${id}`, { silent401: true });
+  } catch (e) {
+    if (authScreen !== 'sample-report') return;
+    $('#sr-main').innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+    return;
+  }
+  if (authScreen !== 'sample-report') return;
+  const c = data.case;
+  const opts = {
+    sample: true,
+    title: c.name,
+    subtitle: 'Sample case report for stakeholders',
+    bannerNote: c.sampleLabel,
+    stats: { found: c.found, approved: c.approved, received: c.received, openFindings: c.openFindings },
+    stage: c.stage,
+    stageIndex: c.stageIndex,
+    stageResponsible: c.stageResponsible,
+    severity: c.severity,
+    findings: data.findings,
+    actions: data.actions,
+    roleNote: 'public annual-report figures — screening only',
+    backHref: `#/sample/${c.id}`,
+    backLabel: 'Back to the case',
+    csvName: `sample-case-${c.id}-findings.csv`,
+  };
+  $('#sr-main').innerHTML = buildReportHtml(opts);
+  wireReportActions(opts);
+}
+
+async function viewCaseReport(id) {
+  const seq = ++viewSeq;
+  setActiveNav('cases');
+  const v = $('#view');
+  v.innerHTML = `<h1>Case report</h1>
+    <div class="skeleton" style="height:320px;border-radius:14px"></div>`;
+  try {
+    const [d, f, a] = await Promise.all([
+      api(`/api/cases/${id}`),
+      api(`/api/cases/${id}/findings`),
+      api(`/api/cases/${id}/actions`),
+    ]);
+    if (seq !== viewSeq) return;
+    const stageIndex = Math.max(0, REPORT_STAGES.indexOf(d.case.stage));
+    const opts = {
+      sample: !!d.case.sample,
+      title: d.case.name,
+      subtitle: `Case report · ${d.myRolePlain} view`,
+      bannerNote: d.case.sample
+        ? d.case.sampleLabel
+        : `${d.banner} Figures below are limited to what your role can see.`,
+      stats: {
+        found: d.stats.found, approved: d.stats.approved,
+        received: d.stats.received, openFindings: d.stats.openFindings,
+      },
+      stage: d.case.stage,
+      stageIndex,
+      severity: d.case.severity,
+      findings: f.findings,
+      actions: (a.actions || []).map(x => ({
+        title: x.title, status: x.status, expectedValue: x.expectedValue,
+      })),
+      roleNote: `viewed as ${d.myRolePlain}`,
+      backHref: `#/cases/${id}`,
+      backLabel: 'Back to workspace',
+      csvName: `case-${id}-findings.csv`,
+    };
+    v.innerHTML = `<div class="report-wrap">${buildReportHtml(opts)}</div>`;
+    wireReportActions(opts);
+  } catch (e) {
+    if (seq !== viewSeq || e.message === 'Signed out.') return;
+    v.innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+  }
 }
 
 /* Bridge for cases.js (loaded after this file): shared helpers only. */

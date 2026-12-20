@@ -254,3 +254,28 @@ Glossary labels (exact) used throughout:
 - Then: attention feed, **My cases** (waiting-on-me state, recent cases,
   **+ New case** for admin/analyst), phase note. Headline budget stays at
   ≤6 figures per view (dashboard KPI strip drops to 3 when the trio shows).
+
+## 17. Stakeholder reports + design refresh (Phase 8)
+
+- **Design language** codified in [`design.md`](../design.md): deep charcoal
+  (`#0c0b0e`) + warm gold (`#d9b472`), split hero with generated visual +
+  SAMPLE stat pill, numbered 01/02/03 steps, ghost "Log in" + gold "Sign up"
+  header CTAs. Light theme = cream/gold, contrast = black/gold; the 3-theme
+  switch and en/fr switch stay on every public page.
+- **Workspace chrome only after login** — public welcome / sample / invite /
+  report pages contain no menu, tab strip or case tabs (requirement: tabs show
+  in the workspace only after a user is logged in); ui-smoke asserts absence.
+- **Sample case detail** (`#/sample/:id`, `GET /api/sample-cases/:id`): money
+  trio with separate labels, 8-stage track with the responsible level, top
+  findings with explanations and source URLs, decisions taken, report CTA —
+  server-computed, no account required, SAMPLE labelled.
+- **Stakeholder reports** — same engine for `#/sample/:id/report` (public) and
+  `#/cases/:id/report` (signed in): ≤6 KPI band, money bars, finding-severity
+  bars, stage track, findings table (top 6), actions table, source + SAMPLE
+  disclaimers, Print/PDF (`window.print()`) and client-side CSV (UTF-8 BOM),
+  print stylesheet (workspace chrome hidden, report sections never split).
+  Signed-in reports pull role-scoped APIs only (server enforces access).
+- **Honesty rules held:** money figures are never merged (identified ≠
+  approved ≠ received), SAMPLE views carry the "SAMPLE — NOT VERIFIED
+  FINDINGS" watermark, every figure is computed by the server, and no fake
+  claims are made (no invented emails, users or social proof).

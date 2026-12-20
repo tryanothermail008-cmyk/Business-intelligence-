@@ -5,7 +5,7 @@ existing data and BI tools — it does not replace them. It finds money that may
 leaking, explains everything in plain language, and proves what every decision
 delivered through a tamper-evident Decision Ledger.
 
-> **This repository is the full build through Phase 7:** secure login, roles and
+> **This repository is the full build through Phase 8:** secure login, roles and
 > company data isolation; upload → cleaning → dashboards → leakage **rules and
 > findings**; two-person **actions/approvals** and the hash-chained **Decision
 > Ledger**; **Ask** (plain-English answers with row citations), **cash-flow
@@ -17,7 +17,10 @@ delivered through a tamper-evident Decision Ledger.
 > of truth; and — new in Phase 7 — a public **welcome page** (first screen for
 > visitors), **sign-up by invite** (7-day single-use links), an embedded
 > **leaked-password check**, and a home **money summary** that keeps
-> identified / approved / received separate.
+> identified / approved / received separate; and — new in Phase 8 — a
+> **premium charcoal/gold landing** (spec in `design.md`), **public
+> sample-case detail pages**, and **stakeholder-grade reports** (KPI band,
+> charts, print/PDF + CSV) for SAMPLE cases and signed-in cases alike.
 
 ---
 

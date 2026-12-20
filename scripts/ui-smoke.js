@@ -116,6 +116,9 @@ async function main() {
   $('#w-theme').dispatchEvent(new window.Event('change', { bubbles: true }));
   check('theme switch restores the light theme',
     window.document.documentElement.getAttribute('data-theme') === 'light');
+  check('welcome shows no workspace chrome (tabs/menu only after login)',
+    $('#app-root').hidden && !$('.tab-strip') && !$('#case-tabs') && !$('.case-tabs'),
+    `appRootHidden=${String($('#app-root').hidden)} tabStrip=${String(!!$('.tab-strip'))}`);
 
   // guest sample page — reachable with no account at all
   window.location.hash = '#/sample';
@@ -128,6 +131,35 @@ async function main() {
     `got ${$$('.w-case', window.document).length}`);
   check('sample page keeps the not-verified-findings warning',
     text('.welcome-main').includes('not verified findings'));
+
+  // sample case detail — richer story without an account
+  window.location.hash = '#/sample/1';
+  await waitFor(() => text('#sd-main').includes('What the rules found'), 9000, 'sample detail');
+  check('sample detail shows money + findings without an account',
+    text('#sd-main').includes('Identified') && text('#sd-main').includes('What the rules found'),
+    text('#sd-main').slice(0, 160));
+  check('sample detail shows the 8-stage track',
+    $$('#sd-main .rstage', window.document).length === 8,
+    `got ${$$('#sd-main .rstage', window.document).length}`);
+  check('sample detail offers the stakeholder report',
+    text('#sd-main').includes('Open the full report'));
+  check('sample detail lists findings with sources',
+    $$('#sd-main .w-case', window.document).length >= 1,
+    `got ${$$('#sd-main .w-case', window.document).length}`);
+
+  // stakeholder-grade report, public
+  window.location.hash = '#/sample/1/report';
+  await waitFor(() => $('#report'), 9000, 'sample report');
+  check('sample report renders 6 KPIs + bar charts',
+    $$('#report .kpi', window.document).length === 6 && $$('#report .rbar', window.document).length >= 4,
+    `kpis=${$$('#report .kpi', window.document).length} bars=${$$('#report .rbar', window.document).length}`);
+  check('report offers Print/PDF + CSV exports',
+    !!$('#rep-print') && !!$('#rep-csv'));
+  check('report carries the SAMPLE watermark',
+    text('#report').includes('SAMPLE — NOT VERIFIED FINDINGS'));
+  check('report has findings table + stage track',
+    !!$('#report .rstage-track') && $$('#report table.data tbody tr', window.document).length >= 1,
+    `rows=${$$('#report table.data tbody tr', window.document).length}`);
 
   console.log('1b. Login screen (reachable from the welcome page)');
   window.location.hash = '#/login';
@@ -545,6 +577,18 @@ async function main() {
     /@media \(max-width: 420px\)/.test(css) && css.includes('.welcome-cta .btn { width: 100%'));
   check('three themes defined (light, dark, contrast)',
     css.includes('[data-theme="dark"]') && css.includes('[data-theme="contrast"]'));
+
+  console.log('12f. Stakeholder case report (signed in)');
+  window.location.hash = '#/cases/1/report';
+  await waitFor(() => $('#report'), 9000, 'case report');
+  check('case report renders from role-scoped APIs',
+    $$('#report .kpi', window.document).length === 6 && text('#report').includes('Case Report'),
+    text('#report').slice(0, 140));
+  check('case report has findings table + stage track',
+    !!$('#report .rstage-track') && $$('#report table.data tbody tr', window.document).length >= 1,
+    `rows=${$$('#report table.data tbody tr', window.document).length}`);
+  check('case report back-link returns to the workspace',
+    text('.report-toolbar').includes('Back to workspace'));
 
   console.log('13. Logout');
   $('#menu-logout').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));

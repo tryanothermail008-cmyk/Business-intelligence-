@@ -73,10 +73,29 @@ async function main() {
   const text = (s) => { const el = $(s); return el ? el.textContent : ''; };
 
   // ---- boot ----
+  // index.html loads i18n.js before app.js; the public welcome page needs it.
+  window.eval(fs.readFileSync(path.join(ROOT, 'public', 'i18n.js'), 'utf8'));
   const appJs = fs.readFileSync(path.join(ROOT, 'public', 'app.js'), 'utf8');
   window.eval(appJs);
 
-  console.log('1. Login screen');
+  console.log('1. Public welcome page (a first visit opens here, not on login)');
+  await waitFor(() => $('.welcome-hero h1'), 9000, 'welcome hero');
+  check('welcome renders with the promise headline',
+    text('.welcome-hero h1').length > 30, text('.welcome-hero h1').slice(0, 90));
+  check('sign in + sample CTAs offered',
+    text('.welcome-cta').includes('Sign in') && text('.welcome-cta').includes('sample'),
+    text('.welcome-cta').slice(0, 120));
+  check('how-it-works has 3 steps', $$('.welcome-step', window.document).length === 3,
+    `got ${$$('.welcome-step', window.document).length}`);
+  check('language + theme switches in the header', !!$('#w-lang') && !!$('#w-theme'));
+  await waitFor(() => $$('.w-case', window.document).length >= 3, 9000, 'sample preview cards');
+  check('3 sample cases previewed from the public endpoint',
+    $$('.w-case', window.document).length >= 3,
+    `got ${$$('.w-case', window.document).length}`);
+  check('previewed cases carry the SAMPLE label', text('.welcome-main').includes('SAMPLE'));
+
+  console.log('1b. Login screen (reachable from the welcome page)');
+  window.location.hash = '#/login';
   await waitFor(() => $('#login-form'), 8000, 'login form');
   check('login form renders', !!$('#login-form'));
   check('demo accounts listed', text('.demo-box').includes('admin@aurora-demo.com'));

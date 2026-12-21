@@ -5,9 +5,9 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
   <meta name="description" content="Decision Layer - decision intelligence for large companies. Finds revenue leakage on top of your existing data and BI tools.">
-  <meta name="theme-color" content="#0f172a">
+  <meta name="theme-color" content="#10151d">
   <title>Decision Layer</title>
-  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%234f46e5'/><path d='M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z' fill='white'/></svg>">
+  <link rel="icon" href="data:image/svg+xml,<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'><rect width='32' height='32' rx='7' fill='%230d7a5a'/><path d='M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z' fill='white'/></svg>">
   <link rel="stylesheet" href="/styles.css">
 </head>
 <body>
@@ -16,15 +16,15 @@
   <!-- Sign-in / reset screens -->
   <div id="auth-root" class="auth-root" hidden></div>
 
-  <!-- Application shell -->
+  <!-- Application shell (rendered only after authentication) -->
   <div id="app-root" class="app-root" hidden>
     <header class="topbar">
-      <button class="icon-btn nav-toggle" id="nav-toggle" aria-label="Toggle menu" aria-expanded="false">
+      <button class="icon-btn nav-toggle" id="nav-toggle" aria-label="Toggle navigation" aria-expanded="false">
         <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M4 6h16M4 12h16M4 18h16"/></svg>
       </button>
-      <a class="brand" href="#/cases" aria-label="Decision Layer home">
+      <a class="brand" href="#/home" aria-label="Decision Layer overview">
         <span class="brand-mark" aria-hidden="true">
-          <svg width="22" height="22" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg>
+          <svg width="22" height="22" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0d7a5a"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg>
         </span>
         <span class="brand-name">Decision Layer</span>
       </a>
@@ -39,27 +39,16 @@
         <kbd aria-hidden="true">/</kbd>
       </button>
 
+      <div class="notif-wrap">
+        <button class="icon-btn notif-btn" id="notif-btn" aria-label="Notifications" aria-haspopup="menu" aria-expanded="false" title="Notifications">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+          <span class="notif-count" id="notif-count" hidden>0</span>
+        </button>
+        <div class="menu notif-menu" id="notif-menu" role="menu" hidden></div>
+      </div>
+
       <button class="icon-btn" id="theme-toggle" aria-label="Switch between light, dark and high-contrast themes" title="Switch theme (light / dark / high contrast)">◐</button>
       <button class="icon-btn" id="help-btn" aria-label="Help and guide" title="Help (?)">?</button>
-
-      <div class="user-menu-wrap">
-        <button class="user-btn" id="user-btn" aria-haspopup="menu" aria-expanded="false">
-          <span class="avatar" id="user-avatar" aria-hidden="true">?</span>
-          <span class="user-btn-text">
-            <strong id="user-name">…</strong>
-            <small id="user-role"></small>
-          </span>
-          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
-        </button>
-        <div class="menu" id="user-menu" role="menu" hidden>
-          <a role="menuitem" href="#/cases">Cases</a>
-          <a role="menuitem" href="#/settings">Settings</a>
-          <a role="menuitem" href="#/profile">Profile &amp; security</a>
-          <a role="menuitem" href="#/home">Home</a>
-          <button role="menuitem" id="menu-switch-user" hidden>Switch test user…</button>
-          <button role="menuitem" id="menu-logout">Sign out</button>
-        </div>
-      </div>
     </header>
 
     <div class="viewing-banner" id="viewing-banner" hidden></div>
@@ -67,66 +56,131 @@
 
     <div class="shell">
       <nav class="sidebar" id="sidebar" aria-label="Main">
-        <ul class="nav-list">
-          <li><a href="#/home" data-nav="home">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>
-            <span>Home</span></a></li>
-          <li><a href="#/cases" data-nav="cases">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7h18v13H3z"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 12h18"/></svg>
-            <span>Cases</span></a></li>
-          <li><a href="#/findings" data-nav="findings">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
-            <span>Findings</span></a></li>
-          <li><a href="#/actions" data-nav="actions">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
-            <span>Actions</span></a></li>
-          <li><a href="#/reports" data-nav="reports">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
-            <span>Reports</span></a></li>
-          <li><a href="#/ask" data-nav="ask">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
-            <span>Ask</span><em class="phase-tag">P4</em></a></li>
-          <li><a href="#/forecast" data-nav="forecast">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
-            <span>Forecast</span><em class="phase-tag">P4</em></a></li>
-          <li><a href="#/alerts" data-nav="alerts">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
-            <span>Alerts</span><em class="phase-tag">P4</em></a></li>
-        </ul>
+        <div class="sidebar-head">
+          <span class="sidebar-title">Navigation</span>
+          <button class="icon-btn sidebar-collapse" id="sidebar-collapse" aria-label="Collapse sidebar" title="Collapse sidebar (expand with ⟫)">«</button>
+        </div>
+        <div class="nav-scroll">
 
-        <div class="nav-section-label">Dashboards</div>
-        <ul class="nav-list">
-          <li><a href="#/dashboards/executive" data-nav="dash-executive"><span class="dot" aria-hidden="true"></span><span>Executive</span></a></li>
-          <li><a href="#/dashboards/finance" data-nav="dash-finance"><span class="dot" aria-hidden="true"></span><span>Finance</span></a></li>
-          <li><a href="#/dashboards/operations" data-nav="dash-operations"><span class="dot" aria-hidden="true"></span><span>Operations</span></a></li>
-          <li><a href="#/dashboards/department" data-nav="dash-department"><span class="dot" aria-hidden="true"></span><span>Department</span></a></li>
-          <li><a href="#/dashboards/data-health" data-nav="dash-data-health"><span class="dot" aria-hidden="true"></span><span>Data Health</span></a></li>
-        </ul>
+          <div class="nav-group" data-group="main">
+            <button class="nav-group-toggle" aria-expanded="true" data-group-toggle="main">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true" class="group-chev"><path d="m9 6 6 6-6 6"/></svg>
+              <span>Main</span>
+            </button>
+            <ul class="nav-list">
+              <li><a href="#/home" data-nav="home">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 11l9-8 9 8"/><path d="M5 10v10h5v-6h4v6h5V10"/></svg>
+                <span>Overview</span></a></li>
+              <li><a href="#/cases" data-nav="cases">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7h18v13H3z"/><path d="M8 7V5a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"/><path d="M3 12h18"/></svg>
+                <span>Cases</span></a></li>
+              <li><a href="#/findings" data-nav="findings">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+                <span>Findings</span></a></li>
+              <li><a href="#/actions" data-nav="actions">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M9 11l3 3L22 4"/><path d="M21 12v7a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h11"/></svg>
+                <span>Actions</span></a></li>
+              <li><a href="#/reports" data-nav="reports">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6M8 13h8M8 17h5"/></svg>
+                <span>Reports</span></a></li>
+            </ul>
+          </div>
 
-        <div class="nav-section-label">Manage</div>
-        <ul class="nav-list">
-          <li id="nav-data-li" hidden><a href="#/data" data-nav="data">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
-            <span>Data</span></a></li>
-          <li id="nav-screening" hidden><a href="#/screening" data-nav="screening">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/></svg>
-            <span>Company screening</span></a></li>
-          <li id="nav-admin" hidden>
-            <a href="#/admin/users" data-nav="admin">
-            <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-            <span>Admin</span></a></li>
-        </ul>
+          <div class="nav-group" data-group="intel">
+            <button class="nav-group-toggle" aria-expanded="true" data-group-toggle="intel">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true" class="group-chev"><path d="m9 6 6 6-6 6"/></svg>
+              <span>Intelligence</span>
+            </button>
+            <ul class="nav-list">
+              <li><a href="#/ask" data-nav="ask">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>
+                <span>Ask</span><em class="phase-tag">P4</em></a></li>
+              <li><a href="#/forecast" data-nav="forecast">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>
+                <span>Forecast</span><em class="phase-tag">P4</em></a></li>
+              <li><a href="#/alerts" data-nav="alerts">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M18 8a6 6 0 1 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/><path d="M13.73 21a2 2 0 0 1-3.46 0"/></svg>
+                <span>Alerts</span><em class="phase-tag">P4</em></a></li>
+            </ul>
+          </div>
+
+          <div class="nav-group" data-group="analytics">
+            <button class="nav-group-toggle" aria-expanded="true" data-group-toggle="analytics">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true" class="group-chev"><path d="m9 6 6 6-6 6"/></svg>
+              <span>Analytics</span>
+            </button>
+            <ul class="nav-list">
+              <li><a href="#/dashboards/executive" data-nav="dash-executive">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><rect x="3" y="3" width="7" height="9" rx="1"/><rect x="14" y="3" width="7" height="5" rx="1"/><rect x="14" y="12" width="7" height="9" rx="1"/><rect x="3" y="16" width="7" height="5" rx="1"/></svg>
+                <span>Executive</span></a></li>
+              <li><a href="#/dashboards/finance" data-nav="dash-finance">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 16V9M12 16v-4M17 16V6"/></svg>
+                <span>Finance</span></a></li>
+              <li><a href="#/dashboards/operations" data-nav="dash-operations">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+                <span>Operations</span></a></li>
+              <li><a href="#/dashboards/department" data-nav="dash-department">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 21h18"/><path d="M5 21V7l7-4 7 4v14"/><path d="M9 9h1M9 13h1M14 9h1M14 13h1"/></svg>
+                <span>Departments</span></a></li>
+              <li><a href="#/dashboards/data-health" data-nav="dash-data-health">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M22 12h-4l-3 9L9 3l-3 9H2"/></svg>
+                <span>Data Health</span></a></li>
+              <li><a href="#/portfolio" data-nav="portfolio">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 7h18v13H3z"/><path d="M3 12h18M12 7v13"/><path d="M7 7V5h10v2"/></svg>
+                <span>Portfolio</span></a></li>
+            </ul>
+          </div>
+
+          <div class="nav-group" data-group="data">
+            <button class="nav-group-toggle" aria-expanded="true" data-group-toggle="data">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true" class="group-chev"><path d="m9 6 6 6-6 6"/></svg>
+              <span>Data management</span>
+            </button>
+            <ul class="nav-list">
+              <li id="nav-data-li" hidden><a href="#/data" data-nav="data">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><ellipse cx="12" cy="5" rx="8" ry="3"/><path d="M4 5v6c0 1.7 3.6 3 8 3s8-1.3 8-3V5"/><path d="M4 11v6c0 1.7 3.6 3 8 3s8-1.3 8-3v-6"/></svg>
+                <span>Data &amp; uploads</span></a></li>
+              <li id="nav-screening" hidden><a href="#/screening" data-nav="screening">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 3v18h18"/><path d="M7 14l4-4 3 3 5-6"/></svg>
+                <span>Company screening</span></a></li>
+            </ul>
+          </div>
+
+          <div class="nav-group" data-group="admin">
+            <button class="nav-group-toggle" aria-expanded="true" data-group-toggle="admin">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" aria-hidden="true" class="group-chev"><path d="m9 6 6 6-6 6"/></svg>
+              <span>Administration</span>
+            </button>
+            <ul class="nav-list">
+              <li id="nav-admin" hidden>
+                <a href="#/admin/users" data-nav="admin">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M22 21v-2a4 4 0 0 0-3-3.87"/><path d="M16 3.13a4 4 0 0 1 0 7.75"/></svg>
+                <span>Administration</span></a></li>
+              <li><a href="#/settings" data-nav="settings">
+                <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
+                <span>Settings</span></a></li>
+            </ul>
+          </div>
+
+        </div>
 
         <div class="sidebar-foot">
-          <a href="#/settings" data-nav="settings" class="foot-link">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.9l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.9-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1-1.6 1.7 1.7 0 0 0-1.9.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.9 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.6-1 1.7 1.7 0 0 0-.3-1.9l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.9.3h.1a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.9-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.9v.1a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></svg>
-            Settings
-          </a>
-          <a href="#/profile" data-nav="profile" class="foot-link">
-            <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z"/></svg>
-            Profile &amp; security
-          </a>
-          <div class="phase-note" id="phase-note">Phase 6 live</div>
+          <div class="account-block user-menu-wrap">
+            <button class="user-btn account-btn" id="user-btn" aria-haspopup="menu" aria-expanded="false">
+              <span class="avatar" id="user-avatar" aria-hidden="true">?</span>
+              <span class="user-btn-text">
+                <strong id="user-name">…</strong>
+                <small id="user-role"></small>
+              </span>
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="m6 9 6 6 6-6"/></svg>
+            </button>
+            <div class="menu account-menu" id="user-menu" role="menu" hidden>
+              <a role="menuitem" href="#/profile" class="foot-link" data-nav="profile">Profile &amp; security</a>
+              <button role="menuitem" id="menu-switch-user" hidden>Switch test user…</button>
+              <button role="menuitem" id="menu-logout">Sign out</button>
+            </div>
+          </div>
+          <div class="phase-note" id="phase-note">Sample deployment · every figure computed server-side</div>
         </div>
       </nav>
 
@@ -137,7 +191,7 @@
   </div>
 
   <nav class="bottom-nav" id="bottom-nav" aria-label="Main (phone)">
-    <a href="#/home" data-bnav="home"><span aria-hidden="true">⌂</span><small>Home</small></a>
+    <a href="#/home" data-bnav="home"><span aria-hidden="true">⌂</span><small>Overview</small></a>
     <a href="#/cases" data-bnav="cases"><span aria-hidden="true">▤</span><small>Cases</small></a>
     <a href="#/actions" data-bnav="actions"><span aria-hidden="true">✓</span><small>Actions</small></a>
     <a href="#/reports" data-bnav="reports"><span aria-hidden="true">≡</span><small>Reports</small></a>
@@ -148,10 +202,10 @@
     <a href="#/data">Data &amp; uploads</a>
     <a href="#/screening">Company screening</a>
     <a href="#/dashboards/executive">Dashboards</a>
-    <a href="#/ask">Ask</a>
+    <a href="#/portfolio">Portfolio</a>
+    <a href="#/ask">Ask P4</a>
     <a href="#/forecast">Forecast</a>
     <a href="#/alerts">Alerts</a>
-    <a href="#/portfolio">Portfolio</a>
     <a href="#/settings">Settings</a>
     <a href="#/profile">Profile &amp; security</a>
     <a href="#/admin/users" id="more-admin" hidden>Admin</a>

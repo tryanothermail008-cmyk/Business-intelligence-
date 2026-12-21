@@ -116,6 +116,16 @@ async function main() {
   $('#w-theme').dispatchEvent(new window.Event('change', { bubbles: true }));
   check('theme switch restores the light theme',
     window.document.documentElement.getAttribute('data-theme') === 'light');
+  check('public header offers Product / Solutions / About',
+    $$('.welcome-nav a', window.document).length === 3
+      && text('.welcome-nav').includes('Product') && text('.welcome-nav').includes('About'),
+    text('.welcome-nav').slice(0, 80));
+  check('capabilities section explains the platform',
+    !!$('#capabilities') && $$('#capabilities .cap-card', window.document).length >= 3);
+  check('closing CTA offers Get Started + Log in',
+    !!$('.welcome-close') && text('.welcome-close').includes('Get Started')
+      && text('.welcome-close').includes('Log in'),
+    text('.welcome-close').slice(0, 120));
   check('welcome shows no workspace chrome (tabs/menu only after login)',
     $('#app-root').hidden && !$('.tab-strip') && !$('#case-tabs') && !$('.case-tabs'),
     `appRootHidden=${String($('#app-root').hidden)} tabStrip=${String(!!$('.tab-strip'))}`);
@@ -185,6 +195,58 @@ async function main() {
   check('company shown', text('#company-name').includes('Aurora'));
   check('sample badge shown', !$('#company-sample-badge').hidden);
   check('admin nav visible', !$('#nav-admin').hidden);
+
+  console.log('2a. Grouped sidebar, notifications, Overview command centre');
+  check('sidebar shows grouped navigation (5 groups)',
+    $$('.nav-group', window.document).length >= 5,
+    `groups=${$$('.nav-group', window.document).length}`);
+  check('Overview is the labelled landing link',
+    !!$('.nav-list a[data-nav="home"]') && text('.nav-list a[data-nav="home"]').includes('Overview'));
+  const needHrefs = ['#/home', '#/cases', '#/findings', '#/actions', '#/reports',
+    '#/ask', '#/forecast', '#/alerts', '#/portfolio', '#/settings'];
+  check('key IA routes present in the sidebar',
+    needHrefs.every((h) => !!$('.nav-list a[href="' + h + '"]', window.document)
+      || !!$$('.nav-list a', window.document).some((a) => a.getAttribute('href') === h)),
+    needHrefs.filter((h) => !$$('.nav-list a', window.document).some((a) => a.getAttribute('href') === h)).join(','));
+  check('account controls pinned at the sidebar bottom',
+    !!$('#sidebar .account-block') && !!$('#user-btn') && !!$('#menu-logout'));
+  check('notifications bell present in the header', !!$('#notif-btn') && !!$('#notif-count'));
+  await waitFor(() => $('#home-period'), 7000, 'overview header');
+  check('overview header: greeting, live date, period selector',
+    text('.home-head').includes('Good') && !!$('#home-period')
+      && $$('#home-period option', window.document).length === 3,
+    text('.home-head').slice(0, 120));
+  check('executive KPI band: 6 cards, each a real link',
+    $$('.home-kpis .kpi', window.document).length === 6
+      && $$('a.kpi[href^="#/"]', window.document).length >= 6,
+    `kpis=${$$('.home-kpis .kpi', window.document).length} links=${$$('a.kpi[href^="#/"]', window.document).length}`);
+  check('homepage sections: intelligence, analytics, actions, quick, activity',
+    text('#view').includes('Decision intelligence')
+      && text('#view').includes('Performance & analytics')
+      && text('#view').includes('Priority actions')
+      && text('#view').includes('Quick actions')
+      && text('#view').includes('Recent activity'),
+    text('#view').slice(0, 160));
+  await waitFor(() => $('#home-sev-bars .hbar-row') || $('#home-sev-bars .chart-empty'),
+    9000, 'severity chart');
+  check('findings-by-severity chart rendered from real data',
+    $$('#home-sev-bars .hbar-row', window.document).length >= 1,
+    `bars=${$$('#home-sev-bars .hbar-row', window.document).length}`);
+  check('case-stage distribution rendered', $$('#home-stage-bars .hbar-row', window.document).length >= 1,
+    `bars=${$$('#home-stage-bars .hbar-row', window.document).length}`);
+  await waitFor(() => $('#home-priority .attention'), 9000, 'priority actions');
+  check('priority actions queue rendered', $$('#home-priority .attention', window.document).length >= 1,
+    `rows=${$$('#home-priority .attention', window.document).length}`);
+  await waitFor(() => $('#home-activity .activity-item') || $('#home-activity .attention-info'),
+    9000, 'activity timeline');
+  check('recent activity timeline rendered (ledger or honest fallback)',
+    !!$('#home-activity .activity-item') || text('#home-activity').length > 20,
+    text('#home-activity').slice(0, 100));
+  $('#home-period').value = '7';
+  $('#home-period').dispatchEvent(new window.Event('change', { bubbles: true }));
+  await waitFor(() => text('#home-period-note').includes('Rolling 7 days'), 7000, 'period note');
+  check('reporting-period selector re-scopes the analytics',
+    text('#home-period-note').includes('Rolling 7 days'), text('#home-period-note'));
 
   console.log('2b. Case-first layer (list, workspace, portfolio, access table)');
   // cases.js loads after the home check above (boot routes #/cases to home
@@ -478,7 +540,7 @@ async function main() {
 
   console.log('11. Search');
   window.location.hash = '#/home';
-  await waitFor(() => text('#view').includes('Attention'), 8000, 'home again');
+  await waitFor(() => text('#view').includes('Decision intelligence'), 8000, 'home again');
   check('home attention present (Phase 2)', $$('.attention', window.document).length > 0);
   check('await-approval attention item (Phase 3)',
     $$('.attention', window.document).some(el => el.textContent.includes('approval')),
@@ -590,14 +652,19 @@ async function main() {
   check('case report back-link returns to the workspace',
     text('.report-toolbar').includes('Back to workspace'));
 
-  console.log('13. Logout');
+  console.log('13. Logout returns to the public homepage');
   $('#menu-logout').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));
-  await waitFor(() => $('#login-form'), 8000, 'login after logout');
-  check('logout returns to login', !!$('#login-form'));
+  await waitFor(() => $('.welcome-hero h1'), 9000, 'welcome after logout');
+  check('logout returns to the public homepage (no app chrome, no login form)',
+    !!$('.welcome-hero h1') && $('#app-root').hidden && !$('#login-form'),
+    `hero=${!!$('.welcome-hero h1')} appHidden=${String($('#app-root').hidden)}`);
 
   console.log('13b. Session-timeout message (401 path)');
-  // sign back in, drop the cookie client-side (session "expired"), then
-  // navigate: the route's own fetch hits 401 and must show the message.
+  // sign back in (from #/login), drop the cookie client-side (session
+  // "expired"), then navigate: the route's own fetch hits 401 and must show
+  // the message.
+  window.location.hash = '#/login';
+  await waitFor(() => $('#login-form'), 8000, 'login form for re-login');
   $('#login-email').value = 'admin@aurora-demo.com';
   $('#login-password').value = 'ChangeMe!2026';
   $('#login-form').dispatchEvent(new window.Event('submit', { bubbles: true, cancelable: true }));

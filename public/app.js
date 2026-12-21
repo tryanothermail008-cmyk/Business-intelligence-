@@ -150,7 +150,7 @@ function authShell(inner) {
     <div class="auth-side">
       <div>
         <div class="brand" style="margin-bottom:30px">
-          <span class="brand-mark"><svg width="26" height="26" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
+          <span class="brand-mark"><svg width="26" height="26" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0d7a5a"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
           <span class="brand-name" style="color:#fff;font-size:18px">Decision Layer</span>
         </div>
         <h1>Find the money your data already knows about.</h1>
@@ -162,7 +162,7 @@ function authShell(inner) {
           <li>Every figure calculated by code, never guessed</li>
         </ul>
       </div>
-      <p class="small" style="color:#64748b">Phase 1: secure login, roles, isolation, audit, upload, cleaning, first dashboards.</p>
+      <p class="small" style="color:#64748b">Decision Layer · sample deployment — every figure computed server-side, never guessed.</p>
     </div>
     <div class="auth-panel"><div class="auth-card">${inner}</div></div>`;
   return root;
@@ -180,7 +180,7 @@ function showLogin(message = '', opts = {}) {
   const mfa = opts.mfa;
   authShell(`
     <div class="brand">
-      <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
+      <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0d7a5a"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
       <span class="brand-name">Decision Layer</span>
     </div>
     <h2>${mfa ? 'Extra sign-in check' : 'Sign in'}</h2>
@@ -373,11 +373,14 @@ function enterApp(user, me = null) {
   renderViewingBanner(me && me.viewingAs);
   // Change the hash (which triggers route via hashchange) or route directly -
   // never both, or views render twice and race each other.
+  // Spec: the Executive Overview is the authenticated landing page; every
+  // other section stays one click away in the grouped sidebar.
   if (!location.hash || location.hash === '#/login' || location.hash === '#/forgot') {
-    location.hash = '#/cases';
+    location.hash = '#/home';
   } else {
     route();
   }
+  refreshNotifications();
 }
 
 function renderViewingBanner(v) {
@@ -399,12 +402,106 @@ function roleLabel(r) {
 async function logout() {
   try { await api('/api/auth/logout', { method: 'POST' }); } catch (e) { /* ignore */ }
   state.user = null;
-  showLogin('You have been signed out.');
+  // Spec: after logout, return to the public homepage — never leave the
+  // visitor parked inside authenticated chrome.
+  if (location.hash !== '#/') location.hash = '#/';
+  showWelcome();
+}
+
+/* ---------------- sidebar groups, collapse, notifications ------------- */
+function wireNavGroups() {
+  $('#sidebar-collapse').onclick = toggleNavCollapsed;
+  document.querySelectorAll('[data-group-toggle]').forEach((b) => {
+    b.onclick = () => {
+      const g = b.closest('.nav-group');
+      const expanded = b.getAttribute('aria-expanded') === 'true';
+      b.setAttribute('aria-expanded', String(!expanded));
+      if (g) g.classList.toggle('collapsed', expanded);
+      saveNavGroups();
+    };
+  });
+  try {
+    const saved = JSON.parse(localStorage.getItem('dl-groups') || '{}');
+    Object.keys(saved).forEach((key) => {
+      if (saved[key]) return;
+      const g = document.querySelector(`.nav-group[data-group="${key}"]`);
+      const t = g && g.querySelector('[data-group-toggle]');
+      if (g && t) { g.classList.add('collapsed'); t.setAttribute('aria-expanded', 'false'); }
+    });
+  } catch (e) { /* private mode */ }
+}
+
+function saveNavGroups() {
+  try {
+    const snap = {};
+    document.querySelectorAll('.nav-group[data-group]').forEach((g) => {
+      const t = g.querySelector('[data-group-toggle]');
+      snap[g.dataset.group] = !t || t.getAttribute('aria-expanded') === 'true';
+    });
+    localStorage.setItem('dl-groups', JSON.stringify(snap));
+  } catch (e) { /* private mode */ }
+}
+
+function toggleNavCollapsed() {
+  const on = $('#app-root').classList.toggle('nav-collapsed');
+  const btn = $('#sidebar-collapse');
+  btn.textContent = on ? '»' : '«';
+  btn.setAttribute('aria-label', on ? 'Expand sidebar' : 'Collapse sidebar');
+  btn.title = on ? 'Expand sidebar' : 'Collapse sidebar';
+  try { localStorage.setItem('dl-nav-collapsed', on ? '1' : '0'); } catch (e) { /* private mode */ }
+}
+
+/* Notifications = the server's active alerts (GET /api/alerts). The bell
+ * shows the count; each entry links to the record that explains it. */
+async function refreshNotifications() {
+  try {
+    const a = await api('/api/alerts');
+    state.alerts = (a && a.active) || [];
+  } catch (e) { state.alerts = []; }
+  const c = $('#notif-count');
+  if (!c) return;
+  const n = state.alerts.length;
+  c.hidden = n === 0;
+  c.textContent = String(n);
+  $('#notif-btn').setAttribute('aria-label',
+    n ? `Notifications: ${n} active alert${n === 1 ? '' : 's'}` : 'Notifications: none active');
+}
+
+function wireNotifications() {
+  $('#notif-btn').onclick = (e) => {
+    e.stopPropagation();
+    const m = $('#notif-menu');
+    const willOpen = m.hidden;
+    if (willOpen) renderNotifMenu();
+    m.hidden = !willOpen;
+    $('#notif-btn').setAttribute('aria-expanded', String(!m.hidden));
+  };
+  document.addEventListener('click', () => {
+    const m = $('#notif-menu');
+    if (m && !m.hidden) {
+      m.hidden = true;
+      $('#notif-btn').setAttribute('aria-expanded', 'false');
+    }
+  });
+}
+
+function renderNotifMenu() {
+  const items = state.alerts || [];
+  const sevBadge = (s) => (s === 'high' ? 'badge-bad' : s === 'medium' ? 'badge-warn' : 'badge-info');
+  $('#notif-menu').innerHTML = items.length
+    ? items.slice(0, 6).map((a) => `
+        <a role="menuitem" href="${esc(a.href || '#/alerts')}" class="notif-item">
+          <span class="notif-item-top"><strong>${esc(a.label)}</strong>
+            <span class="badge ${sevBadge(a.severity)}">${esc(a.severity)}</span></span>
+          <small>${esc(a.display || a.detail || '')}</small>
+        </a>`).join('') + `<a role="menuitem" href="#/alerts" class="notif-all">View all alerts →</a>`
+    : `<div class="notif-empty">No active alerts right now — rules are evaluated on every view.</div>
+       <a role="menuitem" href="#/alerts">Open alerts page</a>`;
 }
 
 /* ---------------- router ---------------- */
 const routes = [
-  [/^#\/login$/, () => showLogin()],
+  [/^#\/login$/, () => (state.user ? (location.hash = '#/home') : showLogin())],
   [/^#\/forgot$/, () => showForgot()],
   [/^#\/reset\?token=(.+)$/, (m) => showReset(m[1])],
   [/^#\/home$/, viewHome],
@@ -756,14 +853,73 @@ const ICONS = { upload: '⬆', alert: '⚠', rocket: '🚀', shield: '🛡', inf
 function renderHome(data) {
   const v = $('#view');
   const needsSetup = !data.quick;
-  v.innerHTML = `
-    <div class="spread">
-      <div>
-        <h1>What needs my attention today</h1>
-        <p class="page-sub">Good ${greeting()}, ${esc((state.user.name || '').split(' ')[0])}. Everything here is computed from your data.</p>
+  const k = data.kpis || {};
+  const fname = esc((state.user.name || '').split(' ')[0]);
+  const today = new Date();
+  const dateStr = today.toLocaleDateString('en-NG', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' });
+  const primaryAction = data.canCreateCase
+    ? `<a class="btn btn-primary" href="#/cases/new">+ New case</a>`
+    : `<a class="btn btn-primary" href="#/dashboards/executive">Open executive dashboard</a>`;
+
+  // Executive KPI band: six linked cards, every figure computed server-side
+  // over exactly the rows this role can see (spec: no decorative metrics).
+  const kpiDefs = [
+    { label: 'Active cases', value: String(k.activeCases || 0),
+      hint: `${k.totalCases || 0} case${k.totalCases === 1 ? '' : 's'} in your view`,
+      href: '#/cases', tone: '' },
+    { label: 'Outstanding findings', value: String(k.openFindings || 0),
+      hint: k.criticalFindings ? `${k.criticalFindings} critical/high — review first`
+        : (k.newFindingsWeek ? `${k.newFindingsWeek} new this week` : 'open findings, none critical/high'),
+      href: '#/findings', tone: k.criticalFindings ? 'bad' : '' },
+    { label: 'Pending actions', value: String(k.pendingActions || 0),
+      hint: k.pendingActions ? 'awaiting approval — nothing runs without it' : 'nothing awaiting approval',
+      href: '#/actions', tone: k.pendingActions ? 'warn' : 'good' },
+    { label: 'Active alerts', value: String(k.activeAlerts || 0),
+      hint: k.highAlerts ? `${k.highAlerts} high severity` : 'threshold rules, evaluated server-side',
+      href: '#/alerts', tone: k.activeAlerts ? 'warn' : '' },
+    { label: 'Financial exposure', value: money(k.exposure || 0),
+      hint: k.exposureCount ? `${k.exposureCount} open findings — identified, not recovered` : 'identified by rules — not yet recovered',
+      href: '#/findings', tone: k.exposure > 0 ? 'bad' : 'good' },
+    { label: 'Data health', value: k.health == null ? 'n/a' : `${k.health} / 100`,
+      hint: k.health == null ? 'import data to score quality' : (k.healthFlagged ? `${k.healthFlagged} flagged rows excluded` : 'no flagged rows'),
+      href: '#/dashboards/data-health', tone: k.health == null ? '' : (k.health >= 80 ? 'good' : 'warn') },
+  ];
+  const kpiBand = data.kpis ? `
+    <div class="section">
+      <div class="spread" style="margin-bottom:10px">
+        <h2 style="margin:0">Executive KPIs</h2>
+        <span class="badge badge-neutral">server-computed · your role's view</span>
       </div>
-      <a class="btn btn-primary no-print" href="#/dashboards/executive">Open dashboards →</a>
+      <div class="kpis home-kpis">
+        ${kpiDefs.map((d) => `
+          <a class="kpi ${d.tone}" href="${d.href}" title="Open ${esc(d.label)}">
+            <div class="kpi-label">${esc(d.label)}</div>
+            <div class="kpi-value">${esc(d.value)}</div>
+            <div class="kpi-hint">${esc(d.hint)}</div>
+          </a>`).join('')}
+      </div>
+    </div>` : '';
+
+  v.innerHTML = `
+    <div class="home-head">
+      <div class="home-head-text">
+        <p class="home-kicker">Executive overview · <time datetime="${today.toISOString()}">${esc(dateStr)}</time></p>
+        <h1>Good ${greeting()}, ${fname}.</h1>
+        <p class="page-sub">What needs your attention across the organisation — every figure computed from your data, nothing guessed.</p>
+      </div>
+      <div class="home-head-actions">
+        <label class="home-period-label" for="home-period">Reporting period
+          <select id="home-period" class="home-select">
+            <option value="7">Last 7 days</option>
+            <option value="30" selected>Last 30 days</option>
+            <option value="90">Last 90 days</option>
+          </select>
+        </label>
+        ${primaryAction}
+      </div>
     </div>
+
+    ${kpiBand}
 
     ${data.money ? `
     <div class="section">
@@ -771,18 +927,18 @@ function renderHome(data) {
         <h2 style="margin:0">Case money — three numbers, kept separate</h2>
         <span class="badge badge-neutral">cases you can see</span>
       </div>
-      <div class="kpis">
-        <div class="kpi bad">
+      <div class="money-row">
+        <div class="money-cell bad">
           <div class="kpi-label">Identified</div>
           <div class="kpi-value">${money(data.money.identified)}</div>
           <div class="kpi-hint">money we may be losing across your cases — not yet recovered</div>
         </div>
-        <div class="kpi warn">
+        <div class="money-cell warn">
           <div class="kpi-label">Approved</div>
           <div class="kpi-value">${money(data.money.approved)}</div>
           <div class="kpi-hint">approved to pursue in the workflow — agreed, still not cash</div>
         </div>
-        <div class="kpi good">
+        <div class="money-cell good">
           <div class="kpi-label">Received</div>
           <div class="kpi-value">${money(data.money.received)}</div>
           <div class="kpi-hint">cash actually recorded back — kept separate on purpose</div>
@@ -795,30 +951,22 @@ function renderHome(data) {
       <p>You are not on any case teams yet — an Admin can add you, and case money will appear here once you are on a team.</p></div>
     </div></div>` : '')}
 
-    ${data.quick ? `
-      <div class="section">
-        <div class="kpis">
-          ${data.quick.map(k => `
-            <div class="kpi ${k.tone || ''}">
-              <div class="kpi-label">${esc(k.label)}</div>
-              <div class="kpi-value">${esc(k.value)}</div>
-              ${k.hint ? `<div class="kpi-hint">${esc(k.hint)}</div>` : ''}
-            </div>`).join('')}
-        </div>
-      </div>` : `
-      <div class="section">${setupWizardHtml()}</div>`}
+    ${data.quick ? '' : `<div class="section">${setupWizardHtml()}</div>`}
 
     <div class="section">
       <div class="spread" style="margin-bottom:10px">
-        <h2 style="margin:0">Attention</h2>
-        <span class="badge badge-neutral">${data.items.length} item${data.items.length === 1 ? '' : 's'}</span>
+        <h2 style="margin:0">Decision intelligence</h2>
+        <span class="badge badge-neutral">${data.items.length} item${data.items.length === 1 ? '' : 's'} · most important first</span>
       </div>
       <div class="attention-list">
-        ${data.items.length ? data.items.map(i => `
+        ${data.items.length ? data.items.map((i) => `
           <div class="attention ${i.severity}">
             <div class="attention-icon" aria-hidden="true">${ICONS[i.icon] || '•'}</div>
             <div class="attention-body">
-              <strong>${esc(i.title)}</strong>
+              <div class="attention-top">
+                <strong>${esc(i.title)}</strong>
+                <span class="badge ${sevChip(i.severity)}">${esc(i.severity)}</span>
+              </div>
               <p>${esc(i.body)}</p>
             </div>
             ${i.cta ? `<a class="btn btn-sm" href="${esc(i.cta.href)}">${esc(i.cta.label)}</a>` : ''}
@@ -827,6 +975,59 @@ function renderHome(data) {
             <div class="attention-body"><strong>Nothing needs you right now</strong>
             <p>New data issues, security nudges and pending items will appear here.</p></div></div>`}
       </div>
+    </div>
+
+    <div class="section">
+      <div class="spread" style="margin-bottom:10px">
+        <h2 style="margin:0">Performance &amp; analytics</h2>
+        <span class="badge badge-neutral" id="home-period-note">Rolling 30 days</span>
+      </div>
+      <div class="grid grid-2">
+        <div class="chart-card">
+          <h3>Findings by severity</h3>
+          <p class="small muted" style="margin-top:-4px">First detected in the selected period · every row links to Findings</p>
+          <div class="hbars" id="home-sev-bars"><div class="skeleton" style="height:120px"></div></div>
+        </div>
+        <div class="chart-card">
+          <h3>Cases by stage</h3>
+          <p class="small muted" style="margin-top:-4px">Where the pipeline stands today · click Cases in the sidebar to act</p>
+          <div class="hbars" id="home-stage-bars">${
+            (data.caseStages && data.caseStages.some((s) => s.n > 0))
+              ? hbarRows(data.caseStages.filter((s) => s.n > 0).map((s) => ({ label: s.stage, n: s.n, tone: '' })), 'stage')
+              : `<div class="chart-empty">No cases yet — create one to see the pipeline here.</div>`
+          }</div>
+        </div>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="spread" style="margin-bottom:10px">
+        <h2 style="margin:0">Priority actions</h2>
+        <a class="btn btn-sm" href="#/actions">Open action queue →</a>
+      </div>
+      <div id="home-priority"><div class="skeleton" style="height:110px"></div></div>
+    </div>
+
+    <div class="section">
+      <div class="spread" style="margin-bottom:10px">
+        <h2 style="margin:0">Quick actions</h2>
+      </div>
+      <div class="quick-actions">
+        ${data.canCreateCase ? `<a class="btn" href="#/cases/new"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 5v14M5 12h14"/></svg>New case</a>` : ''}
+        ${['admin', 'analyst'].includes(state.user.role) ? `<a class="btn" href="#/data"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M12 16V4M6 10l6-6 6 6"/><path d="M4 20h16"/></svg>Upload data</a>` : ''}
+        <a class="btn" href="#/findings"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>Review findings</a>
+        <a class="btn" href="#/reports"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/></svg>Generate report</a>
+        <a class="btn" href="#/ask"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M21 15a2 2 0 0 1-2 2H7l-4 4V5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2z"/></svg>Ask P4</a>
+        <a class="btn" href="#/forecast"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" aria-hidden="true"><path d="M3 17l6-6 4 4 8-8"/><path d="M14 7h7v7"/></svg>View forecast</a>
+      </div>
+    </div>
+
+    <div class="section">
+      <div class="spread" style="margin-bottom:10px">
+        <h2 style="margin:0">Recent activity</h2>
+        <span class="badge badge-neutral">Decision Ledger · hash-chained</span>
+      </div>
+      <div class="card" id="home-activity"><div class="skeleton" style="height:110px"></div></div>
     </div>
 
     <div class="section">
@@ -850,7 +1051,7 @@ function renderHome(data) {
         </div>`}
       ${data.recentCases && data.recentCases.length ? `
         <div class="attention-list">
-          ${data.recentCases.map(c => `
+          ${data.recentCases.map((c) => `
             <div class="attention info">
               <div class="attention-icon" aria-hidden="true">📁</div>
               <div class="attention-body">
@@ -860,13 +1061,159 @@ function renderHome(data) {
               <a class="btn btn-sm" href="#/cases/${c.id}">Open</a>
             </div>`).join('')}
         </div>` : `<p class="small muted">No cases yet.${data.canCreateCase ? ' Create the first one to see money here.' : ''}</p>`}
-    </div>
-
-    <div class="card small muted">
-      <strong>Phase status:</strong> ${esc(data.phaseNote)}
     </div>`;
 
+  wireHome(data);
   if (needsSetup) wireSetupWizard();
+}
+
+/* ---- Overview helpers: period-scoped analytics, action queue, activity --- */
+function sevChip(s) {
+  return s === 'high' ? 'badge-bad' : s === 'medium' ? 'badge-warn'
+    : s === 'low' ? 'badge-info' : 'badge-neutral';
+}
+
+function hbarRows(rows) {
+  const max = Math.max(...rows.map((r) => r.n), 1);
+  return rows.map((r) => `
+    <div class="hbar-row" title="${esc(r.label)}: ${r.n}">
+      <span class="hbar-label">${esc(r.label)}</span>
+      <span class="hbar-track"><i class="hbar ${r.tone || ''}" style="width:${r.n ? Math.max(4, Math.round((r.n / max) * 100)) : 0}%"></i></span>
+      <span class="hbar-val">${r.n}</span>
+    </div>`).join('');
+}
+
+function homeEmpty(title, body) {
+  return `<div class="attention info"><div class="attention-icon" aria-hidden="true">ℹ</div>
+    <div class="attention-body"><strong>${esc(title)}</strong><p>${esc(body)}</p></div></div>`;
+}
+
+function wireHome(data) {
+  const seq = viewSeq;
+  const sel = $('#home-period');
+  const daysOf = () => Number(sel && sel.value) || 30;
+  const refresh = () => {
+    const days = daysOf();
+    const since = new Date(Date.now() - days * 86400000);
+    const note = $('#home-period-note');
+    if (note) note.textContent = `Rolling ${days} days · since ${fmtDate(since.toISOString())}`;
+    loadHomeAnalytics(seq, days);
+    loadHomeActivity(seq, days);
+  };
+  if (sel) sel.onchange = refresh;
+  refresh();
+  loadHomePriority(seq);
+}
+
+async function loadHomeAnalytics(seq, days) {
+  const host = $('#home-sev-bars');
+  if (!host) return;
+  try {
+    const from = new Date(Date.now() - days * 86400000).toISOString();
+    const f = await api(`/api/findings?from=${encodeURIComponent(from)}&pageSize=100`);
+    if (seq !== viewSeq) return;
+    const counts = { critical: 0, high: 0, medium: 0, low: 0 };
+    (f.items || []).forEach((x) => { if (counts[x.severity] !== undefined) counts[x.severity] += 1; });
+    const rows = [
+      { label: 'Critical', n: counts.critical, tone: 'bad' },
+      { label: 'High', n: counts.high, tone: 'bad' },
+      { label: 'Medium', n: counts.medium, tone: 'warn' },
+      { label: 'Low', n: counts.low, tone: 'ok' },
+    ];
+    const total = counts.critical + counts.high + counts.medium + counts.low;
+    const cap = f.total > 100 ? ` (first 100 of ${f.total})` : '';
+    host.innerHTML = total
+      ? hbarRows(rows) + `<p class="small muted" style="margin:8px 0 0">${total} finding(s) first detected in this period${cap} · <a href="#/findings">open Findings</a></p>`
+      : `<div class="chart-empty">No findings first detected in this period. <a href="#/findings">Open Findings</a> for the full list.</div>`;
+  } catch (e) {
+    if (seq !== viewSeq) return;
+    host.innerHTML = `<div class="chart-empty">Findings breakdown unavailable right now.</div>`;
+  }
+}
+
+async function loadHomePriority(seq) {
+  const host = $('#home-priority');
+  if (!host) return;
+  try {
+    const a = await api('/api/actions?status=live&pageSize=6');
+    if (seq !== viewSeq) return;
+    const items = (a.items || []).slice(0, 6);
+    if (!items.length) {
+      host.innerHTML = homeEmpty('No live actions',
+        'Proposals and in-flight work appear here with owners, deadlines and expected value.');
+      return;
+    }
+    const today = new Date().toISOString().slice(0, 10);
+    const statusLabel = { proposed: 'Awaiting approval', approved: 'Approved', in_progress: 'In progress' };
+    const statusTone = { proposed: 'badge-warn', approved: 'badge-info', in_progress: 'badge-info' };
+    host.innerHTML = `<div class="attention-list">${items.map((x) => {
+      const overdue = x.due_date && x.due_date < today
+        && ['proposed', 'approved', 'in_progress'].includes(x.status);
+      const bits = [`<span class="badge ${statusTone[x.status] || 'badge-neutral'}">${esc(statusLabel[x.status] || x.status)}</span>`];
+      if (overdue) bits.push(`<span class="badge badge-bad">Overdue · due ${esc(fmtDate(x.due_date))}</span>`);
+      else if (x.due_date) bits.push(`<span class="small muted">due ${esc(fmtDate(x.due_date))}</span>`);
+      if (x.expected_value != null) bits.push(`<span class="small muted">expected ${esc(money(x.expected_value, x.currency))}</span>`);
+      return `
+        <div class="attention ${overdue ? 'high' : 'info'}">
+          <div class="attention-icon" aria-hidden="true">✓</div>
+          <div class="attention-body">
+            <div class="attention-top"><strong>${esc(x.title)}</strong></div>
+            <p class="action-bits">${bits.join(' ')}</p>
+          </div>
+          <a class="btn btn-sm" href="#/actions/${x.id}">Open</a>
+        </div>`;
+    }).join('')}</div>`;
+  } catch (e) {
+    if (seq !== viewSeq) return;
+    host.innerHTML = homeEmpty('Priority actions unavailable', e.message);
+  }
+}
+
+async function loadHomeActivity(seq, days) {
+  const host = $('#home-activity');
+  if (!host) return;
+  const cutoff = Date.now() - days * 86400000;
+  const linkFor = (x) => {
+    if (x.entity_type === 'case' && x.entity_id) return `#/cases/${x.entity_id}`;
+    if (x.entity_type === 'finding' && x.entity_id) return `#/findings/${x.entity_id}`;
+    if ((x.entity_type === 'action' || x.entity_type === 'case_action') && x.entity_id) return `#/actions/${x.entity_id}`;
+    return null;
+  };
+  try {
+    const l = await api('/api/ledger?pageSize=30');
+    if (seq !== viewSeq) return;
+    const items = (l.items || []).filter((x) => new Date(x.ts).getTime() >= cutoff).slice(0, 7);
+    host.innerHTML = items.length ? `<ul class="activity-list">${items.map((x) => {
+      const href = linkFor(x);
+      return `<li class="activity-item">
+        <time datetime="${esc(x.ts)}">${esc(fmtDateTime(x.ts))}</time>
+        <div class="activity-body"><strong>${esc(x.actor_label || 'System')}</strong> — ${esc(x.summary || x.decision || '')}
+        ${href ? ` · <a href="${href}">open record</a>` : ''}</div>
+      </li>`;
+    }).join('')}</ul>`
+      : homeEmpty(`No ledger activity in the last ${days} days`,
+        'Money-relevant decisions appear here the moment they are recorded.');
+  } catch (e) {
+    // Department roles don't receive the company-wide ledger — fall back to
+    // what they can see (their findings) with an honest label.
+    try {
+      const f = await api('/api/findings?pageSize=6');
+      if (seq !== viewSeq) return;
+      const items = (f.items || [])
+        .filter((x) => x.firstDetectedAt && new Date(x.firstDetectedAt).getTime() >= cutoff)
+        .slice(0, 6);
+      host.innerHTML = items.length ? `<ul class="activity-list">${items.map((x) => `
+        <li class="activity-item">
+          <time datetime="${esc(x.firstDetectedAt)}">${esc(fmtDateTime(x.firstDetectedAt))}</time>
+          <div class="activity-body">New finding <strong>${esc(x.title)}</strong> (${esc(x.severity)}) · <a href="#/findings/${x.id}">open record</a></div>
+        </li>`).join('')}</ul>`
+        : homeEmpty(`No new findings in the last ${days} days`,
+          'Your activity view shows the detections and decisions your role can see.');
+    } catch (e2) {
+      if (seq !== viewSeq) return;
+      host.innerHTML = homeEmpty('Activity timeline unavailable', 'This view needs a case-team role.');
+    }
+  }
 }
 
 /* ---------------- guided setup wizard ---------------- */
@@ -1602,7 +1949,7 @@ function renderDashboard(name, opts, data, f) {
         <div class="card-title"><h2 style="margin:0">Trend by month</h2>
           <span class="small muted">in ${esc(base)} (converted at sample FX rates)</span></div>
         <div class="chart-legend">
-          <span><i style="background:#4f46e5"></i>Invoiced</span>
+          <span><i style="background:#0d7a5a"></i>Invoiced</span>
           <span><i style="background:#10b981"></i>Collected</span>
         </div>
         ${trendSvg(data.trend, base)}
@@ -1735,7 +2082,7 @@ function trendSvg(trend, base) {
     const cx = x(i);
     const hInv = ih - (y(t.invoiced) - padT);
     const hCol = ih - (y(t.collected) - padT);
-    bars += `<rect x="${cx - bw - 1}" y="${y(t.invoiced)}" width="${bw}" height="${Math.max(hInv, 0)}" fill="#4f46e5" rx="2"><title>${t.month}: invoiced ${money(t.invoiced, base)}</title></rect>`;
+    bars += `<rect x="${cx - bw - 1}" y="${y(t.invoiced)}" width="${bw}" height="${Math.max(hInv, 0)}" fill="#0d7a5a" rx="2"><title>${t.month}: invoiced ${money(t.invoiced, base)}</title></rect>`;
     bars += `<rect x="${cx + 1}" y="${y(t.collected)}" width="${bw}" height="${Math.max(hCol, 0)}" fill="#10b981" rx="2"><title>${t.month}: collected ${money(t.collected, base)}</title></rect>`;
     if (trend.length <= 16 || i % Math.ceil(trend.length / 12) === 0) {
       xlab += `<text x="${cx}" y="${H - 14}" text-anchor="middle" font-size="10" fill="#64748b">${t.month.slice(2)}</text>`;
@@ -3154,7 +3501,7 @@ function forecastSvg(history, forecast, currency) {
   let bars = '', xlab = '';
   history.forEach((h, i) => {
     const cx = x(i), hh = ih - (y(h.value) - padT);
-    bars += `<rect x="${cx - bw / 2}" y="${y(h.value)}" width="${bw}" height="${Math.max(hh, 0)}" fill="#4f46e5" rx="2"><title>${h.label}: actual ${money(h.value, currency)} (${h.n} payment${h.n === 1 ? '' : 's'})</title></rect>`;
+    bars += `<rect x="${cx - bw / 2}" y="${y(h.value)}" width="${bw}" height="${Math.max(hh, 0)}" fill="#0d7a5a" rx="2"><title>${h.label}: actual ${money(h.value, currency)} (${h.n} payment${h.n === 1 ? '' : 's'})</title></rect>`;
   });
   forecast.forEach((f, j) => {
     const i = history.length + j, cx = x(i);
@@ -3175,7 +3522,7 @@ function forecastSvg(history, forecast, currency) {
   return `<svg class="trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weekly actual collections versus forecast scenario">
     ${grid}${labels}${bars}${xlab}
     <text x="${padL}" y="10" font-size="10" fill="#64748b">${esc(currency)} per week</text>
-    <rect x="${W - 190}" y="4" width="10" height="10" fill="#4f46e5" rx="2"/><text x="${W - 176}" y="13" font-size="10" fill="#64748b">actual</text>
+    <rect x="${W - 190}" y="4" width="10" height="10" fill="#0d7a5a" rx="2"/><text x="${W - 176}" y="13" font-size="10" fill="#64748b">actual</text>
     <rect x="${W - 130}" y="4" width="10" height="10" fill="#f59e0b" rx="2"/><text x="${W - 116}" y="13" font-size="10" fill="#64748b">forecast (band = ±30%)</text>
   </svg>`;
 }
@@ -4173,7 +4520,7 @@ function openHelp() {
     </div>`, { wide: true });
 }
 function recentLabel(h) {
-  const known = { '#/cases': 'Cases', '#/home': 'Home', '#/findings': 'Findings', '#/actions': 'Actions',
+  const known = { '#/cases': 'Cases', '#/home': 'Overview', '#/findings': 'Findings', '#/actions': 'Actions',
     '#/reports': 'Reports', '#/settings': 'Settings', '#/profile': 'Profile & security',
     '#/screening': 'Company screening', '#/ask': 'Ask', '#/alerts': 'Alerts', '#/forecast': 'Forecast',
     '#/portfolio': 'Portfolio' };
@@ -4249,6 +4596,15 @@ function wireChrome() {
   });
   $('#more-logout').onclick = logout;
   $('#menu-switch-user').onclick = () => window.CasesUI && CasesUI.switchUser();
+  wireNavGroups();
+  wireNotifications();
+  try {
+    if (localStorage.getItem('dl-nav-collapsed') === '1') {
+      $('#app-root').classList.add('nav-collapsed');
+      $('#sidebar-collapse').textContent = '»';
+      $('#sidebar-collapse').setAttribute('aria-label', 'Expand sidebar');
+    }
+  } catch (e) { /* private mode */ }
   window.addEventListener('offline', () => { $('#offline-banner').hidden = false; });
   window.addEventListener('online', () => { $('#offline-banner').hidden = true; toast('Back online.', 'good'); });
   document.addEventListener('keydown', (e) => {
@@ -4320,6 +4676,15 @@ function wireWelcomeChrome(rerender) {
   };
   const lg = $('#w-lang');
   if (lg) lg.onchange = (e) => { window.__I18N.setLang(e.target.value); rerender(); };
+  document.querySelectorAll('[data-scroll]').forEach((a) => {
+    a.onclick = (e) => {
+      e.preventDefault();
+      const el = document.getElementById(a.getAttribute('data-scroll'));
+      if (el && typeof el.scrollIntoView === 'function') {
+        el.scrollIntoView({ behavior: 'smooth', block: 'start' });
+      }
+    };
+  });
 }
 
 function welcomeFooter() {
@@ -4392,9 +4757,14 @@ async function showWelcome() {
   <div class="welcome">
     <header class="welcome-head">
       <div class="brand">
-        <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
+        <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0d7a5a"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
         <span class="brand-name">${esc(T('app.name'))}</span>
       </div>
+      <nav class="welcome-nav" aria-label="Product">
+        <a href="#how" data-scroll="how">${esc(T('welcome.navProduct'))}</a>
+        <a href="#capabilities" data-scroll="capabilities">${esc(T('welcome.navSolutions'))}</a>
+        <a href="#trust" data-scroll="trust">${esc(T('welcome.navAbout'))}</a>
+      </nav>
       ${welcomeControls(false)}
     </header>
     <main class="welcome-main">
@@ -4432,6 +4802,20 @@ async function showWelcome() {
         </div>
       </section>
 
+      <section class="welcome-section" id="capabilities">
+        <h2>${esc(T('welcome.capTitle'))}</h2>
+        <div class="cap-grid">
+          <div class="cap-card">
+            <h3>${esc(T('welcome.cap1t'))}</h3><p>${esc(T('welcome.cap1d'))}</p></div>
+          <div class="cap-card">
+            <h3>${esc(T('welcome.cap2t'))}</h3><p>${esc(T('welcome.cap2d'))}</p></div>
+          <div class="cap-card">
+            <h3>${esc(T('welcome.cap3t'))}</h3><p>${esc(T('welcome.cap3d'))}</p></div>
+          <div class="cap-card">
+            <h3>${esc(T('welcome.cap4t'))}</h3><p>${esc(T('welcome.cap4d'))}</p></div>
+        </div>
+      </section>
+
       <section class="welcome-section">
         <h2>${esc(T('welcome.audience'))}</h2>
         <div class="welcome-audience">
@@ -4452,13 +4836,22 @@ async function showWelcome() {
         </div>
       </section>
 
-      <section class="welcome-trust">
+      <section class="welcome-trust" id="trust">
         <h2>${esc(T('welcome.trust'))}</h2>
         <ul>
           <li>🛡 ${esc(T('welcome.trust1'))}</li>
           <li>📜 ${esc(T('welcome.trust2'))}</li>
           <li>✅ ${esc(T('welcome.trust3'))}</li>
         </ul>
+      </section>
+
+      <section class="welcome-section welcome-close">
+        <h2>${esc(T('welcome.closeTitle'))}</h2>
+        <p class="welcome-sub">${esc(T('welcome.closeSub'))}</p>
+        <div class="welcome-cta" style="justify-content:center">
+          <a class="btn btn-gold btn-lg" href="#/invite">${esc(T('login.signup'))}</a>
+          <a class="btn btn-ghost-gold btn-lg" href="#/login">${esc(T('login.login'))}</a>
+        </div>
       </section>
     </main>
     ${welcomeFooter()}
@@ -4491,7 +4884,7 @@ async function showSamplePage() {
   <div class="welcome">
     <header class="welcome-head">
       <div class="brand">
-        <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
+        <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0d7a5a"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
         <span class="brand-name">${esc(T('app.name'))}</span>
       </div>
       ${welcomeControls(true)}
@@ -4718,7 +5111,7 @@ function buildReportHtml(o) {
     </div>
     <header class="report-head">
       <div class="report-brand">
-        <span class="brand-mark"><svg width="22" height="22" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
+        <span class="brand-mark"><svg width="22" height="22" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0d7a5a"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
         Decision Layer · Case Report
       </div>
       <span class="badge ${o.sample ? 'badge-sample' : 'badge-info'}">${o.sample ? 'SAMPLE — NOT VERIFIED FINDINGS' : 'INTERNAL'}</span>
@@ -4807,7 +5200,7 @@ async function showSampleDetail(id) {
   <div class="welcome">
     <header class="welcome-head">
       <div class="brand">
-        <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
+        <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0d7a5a"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
         <span class="brand-name">${esc(T('app.name'))}</span>
       </div>
       ${welcomeControls()}
@@ -4913,7 +5306,7 @@ async function showSampleReport(id) {
   <div class="welcome">
     <header class="welcome-head">
       <div class="brand">
-        <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#4f46e5"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
+        <span class="brand-mark"><svg width="24" height="24" viewBox="0 0 32 32"><rect width="32" height="32" rx="7" fill="#0d7a5a"/><path d="M8 21h4v3H8zm6-6h4v9h-4zm6-6h4v15h-4z" fill="#fff"/></svg></span>
         <span class="brand-name">${esc(T('app.name'))}</span>
       </div>
       ${welcomeControls()}

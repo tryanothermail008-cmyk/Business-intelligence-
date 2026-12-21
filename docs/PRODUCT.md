@@ -279,3 +279,49 @@ Glossary labels (exact) used throughout:
   approved ≠ received), SAMPLE views carry the "SAMPLE — NOT VERIFIED
   FINDINGS" watermark, every figure is computed by the server, and no fake
   claims are made (no invented emails, users or social proof).
+
+## 18. Enterprise redesign (Phase 9)
+
+- **Three clearly separated surfaces, one design system** (spec in
+  [`design-system.md`](../design-system.md)):
+  1. **Public website** (`#/`, sample pages, sample reports) — charcoal/gold
+     marketing surface with a minimal header (logo, Product, Solutions,
+     About, language, theme, Log in, Get Started), capabilities grid,
+     how-it-works, trust, closing CTA and footer. No app navigation.
+  2. **Authentication** (`#/login`, `#/forgot`, `#/reset?token=`, invite) —
+     split brand panel + form card, honest feedback, demo accounts, MFA.
+  3. **Authenticated application** — grouped collapsible sidebar + slim
+     header; navigation exists only after login.
+- **Journey**: public homepage → Log in / Get Started → auth →
+  **Executive Overview** (default landing) → logout → public homepage.
+  `#/login` while signed in redirects to the Overview; protected routes
+  401 to the session-ended login screen; role gates unchanged (hidden
+  client-side, enforced server-side).
+- **Navigation IA** (validated against real routes): Main (Overview,
+  Cases, Findings, Actions, Reports) · Intelligence (Ask P4, Forecasting,
+  Alerts) · Analytics (Executive/Finance/Operations/Departments/Data
+  Health dashboards + Portfolio) · Data management (Data & uploads,
+  Company Screening — admin/analyst) · Administration (Administration,
+  Settings) · account block at the foot (Profile & security, Switch test
+  user, Sign out). Disclosure state and icon-only collapse persist in
+  localStorage; phone keeps bottom-nav + More sheet.
+- **Overview homepage** (executive command centre): greeting + live date +
+  reporting-period selector + primary action → **Executive KPI band**
+  (6 linked cards: active cases, outstanding findings, pending actions,
+  active alerts, financial exposure, data health — all computed in
+  `GET /api/home`, role-scoped) → **Case money** trio (separate, labelled,
+  never merged) → **Decision intelligence** (severity-ranked attention) →
+  **Performance & analytics** (findings-by-severity re-scoped by the
+  period selector via `?from=`, case-stage distribution — every bar a real
+  count, every row links) → **Priority actions** (live queue from
+  `GET /api/actions` with status/due/expected value + overdue flags) →
+  **Quick actions** (real routes only) → **Recent activity** (Decision
+  Ledger, period-filtered; honest findings fallback for department roles).
+- **Notifications**: header bell counts `GET /api/alerts` active items and
+  links each to its record.
+- **Design tokens**: restrained deep-green accent (`#0d7a5a` light /
+  `#2ea07a` dark), charcoal-navy sidebar, status colours unchanged,
+  spacing/radius/shadow scale, one inline-SVG icon set, reusable KPI /
+  money-cell / bar / activity / empty-state components, print rules.
+- **Honesty**: no client-side arithmetic, no decorative metrics, empty
+  states instead of invented numbers, SAMPLE labelling untouched.

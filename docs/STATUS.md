@@ -29,8 +29,9 @@ proves it. Test scores are from the last full run (see [TESTING.md](TESTING.md))
 | **Phase 7 Step A** | `232ebe2` | Public welcome page (first screen), guest `#/sample`, i18n scaffold (en+fr), language + theme switches, 360 px rules |
 | **Phase 7 Step B** | `5637506` | Home completion: role-safe case-money trio, waiting-on-me, recent cases, + New case |
 | **Phase 7 Step C** | `46f4ba4` | Invite sign-up (7-day single-use SHA-256 tokens, admin UI, honest no-SMTP copy) + embedded leaked-password check |
+| **Phase 9** | `aee1e90`…`823534a` | Enterprise redesign: design-system.md + Overview KPI API, grouped collapsible shell, executive Overview homepage, public-site polish, 182-check suite |
 
-Production: https://decision-layer-green.vercel.app — promoted at `4d893b1`
+Production: https://decision-layer-green.vercel.app — promoted at `8344a98` (Phase 8); Phase 9 pending merge
 (Phase 6 code). Preview deployments are created automatically per push.
 
 ---
@@ -135,8 +136,33 @@ Production: https://decision-layer-green.vercel.app — promoted at `4d893b1`
   stage track, findings/actions tables, Print/PDF (`window.print()`) + CSV,
   print stylesheet; role-scoped data server-side for signed-in reports.
 
+### Phase 9 (enterprise redesign)
+- **Three separated surfaces, one design system** (`design-system.md`):
+  public marketing site (minimal header: Product/Solutions/About, log in,
+  Get Started), auth screens, and the authenticated app — navigation only
+  exists after login; logout returns to the public homepage.
+- **Grouped collapsible sidebar** with the full validated IA (Main /
+  Intelligence / Analytics / Data management / Administration), disclosure
+  toggles + icon-only collapse (persisted), consistent SVG icons,
+  Portfolio added, account block at the foot, duplicate topbar menu links
+  removed; slim header with global search + notifications bell (active
+  alerts, linked).
+- **Executive Overview homepage** (`#/home`, post-login landing): greeting
+  + live date + reporting-period selector + primary action; 6 linked KPIs
+  from `GET /api/home` (server-computed, role-scoped); case-money trio
+  kept separate and labelled; severity-ranked decision intelligence;
+  period-scoped findings-by-severity + case-stage charts (real counts,
+  linked); priority-action queue from `/api/actions` (status/due/expected,
+  overdue flags); quick actions (real routes only); Decision-Ledger
+  activity timeline filtered by period (findings fallback for department
+  roles).
+- **Visual language**: restrained deep-green accent, charcoal-navy
+  sidebar, token scale (radius/spacing/shadows), reusable components
+  (KPI link cards, money cells, bars, activity, empty states), print and
+  760/420 responsive rules. Public site keeps charcoal + gold.
+
 ### Test evidence (last full run)
-- ui-smoke **167/167** (22 groups incl. welcome/detail/report/no-chrome checks)
+- ui-smoke **182/182** (23 groups incl. grouped-IA/Overview/public-header checks)
 - scenario-tests **100/100** (A–E, incl. 40 case-layer checks)
 - verify-security **70/70**
 - restore-test **PASSED** (audit + ledger chains verified on restored copy)

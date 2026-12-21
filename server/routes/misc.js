@@ -11,7 +11,7 @@ const { requireAuth } = require('../rbac');
 const { dataHealth, aggregate, parseFilters, fmtMoney } = require('../metrics');
 const { getFindingsSummary } = require('../detect');
 const { evaluateAll } = require('../alerts');
-const { visibleCaseIds, caseStats, computeWaiting, caseRoleFor } = require('../cases');
+const { visibleCaseIds, caseStats, computeWaiting, caseRoleFor, STAGES } = require('../cases');
 
 const router = express.Router();
 router.use(requireAuth);
@@ -193,10 +193,11 @@ router.get('/home', (req, res) => {
   let money = null;
   let waitingCases = 0;
   let recentCases = [];
+  let cRows = null;
   const canCreateCase = ['admin', 'analyst'].includes(req.user.role);
   if (cIds.length) {
     const ph2 = cIds.map(() => '?').join(',');
-    const cRows = db.prepare(
+    cRows = db.prepare(
       `SELECT * FROM cases WHERE id IN (${ph2}) ORDER BY updated_at DESC`
     ).all(...cIds);
     const tot = { identified: 0, approved: 0, received: 0 };
@@ -229,12 +230,56 @@ router.get('/home', (req, res) => {
     quick = keep.map((l) => base.find((k) => k.label === l)).filter(Boolean);
   }
 
+  // Executive KPI band + chart inputs for the Overview page. Everything is
+  // computed here, server-side, over exactly the rows this user can see.
+  // fsum shape: byStatus is a {new,dismissed,resolved} map, identified is a
+  // rounded number, bySeverity is a {sev:{n,v}} map (see detect.js).
+  const openFindingsN = fsum ? (fsum.byStatus.new || 0) : 0;
+  const highAlerts = alertEv
+    ? alertEv.active.filter((a) => a.severity === 'high').length : 0;
+  const stageCounts = {};
+  if (cRows) {
+    for (const st of STAGES) stageCounts[st] = 0;
+    for (const c of cRows) stageCounts[c.stage] = (stageCounts[c.stage] || 0) + 1;
+  }
+  const kpis = {
+    activeCases: cRows ? cRows.filter((c) => c.stage !== 'Closed').length : 0,
+    totalCases: cRows ? cRows.length : 0,
+    openFindings: openFindingsN,
+    criticalFindings: fsum ? fsum.criticalHigh : 0,
+    newFindingsWeek: fsum ? (fsum.newThisWeek || 0) : 0,
+    pendingActions: awaitingActions,
+    activeAlerts: alertEv ? alertEv.active.length : 0,
+    highAlerts,
+    exposure: fsum ? Math.round(fsum.identified || 0) : 0,
+    exposureCount: fsum ? (fsum.identifiedCount || 0) : 0,
+    health: health.insufficient ? null : health.score,
+    healthFlagged: health.insufficient ? null : health.flagged,
+    canCreateCase,
+  };
+  const caseStages = cRows
+    ? STAGES.map((s) => ({ stage: s, n: stageCounts[s] || 0 }))
+    : [];
+
   res.json({
     items: items.sort((a, b) => {
       const rank = { high: 0, medium: 1, low: 2, info: 3 };
       return rank[a.severity] - rank[b.severity];
     }),
     quick,
+    kpis,
+    caseStages,
+    findingsSummary: fsum ? {
+      bySeverity: fsum.bySeverity,
+      byStatus: fsum.byStatus,
+      criticalHigh: fsum.criticalHigh,
+      newWeek: fsum.newThisWeek || 0,
+      identified: Math.round(fsum.identified || 0),
+      identifiedCount: fsum.identifiedCount || 0,
+      lastRunAt: fsum.lastRun ? fsum.lastRun.finishedAt : null,
+      recovered: Math.round(fsum.recovered || 0),
+      completedCount: fsum.completedCount || 0,
+    } : null,
     phase: 4,
     phaseNote: 'All 4 phases are live: secure foundation, leakage detection, the decision layer (approvals + Decision Ledger + Stakeholder Report), and now Ask with row citations, cash-flow forecast with what-if scenarios, alerts, and scheduled digests.',
     activeAlerts: alertEv ? alertEv.active.length : 0,

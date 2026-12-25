@@ -63,6 +63,20 @@ async function list() {
   const tab = ['waiting', 'mine', 'all'].includes(params.get('tab')) ? params.get('tab') : 'waiting';
   const sort = ['updated', 'due', 'severity', 'money'].includes(params.get('sort')) ? params.get('sort') : 'updated';
   const q = params.get('q') || '';
+  const stage = params.get('stage') || '';
+  const sector = params.get('sector') || '';
+  const owner = params.get('owner') || '';
+  const waitingOnly = params.get('waiting') === '1';
+  const qs = (over = {}) => {
+    const p = new URLSearchParams({
+      tab, sort, q,
+      ...(stage ? { stage } : {}), ...(sector ? { sector } : {}),
+      ...(owner ? { owner } : {}), ...(waitingOnly ? { waiting: '1' } : {}),
+      ...over,
+    });
+    [...p.entries()].forEach(([k, v]) => { if (v === '' || v == null) p.delete(k); });
+    return p.toString();
+  };
 
   v.innerHTML = `
     <div class="spread">
@@ -81,9 +95,25 @@ async function list() {
       <button role="tab" data-tab="mine" aria-selected="${tab === 'mine'}">My cases</button>
       <button role="tab" data-tab="all" aria-selected="${tab === 'all'}">All I can see</button>
     </div>
-    <div class="row no-print" style="gap:10px;margin-bottom:12px;flex-wrap:wrap">
+    <div class="row no-print case-filters" style="gap:10px;margin-bottom:10px;flex-wrap:wrap">
       <input type="search" id="case-q" placeholder="Search cases…" value="${esc(q)}"
         aria-label="Search cases" style="flex:1;min-width:180px;max-width:320px">
+      <label class="small muted" for="case-stage">Stage</label>
+      <select id="case-stage" aria-label="Filter by stage">
+        <option value="">All stages</option>
+      </select>
+      <label class="small muted" for="case-sector">Sector</label>
+      <select id="case-sector" aria-label="Filter by sector">
+        <option value="">All sectors</option>
+      </select>
+      <label class="small muted" for="case-owner">Owner</label>
+      <select id="case-owner" aria-label="Filter by owner">
+        <option value="">Anyone</option>
+      </select>
+      <label class="issue-check small" style="display:flex;gap:7px;align-items:center;margin:0">
+        <input type="checkbox" id="case-waiting" ${waitingOnly ? 'checked' : ''}>
+        Waiting on me only
+      </label>
       <label class="small muted" for="case-sort">Sort</label>
       <select id="case-sort" aria-label="Sort cases">
         <option value="updated" ${sort === 'updated' ? 'selected' : ''}>Last update</option>
@@ -91,13 +121,15 @@ async function list() {
         <option value="severity" ${sort === 'severity' ? 'selected' : ''}>Severity</option>
         <option value="money" ${sort === 'money' ? 'selected' : ''}>Money we may be losing</option>
       </select>
+      <button class="btn btn-sm" id="case-clear" ${stage || sector || owner || waitingOnly || q ? '' : 'hidden'}>Clear filters</button>
     </div>
+    <div class="small muted no-print" id="case-filter-note" style="margin-bottom:10px"></div>
     <div class="case-list" id="case-list">
       <div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div>
     </div>`;
 
   try {
-    const data = await api(`/api/cases?tab=${tab}&sort=${sort}&q=${encodeURIComponent(q)}`);
+    const data = await api(`/api/cases?${qs()}`);
     if (seq !== window.__DL.getSeq()) return;
 
     const nb = document.querySelector('#new-case-btn');
@@ -138,8 +170,49 @@ async function list() {
       }, 350);
     };
     document.querySelector('#case-sort').onchange = (e) => {
-      location.hash = `#/cases?tab=${tab}&sort=${e.target.value}&q=${encodeURIComponent(q)}`;
+      location.hash = `#/cases?${qs({ sort: e.target.value })}`;
     };
+    // Filter dropdowns: values come from the server (only what you can see).
+    const f = data.filters || { stages: [], sectors: [], owners: [] };
+    const fill = (sel, options, current) => {
+      const el = document.querySelector(sel);
+      if (!el) return;
+      const first = el.querySelector('option');
+      el.innerHTML = (first ? first.outerHTML : '') + options.map(o =>
+        `<option value="${esc(o.value)}" ${o.value === current ? 'selected' : ''}>${esc(o.label)}</option>`).join('');
+      el.onchange = () => { location.hash = `#/cases?${qs({ [el.dataset.key]: el.value })}`; };
+    };
+    const stageEl = document.querySelector('#case-stage');
+    if (stageEl) stageEl.dataset.key = 'stage';
+    const sectorEl = document.querySelector('#case-sector');
+    if (sectorEl) sectorEl.dataset.key = 'sector';
+    const ownerEl = document.querySelector('#case-owner');
+    if (ownerEl) ownerEl.dataset.key = 'owner';
+    fill('#case-stage', (f.stages || []).map(v => ({ value: v, label: v })), stage);
+    fill('#case-sector', (f.sectors || []).map(v => ({ value: v, label: v })), sector);
+    fill('#case-owner',
+      [{ value: 'me', label: 'Me' }, ...(f.owners || []).map(o => ({ value: String(o.id), label: o.name }))],
+      owner);
+    const wEl = document.querySelector('#case-waiting');
+    if (wEl) {
+      wEl.onchange = () => {
+        location.hash = `#/cases?${qs({ waiting: wEl.checked ? '1' : '' })}`;
+      };
+    }
+    const clearEl = document.querySelector('#case-clear');
+    if (clearEl) clearEl.onclick = () => { location.hash = '#/cases?tab=all'; };
+    const noteEl = document.querySelector('#case-filter-note');
+    if (noteEl) {
+      const bits = [];
+      if (q) bits.push(`search “${esc(q)}”`);
+      if (stage) bits.push(`stage ${esc(stage)}`);
+      if (sector) bits.push(`sector ${esc(sector)}`);
+      if (owner) bits.push(`owner ${esc(owner === 'me' ? 'me' : ((f.owners || []).find(o => String(o.id) === owner) || {}).name || owner)}`);
+      if (waitingOnly) bits.push('waiting on me');
+      noteEl.innerHTML = bits.length
+        ? `${bits.length} filter${bits.length === 1 ? '' : 's'} on: ${bits.join(' · ')} — showing ${(data.cases || []).length} of ${data.counts ? data.counts.all : 0} cases you can see.`
+        : '';
+    }
 
     const wrap = document.querySelector('#case-list');
     const rows = data.cases || [];
@@ -166,8 +239,18 @@ async function list() {
           <span class="badge badge-info">${esc(c.myRolePlain || '—')}</span>
           <span class="badge badge-neutral">Stage: ${esc(c.stage)}</span>
           <span class="badge ${SEV_BADGE[c.severity] || 'badge-neutral'}">${SEV_WORD[c.severity] || esc(c.severity)}</span>
+          ${c.sector ? `<span class="badge badge-neutral">${esc(c.sector)}</span>` : ''}
+          <span>Owner: ${c.owner ? esc(c.owner.name) : '—'}</span>
+          <span title="${esc((c.people || []).map(p => `${p.name} (${p.caseRolePlain})`).join(', ') || 'Nobody yet')}">
+            ${num(c.peopleCount || 0)} ${(c.peopleCount || 0) === 1 ? 'person' : 'people'}${
+              (c.people || []).length ? ': ' + esc((c.people || []).slice(0, 3).map(p => p.name.split(' ')[0]).join(', '))
+                + ((c.people || []).length > 3 ? ` +${(c.people || []).length - 3}` : '') : ''}
+          </span>
           <span>Due ${c.dueDate ? esc(fmtDate(c.dueDate)) : '—'}</span>
-          <span>Updated ${esc(fmtDateTime(c.updatedAt))}</span>
+          <span title="${esc(c.lastActivity && c.lastActivity.by ? 'By ' + c.lastActivity.by : '')}">
+            Last activity: ${esc((c.lastActivity && c.lastActivity.label) || 'None yet')}
+            ${c.lastActivity && c.lastActivity.at ? '· ' + esc(fmtDateTime(c.lastActivity.at)) : ''}
+          </span>
           ${c.waiting.waiting ? `<span class="muted" title="${esc(c.waiting.reason)}">${esc(c.waiting.reason.slice(0, 70))}</span>` : ''}
         </div>
         <div class="case-money">
@@ -199,7 +282,7 @@ async function wizard() {
   const v = document.querySelector('#view');
   let step = 1;
   let draft = loadDraft();
-  if (!draft.name && !draft.summary) draft = { name: '', summary: '', dueDate: '', team: [], checks: true };
+  if (!draft.name && !draft.summary) draft = { name: '', summary: '', sector: '', ownerUserId: '', dueDate: '', team: [], checks: true };
   let teamOptions = [];
 
   const render = () => {
@@ -232,9 +315,24 @@ async function wizard() {
       <div class="field"><label for="w-summary">What is this about?</label>
         <textarea id="w-summary" rows="4" maxlength="600"
           placeholder="A few sentences in plain words. What happened, which figures matter, what we want to find out.">${esc(draft.summary || '')}</textarea></div>
+      <div class="field"><label for="w-sector">Sector (optional)</label>
+        <input id="w-sector" maxlength="60" list="w-sector-list"
+          placeholder="e.g. Technology services" value="${esc(draft.sector || '')}">
+        <datalist id="w-sector-list">
+          ${['Technology services', 'Vehicles and equipment', 'Power generation', 'Oil and gas', 'Banking',
+            'Insurance', 'Telecoms', 'FMCG', 'Construction', 'Logistics', 'Healthcare', 'Public sector']
+            .map(v => `<option value="${esc(v)}"></option>`).join('')}
+        </datalist>
+        <p class="small muted">The industry this case is about. Shown on the case list and used for filtering.</p></div>
       <div class="field"><label for="w-due">Due date (optional)</label>
         <input id="w-due" type="date" value="${esc(draft.dueDate || '')}"></div>`;
     if (step === 2) return `
+      <div class="field"><label for="w-owner">Case owner</label>
+        <select id="w-owner">
+          <option value="">Me (${esc(state.user.name)})</option>
+          ${teamOptions.map(u => `<option value="${u.id}" ${String(draft.ownerUserId) === String(u.id) ? 'selected' : ''}>${esc(u.name)} — ${esc(roleLabel(u.role))}</option>`).join('')}
+        </select>
+        <p class="small muted">The person answerable for this case. Defaults to you.</p></div>
       <p class="small" style="color:var(--ink-2)">Pick who works on this case. Each person gets a role <strong>on this case</strong> — it can differ from their normal role. You join automatically as ${esc(roleLabel(state.user.role))}.</p>
       <div id="w-team">${teamOptions.length ? teamOptions.map(u => {
         const picked = (draft.team || []).find(t => t.userId === u.id);
@@ -265,6 +363,8 @@ async function wizard() {
         <p class="small" style="color:var(--ink-2)">${esc(draft.summary || 'No description yet.')}</p>
         <div class="case-meta">
           <span class="badge badge-neutral">Stage: Draft</span>
+          ${draft.sector ? `<span class="badge badge-neutral">${esc(draft.sector)}</span>` : ''}
+          <span>Owner: ${esc((teamOptions.find(u => String(u.id) === String(draft.ownerUserId)) || {}).name || state.user.name)}</span>
           ${draft.dueDate ? `<span>Due ${esc(fmtDate(draft.dueDate))}</span>` : '<span>No due date</span>'}
           ${state.user.companyIsSample ? `<span class="badge badge-sample">${SAMPLE_TAG}</span>` : ''}
         </div>
@@ -288,7 +388,9 @@ async function wizard() {
       // create
       try {
         const r = await api('/api/cases', { method: 'POST', body: {
-          name: draft.name, summary: draft.summary, dueDate: draft.dueDate || null,
+          name: draft.name, summary: draft.summary, sector: draft.sector || null,
+          ownerUserId: draft.ownerUserId ? Number(draft.ownerUserId) : null,
+          dueDate: draft.dueDate || null,
           team: (draft.team || []).filter(t => t.caseRole).map(t => ({ userId: t.userId, caseRole: t.caseRole, unit: t.unit })),
         } });
         clearDraft();
@@ -303,8 +405,11 @@ async function wizard() {
     if (step === 1) {
       draft.name = g('#w-name') != null ? g('#w-name') : draft.name;
       draft.summary = g('#w-summary') != null ? g('#w-summary') : draft.summary;
+      draft.sector = g('#w-sector') != null ? g('#w-sector') : draft.sector;
       draft.dueDate = g('#w-due') != null ? g('#w-due') : draft.dueDate;
     } else if (step === 2) {
+      const ownerEl = document.querySelector('#w-owner');
+      if (ownerEl) draft.ownerUserId = ownerEl.value || '';
       const team = [];
       document.querySelectorAll('#w-team select[data-user]').forEach(sel => {
         const uid = Number(sel.dataset.userId || sel.getAttribute('data-user'));
@@ -334,6 +439,8 @@ async function wizard() {
     const n = document.querySelector('#w-name'); if (n) n.oninput = collect;
     const s = document.querySelector('#w-summary'); if (s) s.oninput = collect;
     const d = document.querySelector('#w-due'); if (d) d.onchange = collect;
+    const sec = document.querySelector('#w-sector'); if (sec) sec.oninput = collect;
+    const own = document.querySelector('#w-owner'); if (own) own.onchange = collect;
   };
 
   const loadTeam = async () => {

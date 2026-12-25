@@ -441,6 +441,7 @@ CREATE TABLE IF NOT EXISTS cases (
   kind TEXT NOT NULL DEFAULT 'sample' CHECK (kind IN ('sample','real')),
   sample_label TEXT,
   entity_code TEXT,
+  sector TEXT,
   stage TEXT NOT NULL DEFAULT 'Draft',
   severity TEXT NOT NULL DEFAULT 'medium' CHECK (severity IN ('critical','high','medium','low')),
   due_date TEXT,
@@ -543,6 +544,8 @@ CREATE INDEX IF NOT EXISTS idx_datasets_company ON datasets(company_id, status);
   addColumn('ALTER TABLE actions ADD COLUMN case_id INTEGER');
   addColumn('ALTER TABLE ledger ADD COLUMN case_id INTEGER');
   addColumn('ALTER TABLE sessions ADD COLUMN switched_from INTEGER');
+  // Step 2: sector on a case (free text, shown and filterable on the case list).
+  addColumn('ALTER TABLE cases ADD COLUMN sector TEXT');
   addColumn('ALTER TABLE case_comments ADD COLUMN updated_at TEXT');
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_findings_case ON findings(case_id)'); } catch (e) {}
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_actions_case ON actions(case_id)'); } catch (e) {}

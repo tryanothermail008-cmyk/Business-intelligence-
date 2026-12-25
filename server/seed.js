@@ -648,13 +648,13 @@ Transcorp Power,HY2026,operating_cash_flow,-5570000000,NGN,TheSun (H1-2026),no,c
   const entTp = findEntity('Transcorp Power%');
 
   const SAMPLE_LABEL = 'SAMPLE: based on public company reports, not verified findings';
-  const mkCase = (name, summary, entity, stage, severity, due, ownerEmail) => {
+  const mkCase = (name, summary, entity, stage, severity, due, ownerEmail, sector) => {
     const now = nowIso();
     const id = Number(db.prepare(`
-      INSERT INTO cases (company_id, name, summary, kind, sample_label, entity_code,
+      INSERT INTO cases (company_id, name, summary, kind, sample_label, entity_code, sector,
         stage, severity, due_date, owner_user_id, created_by, created_at, updated_at)
-      VALUES (?,?,?,'sample',?,?,?,?,?,?,?,?,?)
-    `).run(auroraId, name, summary, SAMPLE_LABEL, entity, stage, severity, due,
+      VALUES (?,?,?,'sample',?,?,?,?,?,?,?,?,?,?)
+    `).run(auroraId, name, summary, SAMPLE_LABEL, entity, sector, stage, severity, due,
       userIds[ownerEmail], userIds['admin@aurora-demo.com'], now, now).lastInsertRowid);
     audit({ companyId: auroraId, userId: userIds['admin@aurora-demo.com'], ip: null,
       action: 'case.created', entityType: 'case', entityId: id, detail: { name, seeded: true } });
@@ -689,7 +689,8 @@ Transcorp Power,HY2026,operating_cash_flow,-5570000000,NGN,TheSun (H1-2026),no,c
 
   const case1 = mkCase('Work done but not yet billed',
     'Technology services company: revenue grew 41% to ₦65.6bn, yet cash from operations swung from +₦5.805bn to −₦2.168bn and work done but not yet billed jumped from ₦1.6bn to ₦11.6bn. Dividend of ₦1.767bn proposed. Public annual-report figures — not a verified finding.',
-    entCwg, 'Action proposed', 'high', '2026-12-26', 'tunde@aurora-demo.com');
+    entCwg, 'Action proposed', 'high', '2026-12-26', 'tunde@aurora-demo.com',
+    'Technology services');
   addMember(case1, 'admin@aurora-demo.com', 'admin');
   addMember(case1, 'tunde@aurora-demo.com', 'analyst');
   addMember(case1, 'ngozi@aurora-demo.com', 'executive');
@@ -698,7 +699,8 @@ Transcorp Power,HY2026,operating_cash_flow,-5570000000,NGN,TheSun (H1-2026),no,c
 
   const case2 = mkCase('Customers owe more than a year of sales',
     'Vehicles and equipment company: revenue fell 38.4% to ₦8.36bn while money customers owe us jumped from ₦0.904bn to ₦11.49bn (about 500 days of sales). Borrowings up 115% to ₦12.017bn with zero finance costs reported, cash down 74% to ₦1.05bn. Data check: sources disagree on whether the figures are audited — ask for the NGX filing. Public reports — not a verified finding.',
-    entScoa, 'Findings', 'critical', '2027-01-09', 'bisi@aurora-demo.com');
+    entScoa, 'Findings', 'critical', '2027-01-09', 'bisi@aurora-demo.com',
+    'Vehicles and equipment');
   addMember(case2, 'admin@aurora-demo.com', 'admin');
   addMember(case2, 'bisi@aurora-demo.com', 'analyst');
   addMember(case2, 'yusuf@aurora-demo.com', 'executive');
@@ -708,7 +710,8 @@ Transcorp Power,HY2026,operating_cash_flow,-5570000000,NGN,TheSun (H1-2026),no,c
 
   const case3 = mkCase('One large customer pays slowly',
     'Power generation company: money customers owe us rose from ₦298.39bn to ₦468.39bn (+57%), mostly one government buyer. Provision for bad debts grew from ₦15.47bn to ₦23.16bn (about 5% cover). Settlement talks later reported — signed balances are not cash. Public reports — not a verified finding.',
-    entTp, 'In progress', 'critical', '2026-12-31', 'tunde@aurora-demo.com');
+    entTp, 'In progress', 'critical', '2026-12-31', 'tunde@aurora-demo.com',
+    'Power generation');
   addMember(case3, 'admin@aurora-demo.com', 'admin');
   addMember(case3, 'tunde@aurora-demo.com', 'analyst');
   addMember(case3, 'ngozi@aurora-demo.com', 'executive');

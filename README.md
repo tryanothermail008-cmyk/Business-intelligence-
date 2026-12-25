@@ -14,7 +14,9 @@ delivered through a tamper-evident Decision Ledger.
 > **case-first workspace**: every dashboard opens on a case list, each case is
 > one scenario with its own team, per-case roles, a server-enforced access
 > matrix, a test-user switcher, and four role-built views of the same source
-> of truth; and — new in Phase 7 — a public **welcome page** (first screen for
+> of truth — the list shows sector, owner, people involved, last activity and
+> the three amounts, and filters by stage, sector, owner and “waiting on me”
+> on the server; and — new in Phase 7 — a public **welcome page** (first screen for
 > visitors), **self-serve sign-up** (one safe step creates the company, the
 > Admin profile and the audit entries; teammates join by 7-day single-use
 > invite links), an embedded

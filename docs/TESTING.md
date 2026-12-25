@@ -1,6 +1,6 @@
 # Decision Layer — Testing
 
-Five suites, all runnable locally against a seeded database. They are the
+Six suites, all runnable locally against a seeded database. They are the
 quality gates used before every commit/deploy of this project.
 
 ---
@@ -9,12 +9,17 @@ quality gates used before every commit/deploy of this project.
 
 1. **Serial only.** Suites share `data/decisionlayer.db` — never run two at
    once, never run ui-smoke twice concurrently (races corrupt assertions).
-2. **Seed first when a suite writes.** ui-smoke and scenario-tests mutate the
-   DB (dismissals, throwaway cases, schedules). Standing flow before
-   preview/deploy:
+2. **Seed first when a suite writes.** ui-smoke, scenario-tests, step1-tests
+   and step2-tests all mutate the DB (dismissals, throwaway cases, new
+   companies). Standing flow before preview/deploy:
    ```bash
    rm -f data/decisionlayer.db* && npm run seed
    ```
+   `scenario-tests` E3 assumes a global analyst who is on no case, so run it
+   **before** the step suites (which create cases). The step suites are written
+   to tolerate a dirty database and can be re-run. Verified order with a fresh
+   seed: `scenario-tests → ui-smoke → verify-security → step1-tests →
+   step2-tests → restore-test`.
 3. **Server must be running** for all suites (default `http://localhost:4100`):
    ```bash
    npm start        # terminal 1
@@ -108,6 +113,31 @@ is still outstanding (tracked in STATUS.md).
 
 **Ordering:** run this suite **before** `verify-security` if you re-use a
 database — both sign in repeatedly and the login limiter is per-process.
+
+---
+
+## 2c. `node scripts/step2-tests.js` — Master Build Prompt Step 2 proof
+
+**What:** the case-list acceptance proof. Checks the API shape, then drives the
+real UI in jsdom: filters applied through the real controls, and a case created
+end to end through the wizard.
+
+**7 groups / 81 checks:**
+
+| # | Group | Proves |
+|---|---|---|
+| 0 | Row shape | name, sector, stage, owner (a real person), people + case roles, last activity (plain words, no `snake_case`, a time), the three amounts as separate numbers, `waiting`; three seeded SAMPLE cases with sector and **zero received** |
+| 1 | Filters | options served by the server; stage / sector / owner / `owner=me` / search / `waiting=1` all narrow server-side; counts follow the filters; a no-match filter is an empty list, not an error; junk values ignored |
+| 2 | Isolation | the second company sees none of the first company's cases, a sector filter leaks nothing, and a case fetched by id across companies is 404 |
+| 3 | Teams + access table | each seeded case has 3+ members with case roles, the 9-tab level map, the three amounts; the access table is 9 tabs × 4 roles |
+| 4 | Test-user switch | listed in sample mode; **refused for a real (non-sample) company created via sign-up** and for a non-admin; switching changes the session and reports `viewingAs`; switch-back restores |
+| 5 | New case | analyst may create, executive is told no **and refused by the server**; created case appears under its sector, stores the chosen owner (not the creator), starts Draft with zero money, carries the SAMPLE label in a sample company, is audited, and an owner outside the company is refused (400) |
+| 6 | The screen | cards show name / stage / owner / people / last activity / sector / found-approved-received / SAMPLE; filter bar present and populated from the server; choosing a sector narrows the list and the filter note appears; clear-filters restores; the waiting toggle works; "Switch test user" is offered to an admin in sample mode; the wizard asks for sector and owner and creates a case that is then findable by its sector |
+| 7 | Runtime errors | zero jsdom/console/window errors |
+
+**Run:** `node scripts/step2-tests.js` → `STEP 2: all 81 checks passed` or
+`STEP 2: n of 81 checks FAILED` (exit 1). Uses one sign-up per run (the
+sign-up limiter allows 20 per hour per connection), so re-running is safe.
 
 ---
 

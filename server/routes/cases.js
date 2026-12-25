@@ -189,14 +189,75 @@ router.post('/switch-back', (req, res) => {
    Case list (first screen for everyone)
    ============================================================ */
 
+const ACTIVITY_WORDS = {
+  case_created: 'Case created',
+  stage_change: 'Stage moved',
+  stage: 'Stage moved',
+  team_added: 'Person added to the team',
+  team_removed: 'Person removed from the team',
+  member_added: 'Person added to the team',
+  member_removed: 'Person removed from the team',
+  commented: 'Comment added',
+  comment: 'Comment added',
+  handoff: 'Handoff sent',
+  handoff_closed: 'Handoff closed',
+  task: 'Task recorded',
+  action_proposed: 'Action proposed',
+  action_approved: 'Action approved',
+  action_rejected: 'Action rejected',
+  action_started: 'Work started',
+  action_completed: 'Work completed',
+  action_cancelled: 'Action cancelled',
+  approval: 'Approval recorded',
+  expected_entered: 'Expected value recorded',
+  signed_off: 'Signed off',
+  money_received: 'Money marked received',
+  money_verified: 'Money verified',
+  exported: 'Report exported',
+  access_change: 'Access changed',
+};
+
+/** Who is on the case, and when something last happened on it. */
+function casePeople(db, caseId) {
+  return db.prepare(`
+    SELECT u.id, u.name, cm.case_role, cm.business_unit
+    FROM case_members cm JOIN users u ON u.id = cm.user_id
+    WHERE cm.case_id = ? ORDER BY cm.created_at, cm.id
+  `).all(caseId).map(m => ({
+    id: m.id, name: m.name, caseRole: m.case_role,
+    caseRolePlain: ROLE_PLAIN[m.case_role] || m.case_role,
+    businessUnit: m.business_unit || null,
+  }));
+}
+
+function caseLastActivity(db, c) {
+  const ev = db.prepare(`
+    SELECT e.kind, e.from_value, e.to_value, e.reason, e.at, u.name AS user_name
+    FROM case_events e LEFT JOIN users u ON u.id = e.user_id
+    WHERE e.case_id = ? ORDER BY e.id DESC LIMIT 1
+  `).get(c.id);
+  if (!ev) return { at: c.updated_at, label: 'No activity yet', by: null, kind: null };
+  let label = ACTIVITY_WORDS[ev.kind] || String(ev.kind || 'Activity').replace(/_/g, ' ');
+  if (ev.kind === 'stage_change' && ev.to_value) label = `Stage moved to ${ev.to_value}`;
+  else if (ev.to_value && ['case_created', 'action_proposed', 'access_change'].includes(ev.kind)) {
+    label = label + ': ' + String(ev.to_value).slice(0, 60);
+  }
+  return { at: ev.at, label, by: ev.user_name || null, kind: ev.kind };
+}
+
 function caseRow(db, c, user) {
   const role = caseRoleFor(db, c, user);
   const stats = caseStats(db, c);
   const waiting = computeWaiting(db, c, user, role);
+  const owner = c.owner_user_id
+    ? db.prepare('SELECT id, name FROM users WHERE id = ?').get(c.owner_user_id)
+    : null;
+  const people = casePeople(db, c.id);
   return {
     id: c.id,
     name: c.name,
     summary: c.summary,
+    sector: c.sector || null,
     stage: c.stage,
     severity: c.severity,
     dueDate: c.due_date,
@@ -204,6 +265,10 @@ function caseRow(db, c, user) {
     entity: c.entity_code || null,
     sample: !!c.sample_label,
     sampleLabel: c.sample_label,
+    owner: owner ? { id: owner.id, name: owner.name } : null,
+    people,
+    peopleCount: people.length,
+    lastActivity: caseLastActivity(db, c),
     myRole: role,
     myRolePlain: role ? ROLE_PLAIN[role] : null,
     moneyAtRisk: stats.found,
@@ -219,7 +284,11 @@ router.get('/', (req, res) => {
   const ids = visibleCaseIds(db, req.user);
   if (!ids.length) {
     return res.json({ cases: [], counts: { waiting: 0, mine: 0, all: 0 },
-      attention: [], emptyReason: req.user.role === 'admin'
+      attention: [], filters: { stages: [], sectors: [], owners: [],
+        active: { q: '', stage: '', sector: '', owner: '', waiting: false } },
+      canCreate: ['admin', 'analyst'].includes(req.user.role),
+      sampleMode: !!req.user.companyIsSample,
+      emptyReason: req.user.role === 'admin'
         ? 'No cases yet. Create the first one.'
         : 'You are not on any case teams yet. An Admin can add you.' });
   }
@@ -228,18 +297,50 @@ router.get('/', (req, res) => {
   const rows = all.map(c => caseRow(db, c, req.user));
 
   const q = String(req.query.q || '').trim().toLowerCase();
+  // Filters (Step 2): search, stage, sector, owner and "waiting on me".
+  // They all run here, server-side, on the cases this person may already see.
+  const stageFilter = STAGES.includes(String(req.query.stage || '')) ? String(req.query.stage) : '';
+  const sectorFilter = String(req.query.sector || '').trim();
+  const ownerParam = String(req.query.owner || '').trim();
+  const ownerFilter = ownerParam === 'me' ? req.user.id
+    : (/^\d+$/.test(ownerParam) ? Number(ownerParam) : null);
+  const waitingOnly = req.query.waiting === '1';
+
   let list = rows;
-  if (q) list = list.filter(r => (r.name + ' ' + (r.summary || '')).toLowerCase().includes(q));
+  if (q) {
+    list = list.filter(r => (r.name + ' ' + (r.summary || '') + ' ' + (r.sector || '') + ' '
+      + (r.owner ? r.owner.name : '')).toLowerCase().includes(q));
+  }
+  if (stageFilter) list = list.filter(r => r.stage === stageFilter);
+  if (sectorFilter) list = list.filter(r => (r.sector || '') === sectorFilter);
+  if (ownerFilter) list = list.filter(r => r.owner && r.owner.id === ownerFilter);
+  if (waitingOnly) list = list.filter(r => r.waiting.waiting);
 
   const tab = ['waiting', 'mine', 'all'].includes(req.query.tab) ? req.query.tab : 'waiting';
+  const isMine = (r) => db.prepare('SELECT 1 x FROM case_members WHERE case_id = ? AND user_id = ?')
+    .get(r.id, req.user.id);
+  // Tab counts follow the filters, so the numbers match what is on screen.
   const counts = {
-    waiting: rows.filter(r => r.waiting.waiting).length,
-    mine: rows.filter(r => r.myRole && db.prepare('SELECT 1 x FROM case_members WHERE case_id = ? AND user_id = ?').get(r.id, req.user.id)).length,
-    all: rows.length,
+    waiting: list.filter(r => r.waiting.waiting).length,
+    mine: list.filter(r => isMine(r)).length,
+    all: list.length,
   };
   let page = list;
   if (tab === 'waiting') page = list.filter(r => r.waiting.waiting);
-  else if (tab === 'mine') page = list.filter(r => counts.mine && db.prepare('SELECT 1 x FROM case_members WHERE case_id = ? AND user_id = ?').get(r.id, req.user.id));
+  else if (tab === 'mine') page = list.filter(r => isMine(r));
+
+  // Values offered in the filter dropdowns — only what this person can see.
+  const ownerMap = new Map();
+  rows.forEach(r => { if (r.owner) ownerMap.set(r.owner.id, r.owner.name); });
+  const filters = {
+    stages: STAGES.filter(st => rows.some(r => r.stage === st)),
+    sectors: [...new Set(rows.map(r => r.sector).filter(Boolean))].sort((a, b) => a.localeCompare(b)),
+    owners: [...ownerMap.entries()].map(([id, name]) => ({ id, name }))
+      .sort((a, b) => a.name.localeCompare(b.name)),
+    active: { q, stage: stageFilter, sector: sectorFilter,
+      owner: ownerParam === 'me' ? 'me' : (ownerFilter ? String(ownerFilter) : ''),
+      waiting: waitingOnly },
+  };
 
   const sort = req.query.sort || 'updated';
   const sevRank = { critical: 3, high: 2, medium: 1, low: 0 };
@@ -256,7 +357,7 @@ router.get('/', (req, res) => {
     .map(r => ({ caseId: r.id, name: r.name, reason: r.waiting.reason,
       kind: r.waiting.kind, severity: r.severity }));
 
-  res.json({ cases: page, counts, attention,
+  res.json({ cases: page, counts, attention, filters,
     canCreate: ['admin', 'analyst'].includes(req.user.role),
     sampleMode: !!req.user.companyIsSample });
 });
@@ -269,10 +370,21 @@ router.post('/', requireRole('admin', 'analyst'), (req, res) => {
   const summary = String(b.summary || '').trim().slice(0, 600);
   const due = b.dueDate ? String(b.dueDate).slice(0, 10) : null;
   if (due && !/^\d{4}-\d{2}-\d{2}$/.test(due)) return bad(res, 'Due date must be a calendar date.');
+  const sector = String(b.sector || '').trim().slice(0, 60) || null;
 
   const db = getDb();
   const co = db.prepare('SELECT is_sample FROM companies WHERE id = ?').get(req.user.companyId);
   const sampleLabel = co && co.is_sample ? SAMPLE_LABEL : null;
+
+  // Owner defaults to the person creating the case; if they name someone else,
+  // that person must be an active user in this same company.
+  let ownerId = req.user.id;
+  if (b.ownerUserId) {
+    const owner = db.prepare('SELECT id FROM users WHERE id = ? AND company_id = ? AND status = ?')
+      .get(Number(b.ownerUserId), req.user.companyId, 'active');
+    if (!owner) return bad(res, 'That owner is not an active person in your company.');
+    ownerId = owner.id;
+  }
 
   let newId;
   try {
@@ -280,11 +392,11 @@ router.post('/', requireRole('admin', 'analyst'), (req, res) => {
     {
       const info = db.prepare(`
         INSERT INTO cases (company_id, name, summary, kind, sample_label, entity_code,
-          stage, severity, due_date, owner_user_id, created_by, created_at, updated_at)
-        VALUES (?,?,?,?,?,?,'Draft','medium',?,?,?, ?, ?)
+          sector, stage, severity, due_date, owner_user_id, created_by, created_at, updated_at)
+        VALUES (?,?,?,?,?,?,?,'Draft','medium',?,?,?,?,?)
       `).run(req.user.companyId, name.value, summary || null,
-        sampleLabel ? 'sample' : 'real', sampleLabel, null,
-        due, req.user.id, req.user.id, nowIso(), nowIso());
+        sampleLabel ? 'sample' : 'real', sampleLabel, null, sector,
+        due, ownerId, req.user.id, nowIso(), nowIso());
       const cid = Number(info.lastInsertRowid);
       // Creator joins with the right case role for their global role.
       const myCaseRole = req.user.role === 'admin' ? 'admin' : 'analyst';
@@ -314,7 +426,8 @@ router.post('/', requireRole('admin', 'analyst'), (req, res) => {
     return bad(res, 'The case could not be saved. Check the details and try again.', 500);
   }
   audit({ companyId: req.user.companyId, userId: req.user.id, ip: clientIp(req),
-    action: 'case.created', entityType: 'case', entityId: newId, detail: { name: name.value } });
+    action: 'case.created', entityType: 'case', entityId: newId,
+    detail: { name: name.value, sector, ownerUserId: ownerId } });
   res.status(201).json({ ok: true, id: newId, href: '#/cases/' + newId });
 });
 
@@ -344,10 +457,17 @@ router.get('/:id', (req, res) => {
 
   res.json({
     case: {
-      id: c.id, name: c.name, summary: c.summary, stage: c.stage, severity: c.severity,
+      id: c.id, name: c.name, summary: c.summary, sector: c.sector || null,
+      stage: c.stage, severity: c.severity,
       dueDate: c.due_date, updatedAt: c.updated_at, entity: c.entity_code || null,
       sample: !!c.sample_label, sampleLabel: c.sample_label,
       createdBy: c.created_by, createdAt: c.created_at,
+      owner: c.owner_user_id
+        ? (() => {
+          const o = db.prepare('SELECT id, name FROM users WHERE id = ?').get(c.owner_user_id);
+          return o ? { id: o.id, name: o.name } : null;
+        })()
+        : null,
     },
     myRole: role,
     myRolePlain: ROLE_PLAIN[role],

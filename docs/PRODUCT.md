@@ -107,24 +107,39 @@ Money received → Closed`
 
 ## 7. Case list (first screen for everyone)
 
-Rows/cards show: name (+ SAMPLE badge), **my role**, stage, severity
-(icon + colour + word), **money we may be losing (found)**, approved,
-received, open flags, last update, due date, and a **“⏳ Waiting on you”**
-badge with the reason.
+Rows/cards show: name (+ SAMPLE badge), **my role**, **stage**, **sector**,
+severity (icon + colour + word), **owner**, **who is involved** (count + first
+names, full team and case roles in the tooltip), **last activity** (plain words,
+when, by whom — from the case timeline, not a guessed timestamp), **money we may
+be losing (found)**, approved, received, open flags, due date, and a
+**“⏳ Waiting on you”** badge with the reason.
 
-- Tabs: **Waiting on me / My cases / All I can see**; search (server-side),
-  sort (last update, due date, severity, money), **+ New case** for allowed
-  roles, friendly empty states.
+- Tabs: **Waiting on me / My cases / All I can see**, then **filters**:
+  search (name, summary, sector, owner), **stage**, **sector**, **owner**
+  (including “Me”) and **“Waiting on me only”**, plus clear-filters. Dropdown
+  values come from the server and only list what this person may already see;
+  tab counts follow the filters, and a note says which filters are on.
+- Sort: last update, due date, severity, money.
+- **+ New case** for allowed roles (Admin, Analyst — enforced on the server),
+  friendly empty states.
 - Above the list: **“What needs my attention today”** — top three items.
 - Home keeps its own attention feed (`.attention` rows).
 
+**Proof:** `scripts/step2-tests.js` (81 checks) — row shape, server-side
+filters, isolation between companies, teams + access table, the sample-mode
+test-user switch, and the new-case flow end to end through the real UI.
+
 ## 8. New case — 4-step wizard
 
-1. **Describe it** (name, plain summary, optional due date)
-2. **Choose the team** (pick people + case role + unit)
+1. **Describe it** (name, plain summary, **sector** with suggestions,
+   optional due date)
+2. **Choose the team** (**case owner** — you by default — then people, case
+   role and unit)
 3. **Data and checks** (standard-checks toggle; honest note that new cases
    start with no figures until data is uploaded)
-4. **Review and create** → created as **Draft**
+4. **Review and create** → created as **Draft**, with the sector and owner
+   shown on the review and in the case list. The owner must be an active
+   person in the same company (checked on the server).
 
 Draft is saved on the device (localStorage) as you go
 *(server-side drafts: not built)*. Case copying as a template: **not built**

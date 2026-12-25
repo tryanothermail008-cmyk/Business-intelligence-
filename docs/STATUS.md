@@ -31,6 +31,7 @@ proves it. Test scores are from the last full run (see [TESTING.md](TESTING.md))
 | **Phase 7 Step C** | `46f4ba4` | Invite sign-up (7-day single-use SHA-256 tokens, admin UI, honest no-SMTP copy) + embedded leaked-password check |
 | **Phase 9** | `aee1e90`…`823534a` | Enterprise redesign: design-system.md + Overview KPI API, grouped collapsible shell, executive Overview homepage, public-site polish, 182-check suite |
 | **MBP Step 1** | this branch | Self-serve sign-up: one transaction creates company + profile + Admin + audit entries; signed-out deep links go to sign-in; new `step1-tests.js` suite (70 checks) |
+| **MBP Step 2** | this branch | Case list completion: sector, owner, people involved, last activity on every row; server-side stage/sector/owner/waiting filters with clear-filters note; sector + owner in the new-case wizard; `step2-tests.js` (81 checks) |
 
 Production: https://decision-layer-green.vercel.app — promoted at `8344a98` (Phase 8); Phase 9 pending merge
 (Phase 6 code). Preview deployments are created automatically per push.
@@ -104,6 +105,31 @@ Production: https://decision-layer-green.vercel.app — promoted at `8344a98` (P
 - **Themes** light/dark/high-contrast, reduced motion, bottom nav ≤760px,
   table→cards, ≥1600 layout, print/watermark styles.
 - **Incident plan** written (`INCIDENT-PLAN.md`).
+
+### Master Build Prompt — Step 2 (case list)
+
+- **Every case row now carries everything the spec lists**: name (+ SAMPLE
+  badge), **sector**, stage, **owner** (a named person), **people involved**
+  (count, first names, full team + case roles in the tooltip), **last activity**
+  (plain words + when + who, read from the case timeline), severity, due date,
+  and the three amounts kept separate (identified / approved / received).
+- **Filters run on the server**: search (name, summary, sector, owner), stage,
+  sector, owner (including “Me”) and “Waiting on me only”, plus clear-filters.
+  Dropdown values come from the server and only list what the person may
+  already see; counts follow the filters; a note states which filters are on.
+  Junk values are ignored; a no-match filter is an empty list, not an error.
+- **Sector** is a real column (`cases.sector`, added by an idempotent
+  migration): set from the new-case wizard (with suggestions), seeded on the
+  three sample cases (Technology services / Vehicles and equipment / Power
+  generation), shown on the list and on the case header.
+- **Owner** can be chosen in the wizard (defaults to the creator) and must be
+  an active person in the same company — checked on the server (400 otherwise).
+- **Proven**: `scripts/step2-tests.js` (81 checks) — row shape, filters,
+  cross-company isolation, teams + 9×4 access table, the sample-mode
+  test-user switch (including the refusal for a real non-sample company and
+  for non-admins), and the new-case flow end to end through the real UI.
+- **Test-order note**: scenario-tests E3 needs a global analyst who is on no
+  case, so it runs **before** the step suites; documented in TESTING.md.
 
 ### Master Build Prompt — Step 1 (foundation)
 

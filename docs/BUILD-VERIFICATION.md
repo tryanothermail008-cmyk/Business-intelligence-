@@ -138,3 +138,79 @@ local/long-running deployment on `:4100` behaves correctly.
   the session ended (`idle` with the number of minutes, `expired`, `revoked`,
   `disabled`) so the sign-in screen shows a real sentence instead of a generic
   one. Proven by `verify-security` G5–G7.
+
+## 9. MVP completeness probe (`npm run audit`)
+
+`scripts/build-audit.js` signs in as four personas and hits one endpoint per
+feature across Steps 1-9, then prints a verdict per feature. Run against a
+freshly seeded database on a running server:
+
+```
+STEP    FEATURE                               ROLE         HTTP  VERDICT
+------------------------------------------------------------------------------------------------
+Step 1  Sign in and session                   admin        200   built
+Step 1  Roles + capabilities matrix           admin        200   built
+Step 1  Settings: profile & security          admin        200   built
+Step 1  Company users (admin)                 admin        200   built
+Step 1  Audit trail (hash-chained)            admin        200   built
+Step 1  Glossary / plain language             admin        200   built
+Step 1  Company isolation (other tenant)      otherCompany 200   built
+Step 2  Case list with filters                admin        200   built
+Step 2  Case list filter options              admin        200   built
+Step 2  Team options for the wizard           admin        200   built
+Step 2  Access table (9 tabs × 4 roles)       admin        200   built
+Step 3  Case header + waiting-on              admin        200   built
+Step 3  Data tab                              admin        200   built
+Step 3  Findings tab                          admin        200   built
+Step 3  Analysis tab                          admin        200   built
+Step 3  Actions tab                           admin        200   built
+Step 3  Decision Ledger tab                   admin        200   built
+Step 3  Team tab + access levels              admin        200   built
+Step 3  Activity timeline                     admin        200   built
+Step 3  Report tab                            admin        200   built
+Step 3  Case export (CSV)                     admin        200   built
+Step 3  Role wall: Executive has no Data tab  executive    403   ok (by design)
+Step 4  Company decision ledger               admin        200   built
+Step 4  Ledger chain verification             admin        200   built
+Step 4  Actions queue (company)               admin        200   built
+Step 5  Datasets list                         admin        200   built
+Step 5  Data health dashboard                 admin        200   built
+Step 5  Findings (engine output)              admin        200   built
+Step 5  Finding rules catalogue               admin        200   built
+Step 5  Per-dataset quality checks            admin        200   built
+Step 6  Executive dashboard                   admin        200   built
+Step 6  Finance dashboard                     admin        200   built
+Step 6  Operations dashboard                  admin        200   built
+Step 6  Department dashboard                  department   200   built
+Step 6  Excel export (xlsx)                   admin        200   built
+Step 6  Stakeholder report                    admin        200   built
+Step 6  Portfolio figures                     admin        200   built
+Step 6  What-if / forecast                    admin        200   built
+Step 7  Security check-up (sessions/devices)  admin        200   built
+Step 7  Alerts / attention                    admin        200   built
+Step 7  Alert rule catalogue                  admin        200   built
+Step 7  Comments on the timeline              admin        200   built
+Step 7  Hand-offs                             admin        200   built
+Step 7  Notification digest (outbox)          admin        200   built
+Step 8  Ask (citations, server figures)       admin        200   built
+Step 9  Connectors (billing / ERP)            admin        404   ok (by design)
+Step 9  Multi-language (English + French)     admin        200   built
+------------------------------------------------------------------------------------------------
+```
+
+Reading the verdicts:
+
+- **built** — HTTP 200 with rows behind it.
+- **ok (by design)** — the endpoint refuses on purpose and should: the Executive
+  role has no case Data tab (403), and the Step 9 connectors router is not
+  implemented yet (404), which is exactly what the Master Build Prompt says
+  about phase 9.
+- **NOT BUILT** — 404 on a feature the prompt requires. There are **none** for
+  Steps 1-8.
+- **ERROR** — anything else (401/500/429). **None.**
+
+So: Steps 1-8 are built and serving data; Step 9 is deliberately not started
+(connectors, multi-language beyond the en/fr scaffold, regional hosting).
+Anything the probe cannot see (pixels, charts on canvas, email delivery, SSO)
+is listed in the "not tested" part of each step report and is *not* implied by
+a green row here.

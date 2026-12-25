@@ -66,7 +66,7 @@ const PROBES = [
   ['Step 2', 'Case list with filters', 'admin', 'GET', '/api/cases?tab=all', d => d && d.cases && d.cases.length],
   ['Step 2', 'Case list filter options', 'admin', 'GET', '/api/cases?tab=all&sector=Technology%20services', d => d && d.filters],
   ['Step 2', 'Team options for the wizard', 'admin', 'GET', '/api/cases/team-options', d => d && (d.users || d.people)],
-  ['Step 2', 'Access table (9 tabs × 4 roles)', 'admin', 'GET', '/api/cases/matrix', d => d && d.matrix && Object.keys(d.matrix).length],
+  ['Step 2', 'Access table (9 tabs × 4 roles)', 'admin', 'GET', '/api/cases/matrix', d => d && d.effective && Object.keys(d.effective).length],
 
   // ---- Step 3: workspace
   ['Step 3', 'Case header + waiting-on', 'admin', 'GET', '/api/cases/1', d => d && d.case && d.waitingOn],

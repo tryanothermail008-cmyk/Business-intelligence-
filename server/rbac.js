@@ -17,7 +17,8 @@ const ROLE_LABELS = {
 
 function requireAuth(req, res, next) {
   if (!req.user) {
-    return res.status(401).json({ error: 'Sign in to continue.' });
+    const end = res.locals && res.locals.sessionEnd;
+    return res.status(401).json({ error: 'Sign in to continue.', ended: end || null });
   }
   // Users with a temporary password must finish the change inside /api/auth
   // (req.baseUrl is the mount point, e.g. '/api/auth').
@@ -30,7 +31,10 @@ function requireAuth(req, res, next) {
 
 function requireRole(...roles) {
   return (req, res, next) => {
-    if (!req.user) return res.status(401).json({ error: 'Sign in to continue.' });
+    if (!req.user) {
+      const end = res.locals && res.locals.sessionEnd;
+      return res.status(401).json({ error: 'Sign in to continue.', ended: end || null });
+    }
     if (!roles.includes(req.user.role)) {
       return res.status(403).json({ error: `This area is for ${roles.map(r => ROLE_LABELS[r]).join(' or ')} users.` });
     }

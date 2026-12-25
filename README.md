@@ -94,6 +94,7 @@ promoted explicitly from a READY deployment.
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Future improvements, grouped by product / engineering / security / operations |
 | [docs/SECURITY.md](docs/SECURITY.md) | Security model: MFA, RBAC, company isolation, SoD, audit chain, incident response |
 | [docs/TESTING.md](docs/TESTING.md) | The eight test suites, how to run them, what each proves, current scores |
+| [docs/BUILD-VERIFICATION.md](docs/BUILD-VERIFICATION.md) | MVP and full-build verification: what is built, what is proven, what is missing |
 | [docs/SAMPLE-DATA.md](docs/SAMPLE-DATA.md) | The three SAMPLE cases, every figure with its published source, seed contents |
 | [INCIDENT-PLAN.md](INCIDENT-PLAN.md) | Written incident plan (contain → record → assess → fix → recover → tell → review) |
 | [BOOK-PRINCIPLES-VERIFICATION.md](BOOK-PRINCIPLES-VERIFICATION.md) | Verification notes for the original book principles |
@@ -106,7 +107,7 @@ promoted explicitly from a READY deployment.
 |---|---|
 | `node scripts/ui-smoke.js` — 14 groups, full UI walkthrough in jsdom | **126 / 126** |
 | `node scripts/scenario-tests.js` — groups A–E (scenarios, personas, case layer) | **100 / 100** |
-| `node scripts/verify-security.js` — security battery | **70 / 70** |
+| `node scripts/verify-security.js` — security battery | **75 / 75** |
 | `node scripts/step1-tests.js` — Master Build Prompt Step 1 proof | **70 / 70** |
 | `node scripts/step2-tests.js` — Master Build Prompt Step 2 proof | **81 / 81** |
 | `node scripts/step3-tests.js` — Master Build Prompt Step 3 proof | **96 / 96** |

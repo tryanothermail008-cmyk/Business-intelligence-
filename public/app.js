@@ -120,7 +120,12 @@ async function api(path, { method = 'GET', body, raw = false, headers = {}, sile
     throw new Error('Cannot reach the server. Check your connection and try again.');
   }
   if (res.status === 401) {
-    if (!silent401) showLogin('Your session ended. Sign in again to continue.');
+    let ended = null;
+    try {
+      const ct = res.headers.get('content-type') || '';
+      if (ct.includes('application/json')) ended = (await res.json()).ended || null;
+    } catch (e) { ended = null; }
+    if (!silent401) showLogin(sessionEndedMessage(ended));
     throw new Error('Signed out.');
   }
   let data = null;
@@ -139,6 +144,27 @@ async function api(path, { method = 'GET', body, raw = false, headers = {}, sile
   }
   if (raw) return res;
   return data;
+}
+
+/**
+ * Why the session ended, in the person's own words. The server says which
+ * limit was hit (idle / absolute / revoked / disabled) so the message is not
+ * the generic "something went wrong".
+ */
+function sessionEndedMessage(ended) {
+  const mins = ended && ended.minutes;
+  switch (ended && ended.reason) {
+    case 'idle':
+      return `You were signed out after ${mins || 30} minutes without activity. Sign in again to continue.`;
+    case 'expired':
+      return 'Your session reached its time limit. Sign in again to continue.';
+    case 'revoked':
+      return 'That session was signed out. Sign in again to continue.';
+    case 'disabled':
+      return 'This account is no longer active. Ask an Admin to re-enable it.';
+    default:
+      return 'Your session ended. Sign in again to continue.';
+  }
 }
 
 /* ---------------- auth screens ---------------- */

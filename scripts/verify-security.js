@@ -210,6 +210,57 @@ async function main() {
     check('G3 idle-expired session rejected by server → 401', me2.status === 401, `got ${me2.status}`);
     const dsAfter = await api(jarS, 'GET', '/api/dashboards/executive');
     check('G4 expired session cannot read dashboards → 401', dsAfter.status === 401, `got ${dsAfter.status}`);
+    const why = (me2.data && me2.data.ended) || {};
+    check('G5 the 401 says why the session ended (idle, 30 minutes)',
+      why.reason === 'idle' && why.minutes === 30, JSON.stringify(why));
+
+    // The cookie must live as long as the session does. It used to be issued
+    // once with maxAge = idle timeout and never renewed, so an ACTIVE person was
+    // signed out 30 minutes after signing in ("signs out too quickly").
+    const jarSlide = makeJar();
+    const cookieAge = (res) => {
+      const raw = (typeof res.headers.getSetCookie === 'function' ? res.headers.getSetCookie() : [])
+        .find(c => /^dl_session=/.test(c)) || '';
+      const m = /Max-Age=(\d+)/i.exec(raw);
+      return m ? Number(m[1]) : null;
+    };
+    const slideLogin = await api(jarSlide, 'POST', '/api/auth/login',
+      { email: 'dayo@aurora-demo.com', password: 'ChangeMe!2026' });
+    check('G6a sign-in sets a cookie lasting the idle window, HttpOnly + Lax',
+      slideLogin.status === 200
+        && cookieAge(slideLogin) >= 1700 && cookieAge(slideLogin) <= 1800
+        && /HttpOnly/i.test(slideLogin.headers.getSetCookie().join(';'))
+        && /SameSite=Lax/i.test(slideLogin.headers.getSetCookie().join(';')),
+      String(cookieAge(slideLogin)));
+    {
+      const db2 = new DatabaseSync(path.join(ROOT, 'data', 'decisionlayer.db'));
+      // pretend the person was last active five minutes ago (still inside the window)
+      const fiveAgo = new Date(Date.now() - 5 * 60 * 1000).toISOString();
+      db2.prepare(`UPDATE sessions SET last_seen = ?
+        WHERE id = (SELECT MAX(id) FROM sessions WHERE user_id = (SELECT id FROM users WHERE email = 'dayo@aurora-demo.com'))`)
+        .run(fiveAgo);
+      db2.close();
+    }
+    const slideMe = await api(jarSlide, 'GET', '/api/auth/me');
+    check('G6b an active session is still valid after 5 minutes of reading', slideMe.status === 200,
+      `got ${slideMe.status}`);
+    check('G6c using the app renews the cookie (sliding expiry, not a fixed 30 minutes from sign-in)',
+      cookieAge(slideMe) >= 1700, String(cookieAge(slideMe)));
+
+    // absolute limit
+    const jarAbs = makeJar();
+    await api(jarAbs, 'POST', '/api/auth/login', { email: 'dayo@aurora-demo.com', password: 'ChangeMe!2026' });
+    {
+      const db3 = new DatabaseSync(path.join(ROOT, 'data', 'decisionlayer.db'));
+      db3.prepare(`UPDATE sessions SET expires_at = '2000-01-01T00:00:00.000Z'
+        WHERE id = (SELECT MAX(id) FROM sessions WHERE user_id = (SELECT id FROM users WHERE email = 'dayo@aurora-demo.com'))`)
+        .run();
+      db3.close();
+    }
+    const absMe = await api(jarAbs, 'GET', '/api/auth/me');
+    check('G7 the absolute time limit ends the session, and says so',
+      absMe.status === 401 && (absMe.data.ended || {}).reason === 'expired',
+      JSON.stringify({ status: absMe.status, ended: absMe.data && absMe.data.ended }));
   }
 
   /* ============ H. Tamper-evident audit log ============ */

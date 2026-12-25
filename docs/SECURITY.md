@@ -128,7 +128,7 @@ Nothing ever deletes/updates audit or ledger rows in application code
 
 | Suite | Scope | Score |
 |---|---|---|
-| `scripts/verify-security.js` | Login lockout, MFA, reset single-use, role enforcement, cross-company probes, export gating, audit chain, upload defences, rate limits, headers | **70/70** |
+| `scripts/verify-security.js` | Login lockout, MFA, reset single-use, role enforcement, cross-company probes, export gating, audit chain, upload defences, rate limits, headers, **session lifecycle (idle/absolute, sliding cookie)** | **75/75** |
 | `scripts/scenario-tests.js` D-group | Persona capabilities ↔ `/me` ↔ matrix consistency; role page/API denials | part of **100/100** |
 | `scripts/scenario-tests.js` E-group | Case IDOR (404), tab levels (403), SoD, switcher, matrix PUT, handoff notes, export gates | part of **100/100** |
 | `scripts/ui-smoke.js` | Role banner, hidden tabs, access-table editor, chain-verify button | part of **126/126** |

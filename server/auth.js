@@ -105,17 +105,37 @@ function loadSession(req, res, next) {
     JOIN companies c ON c.id = u.company_id
     WHERE s.token_hash = ?
   `).get(sha256(token));
-  if (!row || row.revoked) return next();
-  if (row.user_status !== 'active') return next();
+  if (!row || row.revoked) {
+    if (row && row.revoked) res.locals.sessionEnd = { reason: 'revoked', minutes: null };
+    return next();
+  }
+  if (row.user_status !== 'active') {
+    res.locals.sessionEnd = { reason: 'disabled', minutes: null };
+    return next();
+  }
 
   const ts = nowIso();
-  if (ts > row.expires_at) { revokeSession(token); return next(); }
+  if (ts > row.expires_at) {
+    revokeSession(token);
+    res.locals.sessionEnd = { reason: 'expired', minutes: Math.round((ABS_TIMEOUT_S / 60)) };
+    return next();
+  }
   const idleLimit = addSeconds(row.last_seen, IDLE_TIMEOUT_S);
-  if (ts > idleLimit) { revokeSession(token); return next(); }
+  if (ts > idleLimit) {
+    revokeSession(token);
+    res.locals.sessionEnd = { reason: 'idle', minutes: Math.round(IDLE_TIMEOUT_S / 60) };
+    return next();
+  }
 
-  // slide idle window (throttled to once per 30s to limit writes)
+  // Slide the idle window (throttled to once per 30s to limit writes) AND
+  // re-issue the cookie, so the browser keeps it for as long as the session is
+  // alive. Without this the cookie died IDLE_TIMEOUT_S after sign-in no matter
+  // how active the person was, which looked like "it signs me out too quickly".
   if (new Date(ts) - new Date(row.last_seen) > 30000) {
     db.prepare('UPDATE sessions SET last_seen = ? WHERE id = ?').run(ts, row.id);
+    const absLeft = Math.floor((new Date(row.expires_at) - new Date(ts)) / 1000);
+    const cookieAge = Math.max(60, Math.min(IDLE_TIMEOUT_S, absLeft));
+    setSessionCookie(res, token, cookieAge);
   }
 
   req.session = { id: row.id, mfaPending: !!row.mfa_pending, token, expiresAt: row.expires_at };

@@ -1,6 +1,6 @@
 # Decision Layer — Testing
 
-Eight suites, all runnable locally against a seeded database. They are the
+Eight proof suites plus a read-only build audit, all runnable locally against a seeded database. They are the
 quality gates used before every commit/deploy of this project.
 
 ---
@@ -224,16 +224,42 @@ batch runs.
 
 ## 4. `node scripts/verify-security.js` — security battery
 
-**What:** 70 checks across authentication, authorization, isolation, exports
+**What:** 75 checks across authentication, authorization, isolation, exports
 and tamper-evidence: login success/failure paths, lockout/limiter behaviour,
 MFA flows, single-use reset, role-denied routes for all four roles,
 cross-company zero-leak probes, export gating, upload defences, security
 headers, audit-chain verify, rate-limit headers, outbox honesty, sample-mode
 labels.
 
+Group G covers the **session lifecycle**: the cookie lasts the idle window
+(HttpOnly, SameSite=Lax), a session that has been idle 5 minutes is still valid
+and **using the app renews the cookie** (this was the "signs out too quickly"
+bug — the cookie used to be issued once and never refreshed, so an active person
+was signed out 30 minutes after signing in), the idle 401 says
+`ended: {reason:'idle', minutes:30}`, and the absolute limit reports
+`reason:'expired'`.
+
 **Run:** `node scripts/verify-security.js [baseUrl]`
 
-**Current: 70/70.**
+**Current: 75/75.**
+
+---
+
+## 4b. `node scripts/build-audit.js` — is the whole thing actually there?
+
+**What:** a read-only feature audit. It signs in as the four demo roles plus the
+second company's admin and asks each feature for its data once, then prints a
+verdict per row: *built*, *built (no rows)*, *refused by role* (the wall doing
+its job) or *NOT BUILT*. Nothing is written, so it is safe on a seeded DB while
+the app is running.
+
+**Run:** `npm run audit` → a table of 47 probes with a summary line. Exit code 1
+only if a probe errors.
+
+**Current:** 44 built and serving data, 1 built-but-empty (the access table
+returns a map, not rows), 2 refused by design (Executive has no Data tab;
+connectors are not built), **0 missing, 0 errors**. Results are written up in
+[BUILD-VERIFICATION.md](BUILD-VERIFICATION.md).
 
 ---
 

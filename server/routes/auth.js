@@ -69,7 +69,11 @@ router.post('/logout', (req, res) => {
 });
 
 router.get('/me', (req, res) => {
-  if (!req.user) return res.status(401).json({ error: 'Not signed in.' });
+  if (!req.user) {
+    // Tell the browser *why* it is signed out (idle, absolute limit, revoked,
+    // disabled) so the person gets a real sentence instead of a generic one.
+    return res.status(401).json({ error: 'Not signed in.', ended: (res.locals && res.locals.sessionEnd) || null });
+  }
   const db = getDb();
   const sessions = db.prepare(
     'SELECT id, created_at, last_seen, ip, user_agent FROM sessions WHERE user_id = ? AND revoked = 0 ORDER BY id DESC LIMIT 10'

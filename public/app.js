@@ -694,7 +694,7 @@ const routes = [
   [/^#\/findings\/(\d+)$/, (m) => viewFindingDetail(Number(m[1]))],
   [/^#\/actions$/, viewActions],
   [/^#\/actions\/(\d+)$/, (m) => viewActionDetail(Number(m[1]))],
-  [/^#\/reports$/, viewReports],
+  [/^#\/reports(?:\?.*)?$/, viewReports],
   [/^#\/ask$/, viewAsk],
   [/^#\/forecast$/, viewForecast],
   [/^#\/alerts$/, viewAlerts],
@@ -3322,6 +3322,10 @@ function transitionModal(id, verb, a, done) {
    ============================================================ */
 async function viewReports() {
   setActiveNav('reports');
+  // A citation from Ask can point at one ledger entry: #/reports?entry=18
+  const focus = /[?&]entry=([^&]+)/.exec(location.hash || '');
+  state.reportsFocus = focus ? decodeURIComponent(focus[1]) : null;
+  if (state.reportsFocus) state.reportsTab = 'ledger';
   state.reportsTab = state.reportsTab || 'report';
   const canExport = ['admin', 'analyst'].includes(state.user.role);
   const v = $('#view');
@@ -3496,7 +3500,7 @@ async function renderLedgerTab() {
         <div class="table-wrap"><table class="data">
           <thead><tr><th>When</th><th>Decision</th><th>Record</th><th>Who</th><th>Amount</th></tr></thead>
           <tbody>${d.items.length ? d.items.map(l => `
-            <tr>
+            <tr id="ledger-${l.id}" ${String(state.reportsFocus) === String(l.id) ? 'style="background:#fef9c3"' : ''}>
               <td class="small muted">${fmtDateTime(l.ts)}</td>
               <td class="small"><span class="code-inline">${esc(l.decision)}</span></td>
               <td class="small">${esc(l.summary)}</td>
@@ -3506,6 +3510,11 @@ async function renderLedgerTab() {
         </table></div>
         <p class="small muted" style="margin-bottom:0">Showing ${d.items.length} of ${d.total} entries (latest first).
           Amounts are recorded in their own currency with the base equivalent where a sample FX rate exists.</p>
+        ${state.reportsFocus && /^\d+$/.test(String(state.reportsFocus))
+          ? (d.items.some(l => String(l.id) === String(state.reportsFocus))
+            ? `<p class="small" style="margin:6px 0 0">Highlighted: entry #${esc(String(state.reportsFocus))}, the one the answer cited.</p>`
+            : `<p class="small muted" style="margin:6px 0 0">Entry #${esc(String(state.reportsFocus))} is older than the entries shown here - widen the page size or use the audit log to see it.</p>`)
+          : ''}
       </div>`;
     $('#reverify').onclick = async () => {
       try {
@@ -3716,6 +3725,7 @@ function askBubbleHtml(a) {
             ${cites.map(c => `<a class="badge badge-info" href="${esc(c.href)}">${esc(c.label)}</a>`).join('')}
           </div>
         </div>` : `<div class="small muted" style="margin-top:8px">No stored rows were needed for this answer.</div>`}
+      ${a.scope ? `<div class="small" style="margin-top:6px"><span class="badge badge-neutral">Scope: ${esc(a.scope)}</span></div>` : ''}
       ${a.computedAt ? `<div class="small muted" style="margin-top:6px">Computed by server code at ${esc(a.computedAt)}</div>` : ''}
       ${a.note ? `<div class="small" style="margin-top:4px">${esc(a.note)}</div>` : ''}
     </div>`;

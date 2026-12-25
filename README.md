@@ -115,6 +115,7 @@ promoted explicitly from a READY deployment.
 | `node scripts/step5-tests.js` — Master Build Prompt Step 5 proof (upload, cleaning, data health, findings) | **63 / 63** |
 | `node scripts/step6-tests.js` — Master Build Prompt Step 6 proof (role dashboards, three money numbers, reports, print) | **59 / 59** |
 | `node scripts/step7-tests.js` — Master Build Prompt Step 7 proof (security check-up, sessions/devices, alerts, comments, hand-offs, digests) | **78 / 78** |
+| `node scripts/step8-tests.js` — Master Build Prompt Step 8 proof (Ask: server figures, citations, role scope, no guessing) | **53 / 53** |
 | `npm run audit` — per-feature MVP probe across steps 1–9 | **45 built · 0 missing · 0 errors** |
 | `node scripts/restore-test.js` — backup restore + chain verification | **PASSED** |
 | `npm run build` — syntax gate on server + client | **clean** |

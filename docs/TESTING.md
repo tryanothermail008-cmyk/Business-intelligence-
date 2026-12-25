@@ -20,7 +20,7 @@ quality gates used before every commit/deploy of this project.
    **before** the step suites (which create cases). The step suites are written
    to tolerate a dirty database and can be re-run. Verified order with a fresh
    seed: `scenario-tests → ui-smoke → verify-security → step1-tests →
-   step2-tests → step3-tests → step4-tests → restore-test → step5-tests → step6-tests → step7-tests`.
+   step2-tests → step3-tests → step4-tests → restore-test → step5-tests → step6-tests → step7-tests → step8-tests`.
 3. **Server must be running** for all suites (default `http://localhost:4100`):
    ```bash
    npm start        # terminal 1
@@ -284,6 +284,35 @@ frontend in jsdom to prove the two screens that changed.
 creates and deletes a digest schedule, and revokes a session), so reseed before
 showing the app. It reads `data/decisionlayer.db` read-only to confirm the audit
 entries. The jsdom run is not a real browser: layout and CSS are unproven.
+
+---
+
+## 2i. `node scripts/step8-tests.js` — Master Build Prompt Step 8 proof
+
+**What:** Ask — plain-English questions answered only from stored rows, with
+server-computed figures and citations. The suite asks the real questions over
+the real API, then opens the Ask screen and a cited ledger entry in jsdom.
+
+**7 groups / 53 checks:**
+
+| # | Group | Proves |
+|---|---|---|
+| A | Answers from rows | the three-amounts question is understood as its own intent; every answer echoes the question, carries a server `computedAt`, states whose rows it used and states that **no language model wrote or changed a number**; overdue, leakage, approvals, data health and forecast each answer with figures, and the overdue figure **matches the executive dashboard** rather than being calculated a second way |
+| B | Three amounts never summed | identified / approved / received in Ask equal the dashboard trio **to the naira**; no figure equals their sum; company-screening findings are excluded (the ₦1.14tn screening total can no longer appear as leakage); a completer's reported recovery is labelled as unverified; with nothing second-checked the answer says the only cash figure is zero |
+| C | Real citations | every citation is an in-app link; finding and action citations resolve over the API (200); ledger citations carry the entry id in `#/reports?entry=N` and that id exists in the ledger |
+| D | Role walls | signed out gets 401; a department user's identified figure equals **their** dashboard, not the company's; the scope is named; the company-wide approved total never appears in their answer; the company ledger is 403 for them and Ask does **not** hand it to them either — they get their cases' entries, and that citation really opens |
+| E | Refuses to guess | an unmatched question returns `help` with `matched:false`, no figures at all, and a note saying it will not guess; empty and >300-character questions are refused (400); every suggested question actually answers something |
+| F | Audit | asking writes `chat.asked` with the intent and the size, and **the question text is not stored** |
+| G | The screen | the Ask screen renders the answer, separate figure cells, clickable citations, the scope badge and "Computed by server code at", with no console errors; `#/reports?entry=<id>` opens the ledger with the cited entry highlighted |
+
+**Run:** `node scripts/step8-tests.js` → `STEP 8: all 53 checks passed` or
+`STEP 8: n of 53 checks FAILED` (exit 1).
+
+**Notes:** the suite only reads data and writes audit rows, so it can run after
+any other suite. The jsdom run is not a real browser: layout and CSS are
+unproven. Ask is deterministic intent matching, not a language model — the
+suite proves the answers agree with the dashboards, not that arbitrary phrasing
+is understood.
 
 ---
 

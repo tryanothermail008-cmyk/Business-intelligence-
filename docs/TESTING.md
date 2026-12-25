@@ -1,6 +1,6 @@
 # Decision Layer — Testing
 
-Seven suites, all runnable locally against a seeded database. They are the
+Eight suites, all runnable locally against a seeded database. They are the
 quality gates used before every commit/deploy of this project.
 
 ---
@@ -10,9 +10,9 @@ quality gates used before every commit/deploy of this project.
 1. **Serial only.** Suites share `data/decisionlayer.db` — never run two at
    once, never run ui-smoke twice concurrently (races corrupt assertions).
 2. **Seed first when a suite writes.** ui-smoke, scenario-tests, step1-tests,
-   step2-tests and step3-tests all mutate the DB (dismissals, throwaway cases,
-   comments, a case walked to Closed, new companies). Standing flow before
-   preview/deploy:
+   step2-tests, step3-tests and step4-tests all mutate the DB (dismissals,
+   throwaway cases, comments, a case walked to Closed, approvals, receipts and
+   ledger entries, new companies). Standing flow before preview/deploy:
    ```bash
    rm -f data/decisionlayer.db* && npm run seed
    ```
@@ -20,7 +20,7 @@ quality gates used before every commit/deploy of this project.
    **before** the step suites (which create cases). The step suites are written
    to tolerate a dirty database and can be re-run. Verified order with a fresh
    seed: `scenario-tests → ui-smoke → verify-security → step1-tests →
-   step2-tests → step3-tests → restore-test`.
+   step2-tests → step3-tests → step4-tests → restore-test`.
 3. **Server must be running** for all suites (default `http://localhost:4100`):
    ```bash
    npm start        # terminal 1
@@ -167,6 +167,37 @@ real workspace in jsdom and clicks all nine tabs.
 **Notes:** the stage group creates one throwaway case ("Stage walk …"), adds the
 Executive to it and walks it to Closed — reseed before a preview. Like the other
 suites it runs against a live server on `:4100`.
+
+---
+
+## 2e. `node scripts/step4-tests.js` — Master Build Prompt Step 4 proof
+
+**What:** the actions / approvals / Decision Ledger acceptance proof. Drives the
+real API on case 1, then proves the guarantees *in the database itself*, then
+clicks the Actions and Ledger tabs in jsdom.
+
+**8 groups / 100 checks:**
+
+| # | Group | Proves |
+|---|---|---|
+| 0 | Three numbers + chain | Found / Approved / Received come back as three separate numbers; the company ledger chain verifies; every entry carries `hash` + `prevHash`; no gaps in the company chain; every entry shown on the case is sealed into that chain |
+| 1 | Propose | an Analyst proposes (201); the row shows proposer and time, `iProposed`, no Approve button; the Executive is offered Approve/Reject; an Executive cannot propose (403); a 2-character title is refused; the new proposal appears in "who is waiting" as an approval; a proposal changes neither Approved nor Received |
+| 2 | Approve / reject | the proposer cannot approve their own action (403); no note or a 2-letter note → 400; a different Executive with a note → 200, the row shows Approved + approver + note; approving twice → 400; the approval becomes a ledger entry with its amount; Approved grows by exactly the expected value while Found and Received do not move; the chain still verifies. Rejection: no reason / short reason → 400, with reason → 200 and the reason kept, the rejection is a ledger entry (the decision *not* to chase the money is permanent) and never counts as Approved |
+| 3 | The work | an Analyst cannot start work (403); start → in_progress; starting twice → 400; completing without a note → 400; completing with a note → 200 with completedAt; a case action records no recovered cash and completing adds nothing to Received |
+| 4 | The money | a Department user cannot record an expected value (403), an Analyst can (201, hashed entry), zero refused; expected ≠ received; an Analyst cannot sign off (403), an Executive sign-off works (**regression: this used to be a 500**) and no-note is refused; an Executive cannot confirm received (403), proof under 10 characters → 400, a Department user records the receipt (201) and **it does not count yet**; the pending amount is shown separately; the Executive is offered the second check and the confirmer is not; "who is waiting" says the proof needs a second person; the confirmer cannot verify (403); a different person verifies (201) → Received grows by exactly that amount, Approved and Found do not move, nothing is left pending; **the same receipt cannot be verified twice** (400 — no double counting) |
+| 5 | The database itself | the triggers exist (`ledger_append_only_update/delete`, `actions_sod_approver_not_proposer`); `UPDATE` and `DELETE` on the ledger are refused; a self-approval is refused; the row is unchanged; a `VACUUM INTO` copy verifies clean; editing one number in that copy breaks the chain **at that entry**; the live ledger is untouched |
+| 6 | Company ledger | entries with hashes, `chain.ok`, `/api/ledger/verify` ok; a Department user gets 403; the case ledger exports as CSV for the report |
+| 7 | The screens | Actions tab shows *Proposed by …*, *Status: …*, *Approved by …* or *Approver: not yet decided*; the Executive gets Approve…/Reject…, the modal requires a note, approving on screen updates the row; the Analyst has no Approve button and is told why; the Department gets Start work → Mark done… and the action ends as Done; the Ledger tab shows **Hash chain verified**, a Chain column of short hashes, the three amounts, the sign-off card for the Executive, the *confirm money received* card for the Department and no sign-off card; the signed-off and verified entries are on screen |
+| 8 | Runtime errors | zero jsdom/console/window errors |
+
+**Run:** `node scripts/step4-tests.js` → `STEP 4: all 100 checks passed` or
+`STEP 4: n of 100 checks FAILED` (exit 1).
+
+**Notes:** the suite is re-runnable — money assertions are deltas from whatever
+the ledger holds when it starts. It leaves approvals, receipts and ledger
+entries behind, so reseed before a preview. Group 5 opens
+`data/decisionlayer.db` read-mostly from the test process (a second connection)
+and only ever writes to a temp copy.
 
 ---
 

@@ -12,7 +12,7 @@ const express = require('express');
 const { getDb, nowIso } = require('../db');
 const { requireAuth, requireRole } = require('../rbac');
 const { audit } = require('../audit');
-const { appendEntry } = require('../ledger');
+const { appendEntry, verifyChain } = require('../ledger');
 const { createSession, setSessionCookie, ABS_TIMEOUT_S, clientIp } = require('../auth');
 const {
   STAGES, STAGE_FORWARD, STAGE_BACK, SAMPLE_LABEL, ROLE_PLAIN,
@@ -698,6 +698,13 @@ router.post('/:id/actions/:aid/reject', (req, res) => {
   db.prepare(`UPDATE actions SET status = 'rejected', rejected_by = ?, rejected_at = ?,
     rejection_reason = ?, updated_at = ? WHERE id = ?`)
     .run(req.user.id, nowIso(), reason, nowIso(), a.id);
+  // A rejection is a money-relevant decision too: the expected value is NOT
+  // pursued. It goes in the ledger so the "we chose not to" trail is permanent.
+  appendEntry({ companyId: c.company_id, actorId: req.user.id, actorLabel: req.user.name,
+    decision: 'case_action_rejected', entityType: 'case_action', entityId: a.id,
+    summary: `Rejected in case “${c.name}”: ${a.title} — ${reason}`,
+    amount: a.expected_value || null, currency: a.currency, amountBase: null,
+    caseId: c.id });
   logEventAndAudit(req, ctx, { caseId: c.id, kind: 'action_rejected', toValue: a.title,
     userId: req.user.id, reason }, {
     action: 'case.action.rejected', entityType: 'action', entityId: a.id,
@@ -755,7 +762,8 @@ router.get('/:id/ledger', (req, res) => {
   if (!ctx) return;
   const { db, c, role } = ctx;
   const rows = db.prepare(`
-    SELECT id, ts, actor_label, decision, summary, amount, currency
+    SELECT id, ts, actor_label, decision, summary, amount, currency,
+      entity_type, entity_id, prev_hash, hash
     FROM ledger WHERE case_id = ? ORDER BY id DESC LIMIT 100
   `).all(c.id);
   const stats = caseStats(db, c);
@@ -763,16 +771,37 @@ router.get('/:id/ledger', (req, res) => {
   const canSign = levelOps(ctx.level).includes('sign');
   const canConfirm = levelOps(ctx.level).includes('confirm');
   const lastReceived = db.prepare(
-    `SELECT actor_id FROM ledger WHERE case_id = ? AND decision = 'received' ORDER BY id DESC LIMIT 1`
+    `SELECT id, actor_id FROM ledger WHERE case_id = ? AND decision = 'received' ORDER BY id DESC LIMIT 1`
   ).get(c.id);
+  const verifiedSince = lastReceived
+    ? db.prepare(`SELECT id FROM ledger WHERE case_id = ? AND decision = 'received_verified' AND id > ?`)
+      .get(c.id, lastReceived.id)
+    : null;
   const canVerify = ['admin', 'executive'].includes(role)
-    && !!lastReceived && lastReceived.actor_id !== req.user.id;
+    && !!lastReceived && !verifiedSince && lastReceived.actor_id !== req.user.id;
+  // The chain is per company (one chain, every case in it), so verification
+  // covers more than this case — that is what makes an edit anywhere break it.
+  const chain = verifyChain(c.company_id);
   res.json({
     entries: rows.map(r => ({ id: r.id, ts: r.ts, actor: r.actor_label, decision: r.decision,
-      summary: r.summary, amount: r.amount, currency: r.currency })),
+      summary: r.summary, amount: r.amount, currency: r.currency,
+      hash: r.hash, prevHash: r.prev_hash, hashShort: String(r.hash || '').slice(0, 10) })),
+    chain: { ok: chain.ok, checked: chain.checked, brokenAt: chain.brokenAt || null,
+      brokenReason: chain.reason || null },
     totals: { found: stats.found, approved: stats.approved, received: stats.received },
+    counts: {
+      proposed: stats.proposed,
+      approvedActions: db.prepare(`SELECT COUNT(*) AS n FROM actions WHERE case_id = ?
+        AND status IN ('approved','in_progress','completed')`).get(c.id).n,
+      receivedPending: db.prepare(`SELECT COALESCE(SUM(amount), 0) AS v FROM ledger
+        WHERE case_id = ? AND decision = 'received'
+          AND id > COALESCE((SELECT MAX(id) FROM ledger WHERE case_id = ?
+            AND decision = 'received_verified'), 0)`).get(c.id, c.id).v,
+    },
     can: { enterExpected: canEnterExpected, sign: canSign, confirm: canConfirm, canVerify,
-      iConfirmedLast: !!(lastReceived && lastReceived.actor_id === req.user.id) },
+      // "I confirmed the last receipt and it is still waiting for someone else"
+      // — once it has been verified, this person can record a new receipt.
+      iConfirmedLast: !!(lastReceived && !verifiedSince && lastReceived.actor_id === req.user.id) },
     note: 'Found, approved and received are three separate numbers. Sample cases record expected values only — no recovered amounts, because none are proven.',
   });
 });
@@ -809,7 +838,7 @@ router.post('/:id/ledger', (req, res) => {
     appendEntry({ companyId: ctx.c.company_id, actorId: req.user.id, actorLabel: req.user.name,
       decision: 'case_signed_off', entityType: 'case', entityId: ctx.c.id,
       summary: `Executive signed off in “${ctx.c.name}”: ${note.value}`, amount: null, currency: null, amountBase: null,
-    caseId: c.id });
+    caseId: ctx.c.id });
     logEventAndAudit(req, ctx, { caseId: ctx.c.id, kind: 'signed_off', userId: req.user.id,
       reason: note.value }, {
       action: 'case.ledger.sign', entityType: 'case', entityId: ctx.c.id, detail: { note: note.value } });
@@ -850,6 +879,13 @@ router.post('/:id/ledger', (req, res) => {
     if (!last) return bad(res, 'There is no received entry waiting for a second check.');
     if (last.actor_id === req.user.id) {
       return bad(res, 'The same person cannot confirm and verify — ask a second person.', 403);
+    }
+    // One second check per receipt: verifying twice would count the cash twice.
+    const already = db0.prepare(
+      `SELECT id FROM ledger WHERE case_id = ? AND decision = 'received_verified' AND id > ?`
+    ).get(ctx.c.id, last.id);
+    if (already) {
+      return bad(res, 'That receipt was already given a second check. Nothing is waiting for verification.');
     }
     appendEntry({ companyId: ctx.c.company_id, actorId: req.user.id, actorLabel: req.user.name,
       decision: 'received_verified', entityType: 'case', entityId: ctx.c.id,

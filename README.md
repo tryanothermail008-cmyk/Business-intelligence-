@@ -93,7 +93,7 @@ promoted explicitly from a READY deployment.
 | [docs/STATUS.md](docs/STATUS.md) | Everything done, partially done, and not done — with commit history and test evidence |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Future improvements, grouped by product / engineering / security / operations |
 | [docs/SECURITY.md](docs/SECURITY.md) | Security model: MFA, RBAC, company isolation, SoD, audit chain, incident response |
-| [docs/TESTING.md](docs/TESTING.md) | The seven test suites, how to run them, what each proves, current scores |
+| [docs/TESTING.md](docs/TESTING.md) | The eight test suites, how to run them, what each proves, current scores |
 | [docs/SAMPLE-DATA.md](docs/SAMPLE-DATA.md) | The three SAMPLE cases, every figure with its published source, seed contents |
 | [INCIDENT-PLAN.md](INCIDENT-PLAN.md) | Written incident plan (contain → record → assess → fix → recover → tell → review) |
 | [BOOK-PRINCIPLES-VERIFICATION.md](BOOK-PRINCIPLES-VERIFICATION.md) | Verification notes for the original book principles |
@@ -110,6 +110,7 @@ promoted explicitly from a READY deployment.
 | `node scripts/step1-tests.js` — Master Build Prompt Step 1 proof | **70 / 70** |
 | `node scripts/step2-tests.js` — Master Build Prompt Step 2 proof | **81 / 81** |
 | `node scripts/step3-tests.js` — Master Build Prompt Step 3 proof | **96 / 96** |
+| `node scripts/step4-tests.js` — Master Build Prompt Step 4 proof | **100 / 100** |
 | `node scripts/restore-test.js` — backup restore + chain verification | **PASSED** |
 | `npm run build` — syntax gate on server + client | **clean** |
 
@@ -145,7 +146,7 @@ public/               frontend (no framework)
   app.js              hash router + all non-case views (~4k lines)
   cases.js            case list, wizard, workspace, portfolio (~1.3k lines)
   styles.css          design system, light/dark/high-contrast, responsive
-scripts/              ui-smoke, scenario-tests, verify-security, step1/2/3-tests, restore-test
+scripts/              ui-smoke, scenario-tests, verify-security, step1/2/3/4-tests, restore-test
 data/                 SQLite DB + SAMPLE CSVs (git-ignored)
 docs/                 this documentation set
 ```

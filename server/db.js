@@ -352,6 +352,15 @@ CREATE INDEX IF NOT EXISTS idx_actions_finding ON actions(finding_id);
 CREATE UNIQUE INDEX IF NOT EXISTS uq_actions_finding_live ON actions(company_id, finding_id)
   WHERE finding_id IS NOT NULL AND status IN ('proposed','approved','in_progress','completed');
 
+-- Separation of duties in the database itself: the person who proposed an
+-- action can never be the person who approves it, whatever the API layer does.
+CREATE TRIGGER IF NOT EXISTS actions_sod_approver_not_proposer
+BEFORE UPDATE OF approved_by ON actions
+WHEN NEW.approved_by IS NOT NULL AND NEW.approved_by = NEW.proposed_by
+BEGIN
+  SELECT RAISE(ABORT, 'separation of duties: the proposer cannot approve their own action');
+END;
+
 -- Phase 3: Decision Ledger - append-only, hash-chained record of every
 -- money-relevant decision (propose/approve/reject/complete/dismiss/baseline).
 CREATE TABLE IF NOT EXISTS ledger (
@@ -369,6 +378,20 @@ CREATE TABLE IF NOT EXISTS ledger (
   hash TEXT NOT NULL
 );
 CREATE INDEX IF NOT EXISTS idx_ledger_company_ts ON ledger(company_id, ts);
+
+-- The Decision Ledger is append-only, and the database is what says so.
+-- (The hash chain proves nothing was rewritten; these triggers stop the
+-- rewrite from happening in the first place.)
+CREATE TRIGGER IF NOT EXISTS ledger_append_only_update
+BEFORE UPDATE ON ledger
+BEGIN
+  SELECT RAISE(ABORT, 'the Decision Ledger is append-only: entries cannot be edited');
+END;
+CREATE TRIGGER IF NOT EXISTS ledger_append_only_delete
+BEFORE DELETE ON ledger
+BEGIN
+  SELECT RAISE(ABORT, 'the Decision Ledger is append-only: entries cannot be deleted');
+END;
 
 -- Phase 4: alert rules (per company; defaults seeded lazily on first read).
 CREATE TABLE IF NOT EXISTS alert_rules (

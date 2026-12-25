@@ -33,6 +33,7 @@ proves it. Test scores are from the last full run (see [TESTING.md](TESTING.md))
 | **MBP Step 1** | this branch | Self-serve sign-up: one transaction creates company + profile + Admin + audit entries; signed-out deep links go to sign-in; new `step1-tests.js` suite (70 checks) |
 | **MBP Step 2** | this branch | Case list completion: sector, owner, people involved, last activity on every row; server-side stage/sector/owner/waiting filters with clear-filters note; sector + owner in the new-case wizard; `step2-tests.js` (81 checks) |
 | **MBP Step 3** | this branch | Case workspace completion: header carries sector/owner/last activity; Overview answers **who is waiting on whom**; Team tab shows each person's **access level** (None/View/Comment/Edit/Approve) plus their tabs and abilities; `step3-tests.js` (96 checks) covering all nine tabs per role, stage rules, team and timeline |
+| **MBP Step 4** | this branch | Actions, approvals and the Decision Ledger: propose → approve (note required, proposer refused) → start → complete, rejection needs a reason and is a ledger entry, **executive sign-off fixed (was a 500)**, one second-check per receipt (was double counting), append-only + two-person triggers **in the database**, case ledger now shows its hash chain; `step4-tests.js` (100 checks) |
 
 Production: https://decision-layer-green.vercel.app — promoted at `8344a98` (Phase 8); Phase 9 pending merge
 (Phase 6 code). Preview deployments are created automatically per push.
@@ -106,6 +107,42 @@ Production: https://decision-layer-green.vercel.app — promoted at `8344a98` (P
 - **Themes** light/dark/high-contrast, reduced motion, bottom nav ≤760px,
   table→cards, ≥1600 layout, print/watermark styles.
 - **Incident plan** written (`INCIDENT-PLAN.md`).
+
+### Master Build Prompt — Step 4 (actions, approvals, decision ledger)
+
+- **The workflow is enforced on the server**: an Analyst proposes; only an
+  Executive (or Admin) on the case may approve, and **never the proposer**;
+  approval needs a note (400 without), rejection needs a reason (400 without)
+  and the reason is kept; work starts only after approval and only the
+  Department can start/complete it, with a completion note; case actions never
+  book cash — "if money was received, confirm it in the Decision Ledger".
+- **Fixed: Executive sign-off returned a 500.** The sign-off branch wrote
+  `caseId: c.id` where only `ctx` was in scope, so every sign-off threw a
+  ReferenceError after the ledger entry was built. It now writes the entry and
+  answers 201 (`step4-tests` group 4 is the regression proof).
+- **Fixed: a receipt could be verified twice, and the cash counted twice.**
+  `received_verified` now refuses if the receipt it would confirm already has a
+  later verification, `can.canVerify` goes false afterwards, and "pending second
+  check" means *receipts newer than the last verification*.
+- **Fixed: the "confirm money received" card never came back** for a Department
+  user whose last receipt had already been verified (`iConfirmedLast` now means
+  "mine and still awaiting someone else").
+- **Rejections are decisions too**: they now write a Decision Ledger entry
+  (`case_action_rejected`) with the amount that will **not** be pursued, so the
+  trail covers money we chose not to chase.
+- **The database itself now holds the two guarantees**: triggers refuse any
+  `UPDATE`/`DELETE` on `ledger` (append-only) and refuse an approval whose
+  approver is the proposer (separation of duties). Proven by writing directly
+  to the file in SQL.
+- **The case ledger shows its chain**: every entry returns `hash`, `prevHash`
+  and a short code, the page shows **Hash chain verified / N entries** or, if it
+  is broken, **Chain BROKEN at entry #N** with the incident-plan instruction.
+  A `VACUUM INTO` copy with one number edited fails verification at exactly that
+  entry — proof that the record is tamper-evident, not just append-only.
+- **Actions tab now shows what the spec asks for**: proposer *and when*,
+  status in words, approver and their note (or "not yet decided"), expected
+  value as expected-not-received, plus start/complete times.
+- **Proven**: `scripts/step4-tests.js` (100 checks).
 
 ### Master Build Prompt — Step 3 (case workspace)
 

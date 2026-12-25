@@ -489,6 +489,7 @@ async function switchUser() {
    ============================================================ */
 const DECISION_WORD = {
   expected: 'Expected value (not cash)', case_action_approved: 'Action approved',
+  case_action_rejected: 'Action rejected',
   received: 'Money received — needs second check', received_verified: 'Money received ✓ verified',
   case_signed_off: 'Signed off by Executive', proposed: 'Proposed', approved: 'Approved',
   rejected: 'Rejected', started: 'Started', completed: 'Completed',
@@ -920,10 +921,25 @@ async function workspace(id, tab) {
                     ${a.iProposed ? '<span class="badge badge-neutral">You proposed this</span>' : ''}
                     ${a.unit ? `<span class="badge badge-neutral">${esc(a.unit)}</span>` : ''}
                     <p class="small muted" style="margin:4px 0">${esc(a.description || '')}</p>
-                    <p class="small" style="margin:0">Expected value: <strong>${a.expectedValue > 0 ? money(a.expectedValue, a.currency) : '—'}</strong>
+                    <p class="small" style="margin:0">
+                      Proposed by <strong>${esc(a.proposedByName || 'unknown')}</strong>
+                      <span class="muted">· ${esc(fmtDateTime(a.proposedAt))}</span>
+                      <span class="muted"> · </span>Status: <strong>${esc(word(a.status))}</strong>
+                    </p>
+                    <p class="small" style="margin:2px 0 0">
+                      ${a.approvedByName
+                        ? `Approved by <strong>${esc(a.approvedByName)}</strong>${a.approvalNote ? `: “${esc(a.approvalNote)}”` : ''}`
+                        : a.status === 'proposed'
+                          ? '<span class="muted">Approver: not yet decided — an Executive on this case must approve it.</span>'
+                          : a.rejectionReason
+                            ? `Rejected: “${esc(a.rejectionReason)}”`
+                            : '<span class="muted">Approver: —</span>'}
+                    </p>
+                    <p class="small" style="margin:2px 0 0">Expected value: <strong>${a.expectedValue > 0 ? money(a.expectedValue, a.currency) : '—'}</strong>
                       <span class="muted"> · expected, not received</span>
-                      ${a.approvedByName ? `<br>Approved by ${esc(a.approvedByName)}${a.approvalNote ? `: “${esc(a.approvalNote)}”` : ''}` : ''}
-                      ${a.rejectionReason ? `<br>Rejected: “${esc(a.rejectionReason)}”` : ''}</p>
+                      ${a.rejectionReason && a.approvedByName ? `<br>Rejected: “${esc(a.rejectionReason)}”` : ''}
+                      ${a.startedAt ? `<br><span class="muted">Work started ${esc(fmtDateTime(a.startedAt))}</span>` : ''}
+                      ${a.completedAt ? `<br><span class="muted">Marked done ${esc(fmtDateTime(a.completedAt))}</span>` : ''}</p>
                   </div>
                   <div class="row no-print" style="gap:6px;flex-wrap:wrap;align-items:flex-start">
                     ${a.canApprove ? `<button class="btn btn-primary btn-sm" data-approve="${a.id}">Approve…</button>
@@ -1009,11 +1025,19 @@ async function workspace(id, tab) {
             <div class="kpi"><div class="kpi-label">Received</div><div class="kpi-value">${money(d.totals.received)}</div>
               <div class="kpi-hint">cash with proof and a second check</div></div>
           </div>
+          ${d.counts && d.counts.receivedPending > 0 ? `<p class="small" style="margin:-8px 0 8px">
+            <span class="badge badge-warn">Pending second check</span>
+            ${money(d.counts.receivedPending)} was recorded as received but is <strong>not</strong> in the received total until a different person verifies the proof.</p>` : ''}
           <div class="card section">
             <div class="card-title"><h2 style="margin:0">Decision Ledger</h2>
               <span class="small muted">append-only, tamper-evident</span></div>
+            <p class="small" style="margin:0 0 8px">
+              <span class="badge ${d.chain && d.chain.ok ? 'badge-good' : 'badge-bad'}">${d.chain && d.chain.ok ? 'Hash chain verified' : 'Chain BROKEN'}</span>
+              <span class="muted">${d.chain ? `${d.chain.checked} entries in this company’s chain, each one sealed with the hash of the entry before it.` : ''}</span>
+              ${d.chain && !d.chain.ok ? `<br><strong>Entry #${esc(String(d.chain.brokenAt))} does not match — treat this record as tampered with and follow the incident plan.</strong>` : ''}
+            </p>
             <div class="table-wrap"><table class="data cards">
-              <thead><tr><th>When</th><th>Who</th><th>Decision</th><th>Details</th><th>Amount</th></tr></thead>
+              <thead><tr><th>When</th><th>Who</th><th>Decision</th><th>Details</th><th>Amount</th><th>Chain</th></tr></thead>
               <tbody>${d.entries.length ? d.entries.map(e => `
                 <tr>
                   <td data-label="When" class="small muted">${esc(fmtDateTime(e.ts))}</td>
@@ -1021,9 +1045,12 @@ async function workspace(id, tab) {
                   <td data-label="Decision"><span class="badge ${e.decision === 'received_verified' ? 'badge-good' : e.decision === 'received' ? 'badge-warn' : 'badge-info'}">${esc(DECISION_WORD[e.decision] || e.decision)}</span></td>
                   <td data-label="Details" class="small">${esc(e.summary)}</td>
                   <td data-label="Amount">${e.amount != null ? `<strong>${money(e.amount, e.currency)}</strong>` : '—'}</td>
-                </tr>`).join('') : '<tr><td colspan="5" class="muted small">No entries yet for this case.</td></tr>'}</tbody>
+                  <td data-label="Chain" class="small"><code title="${esc(e.hash || '')}
+linked to ${esc(e.prevHash || '')}">${esc(e.hashShort || '—')}</code></td>
+                </tr>`).join('') : '<tr><td colspan="6" class="muted small">No entries yet for this case.</td></tr>'}</tbody>
             </table></div>
             <p class="small muted" style="margin-top:8px">${esc(d.note)}</p>
+            <p class="small muted" style="margin-top:4px">Entries can be added, never edited or deleted. Changing one character of any entry breaks the chain for every entry after it — that is how tampering gets caught.</p>
           </div>
           <div class="grid grid-2 section">
             ${can.enterExpected ? `

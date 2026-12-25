@@ -21,7 +21,7 @@ router.get('/', (req, res) => {
   const page = Math.max(Number(q.page) || 1, 1);
   const items = db.prepare(`
     SELECT id, ts, actor_label, decision, entity_type, entity_id, summary,
-      amount, currency, amount_base, hash
+      amount, currency, amount_base, prev_hash, hash
     FROM ledger WHERE company_id = ?
     ORDER BY id DESC LIMIT ? OFFSET ?
   `).all(req.user.companyId, pageSize, (page - 1) * pageSize);

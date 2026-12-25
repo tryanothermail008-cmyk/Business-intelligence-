@@ -160,8 +160,8 @@ Tab strip shows only tabs the role can open (server returns levels).
 | **Data** | Figures from public reports with source + audited flag next to every number, datasets, risk score |
 | **Findings** | Flags with severity, amount (**found, not recovered**), link to full finding detail + evidence rows |
 | **Analysis** | ≤6 KPIs (worry score, money at risk, DSO, leverage, provision coverage, months in arrears), what-if runs (slip months / never-paid %) re-runnable by edit-level roles, full metric table with sources |
-| **Actions** | Propose form, status badges, SoD badges (“You proposed this”), approve/reject/start/complete with required notes |
-| **Decision Ledger** | Totals kept **separate** (found / approved / received), append-only entries, enter-expected (Analyst), sign-off (Exec), confirm received with proof (Dept), second check (different person) |
+| **Actions** | Propose form; each action shows **who proposed it and when**, its status in words, **who approved it and their note** (or “not yet decided”), the expected value (expected, *not* received), start/completion times; SoD badge (“You proposed this”); approve / reject (reason required) / start / complete (note required) with required notes |
+| **Decision Ledger** | Totals kept **separate** (found / approved / received); **Hash chain verified — N entries** at the top (or *Chain BROKEN at entry #N*); every row shows its short chain code (full hash + link on hover); pending receipts shown apart from the received total; enter-expected (Analyst), sign-off (Exec), confirm received with proof (Dept), second check (a different person, once per receipt) |
 | **Team** | Members with their role on this case and their **access level** (None / View / Comment / Edit / Approve, from the access table for that role — the same person can have a different level on another case), the tabs they can open, a plain list of what they can do, add/remove (owner, audited), read-only matrix of who-can-do-what |
 | **Activity** | Comment composer (@mentions), four handoff buttons with required notes, merged history of events/comments/handoffs (who/when/why) |
 | **Report** | Printable report with watermark line (“Exported by … — sample data”), Print/PDF, CSV exports (watermarked, audited, level-gated) |
@@ -175,7 +175,14 @@ recorded as received but not yet second-checked — each with who, what and sinc
 when. A closed case says nobody is waiting.
 
 **Found / approved / received are always kept separate** — expected value
-never counts as cash.
+never counts as cash. A receipt recorded by one person is *pending* until a
+different person checks the proof, and one receipt can only be checked once, so
+the same cash can never be counted twice.
+
+**The database enforces the two promises**: triggers refuse any edit or deletion
+of a Decision Ledger entry (append-only) and refuse an approval whose approver is
+the person who proposed it (separation of duties). The hash chain then makes any
+edit — were one possible — detectable at the exact entry.
 
 ## 10. Collaboration
 

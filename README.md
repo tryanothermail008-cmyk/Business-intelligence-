@@ -113,6 +113,7 @@ promoted explicitly from a READY deployment.
 | `node scripts/step3-tests.js` — Master Build Prompt Step 3 proof | **96 / 96** |
 | `node scripts/step4-tests.js` — Master Build Prompt Step 4 proof | **100 / 100** |
 | `node scripts/step5-tests.js` — Master Build Prompt Step 5 proof (upload, cleaning, data health, findings) | **63 / 63** |
+| `node scripts/step6-tests.js` — Master Build Prompt Step 6 proof (role dashboards, three money numbers, reports, print) | **59 / 59** |
 | `npm run audit` — per-feature MVP probe across steps 1–9 | **45 built · 0 missing · 0 errors** |
 | `node scripts/restore-test.js` — backup restore + chain verification | **PASSED** |
 | `npm run build` — syntax gate on server + client | **clean** |

@@ -1122,6 +1122,24 @@ router.get('/:id/activity', (req, res) => {
 function safeJson(s) { try { return JSON.parse(s || '[]'); } catch (e) { return []; } }
 
 /* --- Report + export (role-restricted, logged, watermarked) --- */
+const DECISION_WORDS = {
+  expected: 'Expected value recorded',
+  case_signed_off: 'Signed off by an executive',
+  received: 'Money recorded as received (waiting for a second check)',
+  received_verified: 'Receipt confirmed by a second person',
+  case_action_approved: 'Action approved',
+  case_action_rejected: 'Action rejected',
+  'action.proposed': 'Action proposed',
+  'action.approved': 'Action approved',
+  'action.rejected': 'Action rejected',
+  'action.started': 'Work started',
+  'action.completed': 'Work completed',
+  'action.cancelled': 'Action cancelled',
+  'finding.dismissed': 'Finding dismissed',
+  'finding.restored': 'Finding restored',
+  stage_move: 'Stage moved',
+};
+
 router.get('/:id/report', (req, res) => {
   const ctx = loadTab(req, res, 'report', 'view');
   if (!ctx) return;
@@ -1138,10 +1156,49 @@ router.get('/:id/report', (req, res) => {
     `SELECT ts, actor_label, decision, summary, amount, currency FROM ledger
      WHERE case_id = ? ORDER BY id DESC LIMIT 20`
   ).all(c.id);
+  // "What was decided" - the decisions themselves, in plain words, and the
+  // "next steps" the prompt asks for. Both are code-generated from stored rows,
+  // never written by a model, so a report cannot invent a decision.
+  const decisions = ledger.filter(e => e.decision && !['received_verified'].includes(e.decision))
+    .slice(0, 8).map(e => ({
+      at: e.ts, who: e.actor_label, decision: e.decision,
+      words: DECISION_WORDS[e.decision] || e.decision,
+      summary: e.summary || '',
+      amount: e.amount, currency: e.currency,
+    }));
+  const nextSteps = [];
+  const pending = actions.filter(a => a.status === 'proposed');
+  if (pending.length) {
+    nextSteps.push(`${pending.length} action${pending.length === 1 ? ' is' : 's are'} waiting for a second person to approve or reject.`);
+  }
+  const inProgress = actions.filter(a => a.status === 'in_progress');
+  if (inProgress.length) nextSteps.push(`${inProgress.length} approved action${inProgress.length === 1 ? ' is' : 's are'} in progress — mark done with a note when the work is complete.`);
+  if (stats.received === 0 && stats.approved > 0) {
+    nextSteps.push('No money has been recorded as received yet on this case.');
+  }
+  if (c.stage !== 'Closed') {
+    nextSteps.push(`Move the stage on when this case is done (currently "${c.stage}").`);
+  }
+  if (c.due_date) {
+    const overdue = c.due_date < nowIso().slice(0, 10);
+    nextSteps.push(`The case is due ${c.due_date}${overdue ? ' — that date has passed.' : '.'}`);
+  }
+  if (!nextSteps.length) nextSteps.push('Nothing is outstanding on this case.');
   res.json({
     case: { id: c.id, name: c.name, summary: c.summary, stage: c.stage,
       severity: c.severity, dueDate: c.due_date, sampleLabel: c.sample_label },
     stats, findings, actions, ledger,
+    decisions, nextSteps,
+    slide: {
+      title: c.name,
+      stage: c.stage,
+      severity: c.severity,
+      dueDate: c.due_date,
+      identified: stats.found, approved: stats.approved, received: stats.received,
+      baseCurrency: req.user.baseCurrency || 'NGN',
+      headline: decisions.length ? decisions[0].words : 'No decision recorded yet',
+      nextStep: nextSteps[0],
+    },
     generatedBy: req.user.name, generatedAt: nowIso(),
     note: 'Found, approved and received are kept separate. Sample case — public figures, not verified findings.',
   });

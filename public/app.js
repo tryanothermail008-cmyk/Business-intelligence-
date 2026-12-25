@@ -680,6 +680,7 @@ const routes = [
   [/^#\/cases\/(\d+)\/report$/, (m) => viewCaseReport(Number(m[1]))],
   [/^#\/cases\/(\d+)\/([\w-]+)$/, (m) => window.CasesUI && CasesUI.workspace(Number(m[1]), m[2])],
   [/^#\/cases\/(\d+)$/, (m) => window.CasesUI && CasesUI.workspace(Number(m[1]), 'overview')],
+  [/^#\/portfolio\/report$/, () => window.CasesUI && CasesUI.portfolioReport()],
   [/^#\/portfolio$/, () => window.CasesUI && CasesUI.portfolio()],
   [/^#\/settings$/, viewSettings],
   [/^#\/admin\/matrix$/, viewAdminMatrix],
@@ -2102,6 +2103,31 @@ function renderDashboard(name, opts, data, f) {
   body.innerHTML = `
     ${filtersHtml(opts, f, name)}
     ${data.scopeNote ? `<div class="scope-note">🔒 ${esc(data.scopeNote)}</div>` : ''}
+    ${data.trio ? `
+      <div class="trio section" aria-label="Money in three numbers">
+        <div class="trio-head">
+          <h2>Money in three numbers</h2>
+          <span class="small muted">Never added together — each is a different kind of number.</span>
+        </div>
+        <div class="trio-grid">
+          <div class="trio-item identified">
+            <div class="trio-label">Identified</div>
+            <div class="trio-value">${money(data.trio.identified.value, base)}</div>
+            <div class="trio-hint">Rule-based estimate from your rows · ${num(data.trio.identified.count)} open findings</div>
+          </div>
+          <div class="trio-item approved">
+            <div class="trio-label">Approved</div>
+            <div class="trio-value">${money(data.trio.approved.value, base)}</div>
+            <div class="trio-hint">A second person authorised chasing it · ${num(data.trio.approved.count)} actions</div>
+          </div>
+          <div class="trio-item received">
+            <div class="trio-label">Received</div>
+            <div class="trio-value">${money(data.trio.received.value, base)}</div>
+            <div class="trio-hint">Money in, checked by a different person · ${num(data.trio.received.count)} receipts</div>
+          </div>
+        </div>
+      </div>` : ''}
+
     <div class="kpis section" aria-label="Headline figures">
       ${data.kpis.map(k => `
         <div class="kpi ${k.tone || ''}">
@@ -2129,6 +2155,61 @@ function renderDashboard(name, opts, data, f) {
           <span><i style="background:#10b981"></i>Collected</span>
         </div>
         ${trendSvg(data.trend, base)}
+      </div>` : ''}
+
+    ${data.ageing && data.ageing.length ? `
+      <div class="card section">
+        <div class="card-title"><h2 style="margin:0">Receivables ageing</h2>
+          <span class="small muted">Open value by days past due, in ${esc(base)}</span></div>
+        <div class="table-wrap"><table class="data" id="ageing-table">
+          <thead><tr><th>Bucket</th><th class="num">Invoices</th><th class="num">Open value</th></tr></thead>
+          <tbody>${data.ageing.map(b => `<tr data-bucket="${esc(b.key)}">
+            <td>${esc(b.bucket)}</td><td class="num">${num(b.count)}</td>
+            <td class="num">${money(b.value, base)}</td></tr>`).join('')}</tbody>
+        </table></div>
+      </div>` : ''}
+
+    ${data.topRisks && data.topRisks.length ? `
+      <div class="card section">
+        <div class="card-title"><h2 style="margin:0">Top risks by rule</h2>
+          <span class="small muted">Open findings · identified value · decisions this month: <strong>${num(data.decisionsThisMonth || 0)}</strong></span></div>
+        <div class="table-wrap"><table class="data" id="risk-table">
+          <thead><tr><th>Rule</th><th class="num">Open findings</th><th class="num">Identified value</th></tr></thead>
+          <tbody>${data.topRisks.map(r => `<tr><td>${esc(ruleLabel(r.rule))}</td>
+            <td class="num">${num(r.count)}</td><td class="num">${money(r.value, base)}</td></tr>`).join('')}</tbody>
+        </table></div>
+      </div>` : ''}
+
+    ${data.stuck ? `
+      <div class="card section" id="stuck-card">
+        <div class="card-title"><h2 style="margin:0">Items stuck</h2>
+          <span class="small muted">${esc(data.stuck.label)}</span></div>
+        <div class="kpis">
+          <div class="kpi ${data.stuck.slowActions.count ? 'warn' : 'good'}">
+            <div class="kpi-label">In progress over ${data.stuck.slowActions.afterDays} days</div>
+            <div class="kpi-value">${num(data.stuck.slowActions.count)}</div>
+            <div class="kpi-hint">${money(data.stuck.slowActions.value, base)} expected</div></div>
+          <div class="kpi ${data.stuck.overdueCases ? 'bad' : 'good'}">
+            <div class="kpi-label">Cases past their due date</div>
+            <div class="kpi-value">${num(data.stuck.overdueCases)}</div>
+            <div class="kpi-hint">Stage is not Closed</div></div>
+        </div>
+      </div>` : ''}
+
+    ${data.tasks ? `
+      <div class="card section" id="task-card">
+        <div class="card-title"><h2 style="margin:0">Your open tasks and deadlines</h2>
+          <span class="small muted">${num(data.taskSummary ? data.taskSummary.open : data.tasks.length)} open
+            ${data.taskSummary && data.taskSummary.overdue ? `· <strong class="bad">${num(data.taskSummary.overdue)} past due</strong>` : ''}</span></div>
+        ${data.tasks.length ? `<div class="table-wrap"><table class="data" id="task-table">
+          <thead><tr><th>Task</th><th>Case</th><th>Status</th><th>Due</th></tr></thead>
+          <tbody>${data.tasks.map(t => `<tr class="${t.overdue ? 'is-overdue' : ''}">
+            <td>${esc(t.title)}</td>
+            <td>${t.caseId ? `<a href="#/cases/${t.caseId}">${esc(t.caseName || 'Case ' + t.caseId)}</a>` : '—'}</td>
+            <td>${esc(titleCase(t.status))}</td>
+            <td>${t.dueDate ? esc(fmtDate(t.dueDate)) + (t.overdue ? ' <span class="badge badge-bad">late</span>' : '') : 'No date'}</td>
+          </tr>`).join('')}</tbody></table></div>`
+          : `<p class="muted small">Nothing open in your unit right now.</p>`}
       </div>` : ''}
 
     ${data.breakdown && data.breakdown.length ? `
@@ -2161,6 +2242,19 @@ function renderDashboard(name, opts, data, f) {
   $$('tr[data-evidence]').forEach(tr => tr.onclick = () => showEvidence(name, tr.dataset.evidence, tr.dataset.kind));
   $$('.health-ds').forEach(a => a.onclick = (e) => { e.stopPropagation(); });
 }
+
+/** Plain words for a rule code (the engine's codes are internal). */
+const RULE_NAMES = {
+  OVERDUE_INVOICE: 'Unpaid invoice past due',
+  UNAPPROVED_DISCOUNT: 'Invoice far below customer norm',
+  BELOW_CONTRACT_PRICE: 'Invoice priced below the contract rate',
+  TERMS_NOT_ENFORCED: 'Contract terms not enforced',
+  NO_ACTIVE_CONTRACT: 'Invoiced without an active contract',
+  CONTRACT_NOT_BILLED: 'Active contract behind billing schedule',
+  OVERPAYMENT: 'Payments exceed the invoice',
+  PAYMENT_WITHOUT_INVOICE: 'Payment not matched to an invoice',
+};
+function ruleLabel(code) { return RULE_NAMES[code] || titleCase(String(code || '').toLowerCase()); }
 
 function titleCase(s) {
   return String(s).replace(/[_A-Z]/g, m => ' ' + m).replace(/^./, c => c.toUpperCase()).trim();
@@ -5309,6 +5403,29 @@ function buildReportHtml(o) {
     </header>
     ${o.bannerNote ? `<div class="alert ${o.sample ? 'alert-warn' : 'alert-info'}" role="note">${esc(o.bannerNote)}</div>` : ''}
 
+    ${o.slide ? `
+    <section class="slide-summary report-section" id="slide-summary">
+      <h2>Stakeholder summary — one page</h2>
+      <div class="slide-grid">
+        <div class="slide-cell"><span class="slide-label">Case</span>
+          <strong>${esc(o.slide.title)}</strong>
+          <span class="small muted">${esc(o.slide.stage || '')}${o.slide.dueDate ? ' · due ' + esc(fmtDate(o.slide.dueDate)) : ''}</span></div>
+        <div class="slide-cell"><span class="slide-label">Identified</span>
+          <strong>${money(o.slide.identified || 0)}</strong>
+          <span class="small muted">rule-based, not cash</span></div>
+        <div class="slide-cell"><span class="slide-label">Approved</span>
+          <strong>${money(o.slide.approved || 0)}</strong>
+          <span class="small muted">authorised by a second person</span></div>
+        <div class="slide-cell"><span class="slide-label">Received</span>
+          <strong>${money(o.slide.received || 0)}</strong>
+          <span class="small muted">verified actual cash</span></div>
+        <div class="slide-cell wide"><span class="slide-label">Last decision</span>
+          <strong>${esc(o.slide.headline || 'None recorded yet')}</strong></div>
+        <div class="slide-cell wide"><span class="slide-label">Next step</span>
+          <strong>${esc(o.slide.nextStep || '')}</strong></div>
+      </div>
+    </section>` : ''}
+
     <section class="report-kpis kpis">
       ${kp('Identified', money(stats.found || 0), 'money we may be losing — not yet recovered', 'bad')}
       ${kp('Approved', money(stats.approved || 0), 'agreed to pursue — still not cash', 'warn')}
@@ -5368,6 +5485,27 @@ function buildReportHtml(o) {
             <td>${money(a.expectedValue || 0)}</td></tr>`).join('')}</tbody>
       </table></div>
       <p class="small muted">Separation of duties: proposer ≠ approver; receiver ≠ verifier. Nothing executes without approval.</p>
+    </section>` : ''}
+
+    ${o.decisions && o.decisions.length ? `
+    <section class="report-section" id="report-decisions">
+      <h2>What was decided (${o.decisions.length})</h2>
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>When</th><th>Who</th><th>Decision</th><th>Amount</th></tr></thead>
+        <tbody>${o.decisions.map(x => `<tr>
+          <td class="small muted">${esc(fmtDate(x.at))}</td>
+          <td class="small">${esc(x.who || '')}</td>
+          <td class="small">${esc(x.words || x.decision || '')}${x.summary ? `<br><span class="muted">${esc(x.summary)}</span>` : ''}</td>
+          <td class="small">${x.amount != null ? money(x.amount, x.currency) : '—'}</td></tr>`).join('')}</tbody>
+      </table></div>
+    </section>` : ''}
+
+    ${o.nextSteps && o.nextSteps.length ? `
+    <section class="report-section" id="report-next-steps">
+      <h2>Next steps</h2>
+      <ol class="small" style="color:var(--ink-2);line-height:1.8;padding-left:20px">
+        ${o.nextSteps.map(x => `<li>${esc(x)}</li>`).join('')}
+      </ol>
     </section>` : ''}
 
     <footer class="report-foot">
@@ -5545,10 +5683,11 @@ async function viewCaseReport(id) {
   v.innerHTML = `<h1>Case report</h1>
     <div class="skeleton" style="height:320px;border-radius:14px"></div>`;
   try {
-    const [d, f, a] = await Promise.all([
+    const [d, f, a, rep] = await Promise.all([
       api(`/api/cases/${id}`),
       api(`/api/cases/${id}/findings`),
       api(`/api/cases/${id}/actions`),
+      api(`/api/cases/${id}/report`).catch(() => null),
     ]);
     if (seq !== viewSeq) return;
     const stageIndex = Math.max(0, REPORT_STAGES.indexOf(d.case.stage));
@@ -5570,6 +5709,9 @@ async function viewCaseReport(id) {
       actions: (a.actions || []).map(x => ({
         title: x.title, status: x.status, expectedValue: x.expectedValue,
       })),
+      decisions: rep ? rep.decisions || [] : [],
+      nextSteps: rep ? rep.nextSteps || [] : [],
+      slide: rep ? rep.slide || null : null,
       roleNote: `viewed as ${d.myRolePlain}`,
       backHref: `#/cases/${id}`,
       backLabel: 'Back to workspace',

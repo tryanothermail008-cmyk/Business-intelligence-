@@ -496,6 +496,201 @@ function dataHealth(companyId) {
 
 function headline(kpis) { return kpis.slice(0, 6); }
 
+/**
+ * The three money numbers, from the one place they are recorded:
+ *   identified - open findings (rule-computed leakage, never cash)
+ *   approved   - actions that a second person authorised
+ *   received   - ledger entries whose receipt a *different* person verified
+ * They are never added together, and every screen that shows money shows which
+ * of the three it is (Master Build Prompt PART 6).
+ */
+function moneyTrio(companyId, user, f) {
+  const db = getDb();
+  const unit = f && f.unit ? f.unit : null;
+  const unitSql = unit ? ' AND unit = ?' : '';
+  const unitParams = unit ? [unit] : [];
+
+  // "Identified" means leakage the rules found in the company's own money data.
+  // Company screening (public filings) produces findings too, but they are a
+  // different kind of number and are kept on the Screening page, not mixed in.
+  const { SCREEN_CATALOG } = require('./screen');
+  const screenCodes = SCREEN_CATALOG.map(c => c.code);
+  const screenSql = screenCodes.length
+    ? ` AND rule_code NOT IN (${screenCodes.map(() => '?').join(',')})` : '';
+  const found = db.prepare(`SELECT COALESCE(SUM(COALESCE(value_base, value)), 0) AS v,
+      COUNT(*) AS n FROM findings WHERE company_id = ? AND status = 'new'${screenSql}${unitSql}`)
+    .get(companyId, ...screenCodes, ...unitParams);
+
+  const approved = db.prepare(`SELECT COALESCE(SUM(COALESCE(expected_base, expected_value)), 0) AS v,
+      COUNT(*) AS n FROM actions WHERE company_id = ?
+      AND status IN ('approved','in_progress','completed')${unitSql}`)
+    .get(companyId, ...unitParams);
+
+  // Receipts are tied to cases, not to units, so a department sees the ones on
+  // cases that carry work in their unit.
+  // A department user whose unit has no rows of its own still sees the work on
+  // the cases they are on - same three numbers, narrower scope.
+  if (unit && user && user.id && user.role === 'department' && !found.n && !approved.n) {
+    const ids = memberCaseIds(db, companyId, user.id);
+    if (ids.length) {
+      const marks = ids.map(() => '?').join(',');
+      const f2 = db.prepare(`SELECT COALESCE(SUM(COALESCE(value_base, value)), 0) AS v, COUNT(*) AS n
+        FROM findings WHERE company_id = ? AND status = 'new' AND case_id IN (${marks})`)
+        .get(companyId, ...ids);
+      const a2 = db.prepare(`SELECT COALESCE(SUM(COALESCE(expected_base, expected_value)), 0) AS v, COUNT(*) AS n
+        FROM actions WHERE company_id = ? AND status IN ('approved','in_progress','completed')
+        AND case_id IN (${marks})`).get(companyId, ...ids);
+      const r2 = db.prepare(`SELECT COALESCE(SUM(COALESCE(amount_base, amount)), 0) AS v, COUNT(*) AS n
+        FROM ledger WHERE company_id = ? AND decision = 'received_verified' AND case_id IN (${marks})`)
+        .get(companyId, ...ids);
+      const w2 = db.prepare(`SELECT COUNT(*) AS n FROM actions WHERE company_id = ?
+        AND status = 'proposed' AND case_id IN (${marks})`).get(companyId, ...ids).n;
+      return {
+        identified: { value: round2(f2.v), count: f2.n, label: 'Identified (rule-based, not cash)' },
+        approved: { value: round2(a2.v), count: a2.n, label: 'Approved by a second person (authorised, not cash)' },
+        received: { value: round2(r2.v), count: r2.n, label: 'Received and verified (actual cash)' },
+        approvalsWaiting: w2,
+        decisionsThisMonth: db.prepare(`SELECT COUNT(*) AS n FROM ledger WHERE company_id = ? AND ts >= ?`)
+          .get(companyId, new Date().toISOString().slice(0, 8) + '01').n,
+        monthStart: new Date().toISOString().slice(0, 8) + '01',
+        scope: 'cases you are on',
+        note: 'Identified, approved and received are three separate numbers and are never added together.',
+      };
+    }
+  }
+
+  const verified = unit
+    ? db.prepare(`SELECT COALESCE(SUM(COALESCE(amount_base, amount)), 0) AS v, COUNT(*) AS n
+        FROM ledger WHERE company_id = ? AND decision = 'received_verified'
+        AND case_id IN (SELECT DISTINCT case_id FROM actions WHERE company_id = ? AND unit = ? AND case_id IS NOT NULL)`)
+      .get(companyId, companyId, unit)
+    : db.prepare(`SELECT COALESCE(SUM(COALESCE(amount_base, amount)), 0) AS v,
+        COUNT(*) AS n FROM ledger WHERE company_id = ?
+        AND decision = 'received_verified'`).get(companyId);
+
+  const waiting = db.prepare(`SELECT COUNT(*) AS n FROM actions WHERE company_id = ?
+      AND status = 'proposed'${unitSql}`).get(companyId, ...unitParams).n;
+
+  const monthStart = new Date().toISOString().slice(0, 8) + '01';
+  const decisions = db.prepare(`SELECT COUNT(*) AS n FROM ledger WHERE company_id = ? AND ts >= ?`)
+    .get(companyId, monthStart).n;
+
+  return {
+    identified: { value: round2(found.v), count: found.n,
+      label: 'Identified (rule-based, not cash)' },
+    approved: { value: round2(approved.v), count: approved.n,
+      label: 'Approved by a second person (authorised, not cash)' },
+    received: { value: round2(verified.v), count: verified.n,
+      label: 'Received and verified (actual cash)' },
+    approvalsWaiting: waiting,
+    decisionsThisMonth: decisions,
+    monthStart,
+    note: 'Identified, approved and received are three separate numbers and are never added together.',
+  };
+}
+
+/** Open value of the findings that belong to the named rules. */
+function openValueForRules(companyId, f, codes) {
+  const db = getDb();
+  const marks = codes.map(() => '?').join(',');
+  const unitSql = f && f.unit ? ' AND unit = ?' : '';
+  const params = [companyId, ...codes, ...(f && f.unit ? [f.unit] : [])];
+  const r = db.prepare(`SELECT COALESCE(SUM(COALESCE(value_base, value)), 0) AS v, COUNT(*) AS n
+    FROM findings WHERE company_id = ? AND status = 'new' AND rule_code IN (${marks})${unitSql}`)
+    .get(...params);
+  return { value: round2(r.v), count: r.n };
+}
+
+/** Receivables ageing, buckets by days past due (current = not yet due). */
+function ageingBuckets(companyId, f) {
+  const db = getDb();
+  const w = whereFor('invoices', f);
+  const rows = db.prepare(`SELECT invoice_no, amount, currency, due_date FROM invoices
+    WHERE ${w.sql}`).all(companyId, ...w.params);
+  const rates = fxMap();
+  const paid = new Map();
+  for (const p of db.prepare('SELECT invoice_no, amount FROM payments WHERE company_id = ?').all(companyId)) {
+    const k = String(p.invoice_no || '').trim().toUpperCase();
+    if (k) paid.set(k, (paid.get(k) || 0) + (Number(p.amount) || 0));
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  const buckets = [
+    { key: 'current', label: 'Not yet due', min: -1e9, max: 0, count: 0, value: 0 },
+    { key: 'd1_30', label: '1-30 days past due', min: 1, max: 30, count: 0, value: 0 },
+    { key: 'd31_60', label: '31-60 days past due', min: 31, max: 60, count: 0, value: 0 },
+    { key: 'd61_90', label: '61-90 days past due', min: 61, max: 90, count: 0, value: 0 },
+    { key: 'd90plus', label: 'Over 90 days past due', min: 91, max: 1e9, count: 0, value: 0 },
+  ];
+  for (const r of rows) {
+    const open = (Number(r.amount) || 0) - (paid.get(String(r.invoice_no || '').trim().toUpperCase()) || 0);
+    if (open <= 0.005) continue;
+    const overdue = r.due_date ? Math.round((new Date(today) - new Date(r.due_date)) / 86400000) : 0;
+    const b = buckets.find(x => overdue >= x.min && overdue <= x.max) || buckets[4];
+    b.count++;
+    b.value += toBase(open, r.currency, rates) || 0;
+  }
+  return buckets.map(b => ({ bucket: b.label, key: b.key, count: b.count, value: round2(b.value) }))
+    .filter(b => b.count > 0);
+}
+
+/** Actions that have been in progress too long, and cases past their due date. */
+function stuckItems(companyId, f) {
+  const db = getDb();
+  const today = new Date().toISOString().slice(0, 10);
+  const cutoff = new Date(Date.now() - 30 * 86400000).toISOString();
+  const unitSql = f && f.unit ? ' AND unit = ?' : '';
+  const unitParams = f && f.unit ? [f.unit] : [];
+  const slowActions = db.prepare(`SELECT COUNT(*) AS n, COALESCE(SUM(COALESCE(expected_base, expected_value)), 0) AS v
+    FROM actions WHERE company_id = ? AND status = 'in_progress' AND started_at < ?${unitSql}`)
+    .get(companyId, cutoff, ...unitParams);
+  const overdueCases = db.prepare(`SELECT COUNT(*) AS n FROM cases
+    WHERE company_id = ? AND due_date IS NOT NULL AND due_date < ? AND stage <> 'Closed'`)
+    .get(companyId, today).n;
+  return {
+    slowActions: { count: slowActions.n, value: round2(slowActions.v), afterDays: 30 },
+    overdueCases,
+    label: 'Work in progress for more than 30 days, plus cases past their due date',
+  };
+}
+
+/** Cases this person is a member of (the department fallback). */
+function memberCaseIds(db, companyId, userId) {
+  return db.prepare(`SELECT DISTINCT m.case_id FROM case_members m
+    JOIN cases c ON c.id = m.case_id
+    WHERE m.user_id = ? AND c.company_id = ?`).all(userId, companyId).map(r => r.case_id);
+}
+
+/** The prompts: this unit's open actions and the dates they are due. */
+function myTasks(companyId, f, user) {
+  const db = getDb();
+  const unit = (user && user.role === 'department' && user.businessUnit) ? user.businessUnit
+    : (f && f.unit) || null;
+  const select = `SELECT a.id, a.title, a.status, a.expected_value, a.currency,
+      a.expected_base, a.proposed_at, a.started_at, c.id AS case_id, c.name AS case_name, c.due_date
+    FROM actions a
+    LEFT JOIN cases c ON c.id = a.case_id
+    WHERE a.company_id = ? AND a.status IN ('proposed','approved','in_progress')`;
+  const order = ' ORDER BY (c.due_date IS NULL), c.due_date, a.id';
+  let rows = db.prepare(select + (unit ? ' AND a.unit = ?' : '') + order)
+    .all(companyId, ...(unit ? [unit] : []));
+  // A unit can be named "Billing" while the data's units are delivery units; a
+  // person in that position still has work, so fall back to the cases they are
+  // actually on and say so, rather than showing them an empty page.
+  if (!rows.length && user && user.id) {
+    rows = db.prepare(select + ` AND a.case_id IN (SELECT m.case_id FROM case_members m
+      WHERE m.user_id = ?)` + order).all(companyId, user.id);
+  }
+  const today = new Date().toISOString().slice(0, 10);
+  return rows.slice(0, 25).map(r => ({
+    id: r.id, title: r.title, status: r.status,
+    caseId: r.case_id, caseName: r.case_name,
+    dueDate: r.due_date || null,
+    overdue: !!(r.due_date && r.due_date < today),
+    value: round2(r.expected_base || r.expected_value || 0),
+    currency: r.currency || null,
+  }));
+}
+
 function buildDashboard(name, companyId, f, user) {
   const a = aggregate(companyId, f);
   const rates = fxMap();
@@ -504,7 +699,11 @@ function buildDashboard(name, companyId, f, user) {
   const base = BASE;
   const convNote = `Converted to ${base} at sample FX rates (${ratesInfo.map(r => `${r.currency}=${r.rate_to_base} as of ${r.as_of}`).join(', ') || 'no rates configured'}). Rates are sample reference data, not market quotes.`;
 
-  const insufficient = a.invoiceCount === 0 && a.paymentCount === 0 && a.contractCount === 0;
+  let insufficient = a.invoiceCount === 0 && a.paymentCount === 0 && a.contractCount === 0;
+  // The department dashboard is about this team's tasks and deadlines, so a
+  // unit with open work but no invoice rows of its own still has something to
+  // show - that is exactly the case the Master Build Prompt describes.
+  if (insufficient && name === 'department' && myTasks(companyId, f, user).length) insufficient = false;
 
   const kpi = (id, label, value, hint, tone) => ({ id, label, value, hint: hint || null, tone: tone || null });
 
@@ -519,16 +718,33 @@ function buildDashboard(name, companyId, f, user) {
   }
 
   if (name === 'executive') {
+    // PART 6, Executive: money at stake in three amounts, approvals waiting,
+    // top risks, trend, decisions this month. Six headline figures at most.
+    const trioH = moneyTrio(companyId, user, f);
     const kpis = headline([
-      kpi('invoiced', 'Invoiced (period)', fmtMoney(a.invoicedBase, base), `${a.invoiceCount.toLocaleString()} invoices`),
-      kpi('collected', 'Collected (period)', fmtMoney(a.collectedBase, base), `${a.paymentCount.toLocaleString()} payments`),
-      kpi('outstanding', 'Outstanding now', fmtMoney(a.outstandingBase, base), `${a.outstandingRows.length.toLocaleString()} open invoices`, a.outstandingBase > 0 ? 'warn' : 'good'),
+      kpi('identified', 'Money identified', fmtMoney(trioH.identified.value, base),
+        `${trioH.identified.count.toLocaleString()} open findings — rule-based, not cash`, 'warn'),
+      kpi('approved', 'Approved for recovery', fmtMoney(trioH.approved.value, base),
+        `${trioH.approved.count.toLocaleString()} approved actions — authorised, not cash`),
+      kpi('received', 'Received (verified)', fmtMoney(trioH.received.value, base),
+        `${trioH.received.count.toLocaleString()} verified receipts — actual cash`, 'good'),
+      kpi('approvals', 'Approvals waiting', String(trioH.approvalsWaiting), 'Proposals a second person must decide'),
       kpi('overdue', 'Overdue', fmtMoney(a.overdueBase, base), `${a.overdueCount.toLocaleString()} invoices past due`, a.overdueCount > 0 ? 'bad' : 'good'),
       kpi('collection', 'Collection rate', a.collectionRate === null ? 'n/a' : a.collectionRate + '%', 'Collected / invoiced in period'),
-      kpi('contracts', 'Active contracts', a.activeContracts.toLocaleString(), `${a.contractCount.toLocaleString()} in period`),
     ]);
+    const db = getDb();
+    const riskCodes = require('./screen').SCREEN_CATALOG.map(c => c.code);
+    const risks = db.prepare(`SELECT rule_code, COUNT(*) AS n,
+        COALESCE(SUM(COALESCE(value_base, value)), 0) AS v
+      FROM findings WHERE company_id = ? AND status = 'new'
+      ${riskCodes.length ? `AND rule_code NOT IN (${riskCodes.map(() => '?').join(',')})` : ''}
+      ${f.unit ? 'AND unit = ?' : ''}
+      GROUP BY rule_code ORDER BY v DESC LIMIT 5`)
+      .all(companyId, ...riskCodes, ...(f.unit ? [f.unit] : []));
     return {
-      ...common, name, kpis,
+      ...common, name, kpis, trio: trioH,
+      decisionsThisMonth: trioH.decisionsThisMonth,
+      topRisks: risks.map(r => ({ rule: r.rule_code, count: r.n, value: round2(r.v) })),
       trend: trendSeries(companyId, f),
       table: topOutstanding(companyId, f),
       tableTitle: 'Largest open invoices',
@@ -537,35 +753,45 @@ function buildDashboard(name, companyId, f, user) {
   }
 
   if (name === 'finance') {
+    // PART 6, Finance: receivables, unbilled work, disputed items, ageing,
+    // collection progress.
+    const unbilled = openValueForRules(companyId, f, ['CONTRACT_NOT_BILLED', 'BELOW_CONTRACT_PRICE']);
+    const disputed = openValueForRules(companyId, f, ['NO_ACTIVE_CONTRACT', 'TERMS_NOT_ENFORCED']);
+    const ageing = ageingBuckets(companyId, f);
     const kpis = headline([
-      kpi('invoiced', 'Invoiced', fmtMoney(a.invoicedBase, base)),
-      kpi('collected', 'Collected', fmtMoney(a.collectedBase, base)),
-      kpi('outstanding', 'Outstanding', fmtMoney(a.outstandingBase, base), null, a.outstandingBase > 0 ? 'warn' : 'good'),
-      kpi('overdue', 'Overdue value', fmtMoney(a.overdueBase, base), `${a.overdueCount} invoices`, a.overdueCount ? 'bad' : 'good'),
+      kpi('outstanding', 'Receivables (open)', fmtMoney(a.outstandingBase, base), `${a.outstandingRows.length} open invoices`, a.outstandingBase > 0 ? 'warn' : 'good'),
+      kpi('unbilled', 'Unbilled work', fmtMoney(unbilled.value, base), `${unbilled.count} findings — work done the contract says should be billed`, 'warn'),
+      kpi('disputed', 'Disputed / at-risk items', fmtMoney(disputed.value, base), `${disputed.count} findings — invoiced outside the contract terms`, 'warn'),
+      kpi('ageing90', 'Over 90 days past due', fmtMoney((ageing.find(b => b.key === 'd90plus') || {}).value || 0, base), `${(ageing.find(b => b.key === 'd90plus') || {}).count || 0} invoices`, 'bad'),
       kpi('avgdays', 'Avg days to pay', a.avgDaysToPay === null ? 'n/a' : String(a.avgDaysToPay), a.avgDaysToPay === null ? 'No matched payments yet' : `based on ${a.avgDaysToPayN} matched invoices`),
-      kpi('paid', 'Invoices fully paid', `${a.fullyPaidCount} / ${a.invoiceCount}`),
+      kpi('collection', 'Collection progress', a.collectionRate === null ? 'n/a' : a.collectionRate + '%', 'Collected / invoiced in period'),
     ]);
     return {
-      ...common, name, kpis,
-      trend: trendSeries(companyId, f),
+      ...common, name, kpis, trio: moneyTrio(companyId, user, f),
+      ageing,
       table: topOutstanding(companyId, f),
       tableTitle: 'Open invoices by value',
+      trend: trendSeries(companyId, f),
       breakdown: byCurrencyTable(a),
     };
   }
 
   if (name === 'operations') {
+    // PART 6, Operations: delivery-versus-billing gaps, items stuck, by team.
+    const gap = openValueForRules(companyId, f, ['CONTRACT_NOT_BILLED', 'BELOW_CONTRACT_PRICE']);
+    const stuck = stuckItems(companyId, f);
     const unitsWithOverdue = new Set(a.outstandingRows.filter(r => r.isOverdue).map(r => r.unit || 'Unassigned')).size;
     const kpis = headline([
+      kpi('gap', 'Delivery vs billing gap', fmtMoney(gap.value, base), `${gap.count} findings — work delivered but not billed at the contract rate`, 'warn'),
+      kpi('stuck', 'Items stuck', String(stuck.slowActions.count + stuck.overdueCases), `${stuck.slowActions.count} in progress over ${stuck.slowActions.afterDays} days, ${stuck.overdueCases} cases past due`, (stuck.slowActions.count + stuck.overdueCases) ? 'bad' : 'good'),
+      kpi('unitsOverdue', 'Units with overdue', String(unitsWithOverdue), 'Business units carrying overdue value', unitsWithOverdue ? 'warn' : 'good'),
+      kpi('onTime', 'Paid on/before due', onTimeRate(a) + '%', 'Of matched, due-dated invoices'),
       kpi('invoices', 'Invoices processed', a.invoiceCount.toLocaleString()),
       kpi('payments', 'Payments recorded', a.paymentCount.toLocaleString()),
-      kpi('contracts', 'Contracts in period', a.contractCount.toLocaleString()),
-      kpi('onTime', 'Paid on/before due', onTimeRate(a) + '%', 'Of matched, due-dated invoices'),
-      kpi('unitsOverdue', 'Units with overdue', String(unitsWithOverdue), 'Business units carrying overdue value', unitsWithOverdue ? 'warn' : 'good'),
-      kpi('avgdays', 'Avg days to pay', a.avgDaysToPay === null ? 'n/a' : String(a.avgDaysToPay)),
     ]);
     return {
-      ...common, name, kpis,
+      ...common, name, kpis, trio: moneyTrio(companyId, user, f),
+      stuck,
       trend: trendSeries(companyId, f),
       table: recentRows(companyId, f),
       tableTitle: 'Most recent invoices',
@@ -574,17 +800,27 @@ function buildDashboard(name, companyId, f, user) {
   }
 
   if (name === 'department') {
+    // PART 6, Department: this team's open tasks and deadlines - not the whole
+    // company's money story.
     const scopeLabel = f.unit || 'All units you can access';
+    const tasks = myTasks(companyId, f, user);
+    const mine = tasks.filter(t => !t.overdue);
+    const late = tasks.filter(t => t.overdue);
     const kpis = headline([
-      kpi('invoiced', 'Invoiced', fmtMoney(a.invoicedBase, base), scopeLabel),
-      kpi('collected', 'Collected', fmtMoney(a.collectedBase, base)),
-      kpi('outstanding', 'Outstanding', fmtMoney(a.outstandingBase, base), null, a.outstandingBase > 0 ? 'warn' : 'good'),
-      kpi('overdue', 'Overdue', fmtMoney(a.overdueBase, base), `${a.overdueCount} invoices`, a.overdueCount ? 'bad' : 'good'),
-      kpi('invoices', 'Open invoices', String(a.outstandingRows.length)),
+      kpi('tasks', 'Open tasks', String(tasks.length), scopeLabel),
+      kpi('late', 'Past their due date', String(late.length), late.length ? 'Needs attention today' : 'Nothing late', late.length ? 'bad' : 'good'),
+      kpi('next', 'Due in the next 14 days', String(tasks.filter(t => {
+        if (!t.dueDate) return false;
+        const d = (new Date(t.dueDate) - Date.now()) / 86400000;
+        return d >= 0 && d <= 14;
+      }).length), 'Deadlines you can still make'),
+      kpi('outstanding', 'Outstanding in your unit', fmtMoney(a.outstandingBase, base), null, a.outstandingBase > 0 ? 'warn' : 'good'),
+      kpi('overdue', 'Overdue invoices', `${a.overdueCount}`, fmtMoney(a.overdueBase, base), a.overdueCount ? 'bad' : 'good'),
       kpi('collection', 'Collection rate', a.collectionRate === null ? 'n/a' : a.collectionRate + '%'),
     ]);
     return {
-      ...common, name, kpis,
+      ...common, name, kpis, trio: moneyTrio(companyId, user, f),
+      tasks: tasks.slice(0, 15), taskSummary: { open: tasks.length, overdue: late.length, soon: mine.length },
       trend: trendSeries(companyId, f),
       table: topOutstanding(companyId, f, 15),
       tableTitle: 'Your open invoices',

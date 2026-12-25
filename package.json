@@ -18,6 +18,7 @@
     "test:step3": "node --experimental-sqlite scripts/step3-tests.js",
     "test:step4": "node --experimental-sqlite scripts/step4-tests.js",
     "test:step5": "node --experimental-sqlite scripts/step5-tests.js",
+    "test:step6": "node --experimental-sqlite scripts/step6-tests.js",
     "audit": "node scripts/build-audit.js"
   },
   "dependencies": {

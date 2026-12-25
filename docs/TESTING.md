@@ -20,7 +20,7 @@ quality gates used before every commit/deploy of this project.
    **before** the step suites (which create cases). The step suites are written
    to tolerate a dirty database and can be re-run. Verified order with a fresh
    seed: `scenario-tests → ui-smoke → verify-security → step1-tests →
-   step2-tests → step3-tests → step4-tests → restore-test → step5-tests`.
+   step2-tests → step3-tests → step4-tests → restore-test → step5-tests → step6-tests`.
 3. **Server must be running** for all suites (default `http://localhost:4100`):
    ```bash
    npm start        # terminal 1
@@ -227,6 +227,33 @@ the role walls.
 **Notes:** the suite creates datasets and findings and mutates the sample
 company, so reseed before a preview. It reads `data/decisionlayer.db` with a
 read-only connection for the "original file untouched" and audit assertions.
+
+---
+
+## 2g. `node scripts/step6-tests.js` — Master Build Prompt Step 6 proof
+
+**What:** dashboards and reports. Checks the five role dashboards over the real
+API, then boots the real frontend in jsdom (only `fetch` is pointed at the test
+server) and clicks through the screens and the print button.
+
+**6 groups / 59 checks:**
+
+| # | Group | Proves |
+|---|---|---|
+| A | Role dashboards | admin, executive, finance, operations and department each get their own dashboard; each names its own figures (executive: identified/approved/received, overdue, collection rate, approvals waiting, decisions this month; finance: receivables, unbilled, disputed, >90 days, average days to pay, ageing buckets; operations: delivery-vs-billing gap, stuck work, units with overdue money; department: only that person's own tasks and cases, and never `insufficient` while tasks are open) |
+| B | Three numbers, never summed | every dashboard carries identified / approved / received **separately and labelled**; identified excludes company-screening findings (so the ₦1.14bn-of-screening figure cannot masquerade as leakage); no figure equals identified + approved (i.e. nothing adds them together); labels survive into the rendered screen |
+| C | Labels, colour, exports | the labels are the prompt's words; severe money is bad-coloured and received is good-coloured; CSV exports answer for the roles entitled to them and are **refused (403) for an executive** (aggregate-only role) and a department user; the stakeholder report itself still opens for an executive |
+| D | Case report | one click from a case to `#/cases/:id/report`; the report states what was **decided** in plain words, the **next steps generated from the current state**, and a **one-page stakeholder summary** carrying the same three numbers; the Print / Save as PDF button fires the browser print dialog; a sample case report is watermarked SAMPLE |
+| E | The screens | dashboards, the portfolio report and the case report all render in jsdom with no console errors and no "undefined"/"NaN" text; the trio strip is present and its three numbers are shown as three separate labelled values |
+| F | What-if is a scenario | the forecast what-if answers with a base figure beside every scenario figure and says it is a what-if; it exports as CSV; nothing in the payload claims recovered cash |
+
+**Run:** `node scripts/step6-tests.js` → `STEP 6: all 59 checks passed` or
+`STEP 6: n of 59 checks FAILED` (exit 1).
+
+**Notes:** needs the server running against a seeded database. It only reads for
+most checks (no company data is mutated), so it can run after any other suite.
+The jsdom run is **not** a real browser: it proves the DOM and the click
+handlers, not layout, CSS or the OS print dialog.
 
 ---
 

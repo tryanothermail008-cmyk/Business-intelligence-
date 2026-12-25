@@ -1291,6 +1291,28 @@ linked to ${esc(e.prevHash || '')}">${esc(e.hashShort || '—')}</code></td>
             <button class="btn" id="rp-csv">Download CSV</button>
             <a class="btn btn-ghost" href="#/cases/${id}">Back to case</a>
           </div>
+          <div class="card slide-summary" id="slide-summary">
+            <div class="card-title"><h2 style="margin:0">Stakeholder summary</h2>
+              <span class="badge badge-neutral">One page</span></div>
+            <div class="slide-grid">
+              <div class="slide-cell"><span class="slide-label">Case</span>
+                <strong>${esc(d.slide.title)}</strong>
+                <span class="small muted">Stage: ${esc(d.slide.stage)} · Severity: ${esc(d.slide.severity)}${d.slide.dueDate ? ' · Due ' + esc(fmtDate(d.slide.dueDate)) : ''}</span></div>
+              <div class="slide-cell"><span class="slide-label">Identified</span>
+                <strong>${money(d.slide.identified, d.slide.baseCurrency)}</strong>
+                <span class="small muted">Rule-based, not cash</span></div>
+              <div class="slide-cell"><span class="slide-label">Approved</span>
+                <strong>${money(d.slide.approved, d.slide.baseCurrency)}</strong>
+                <span class="small muted">Authorised by a second person</span></div>
+              <div class="slide-cell"><span class="slide-label">Received</span>
+                <strong>${money(d.slide.received, d.slide.baseCurrency)}</strong>
+                <span class="small muted">Verified actual cash</span></div>
+              <div class="slide-cell wide"><span class="slide-label">Last decision</span>
+                <strong>${esc(d.slide.headline)}</strong></div>
+              <div class="slide-cell wide"><span class="slide-label">Next step</span>
+                <strong>${esc(d.slide.nextStep)}</strong></div>
+            </div>
+          </div>
           <div class="card" style="margin-top:0">
             <div class="card-title"><h2 style="margin:0">Case report — ${esc(d.case.name)}</h2>
               ${d.case.sampleLabel ? `<span class="badge badge-sample">SAMPLE</span>` : ''}</div>
@@ -1310,6 +1332,16 @@ linked to ${esc(e.prevHash || '')}">${esc(e.hashShort || '—')}</code></td>
             <ul class="small" style="color:var(--ink-2);line-height:1.8;padding-left:18px">
               ${d.ledger.length ? d.ledger.map(e => `<li>${esc(fmtDateTime(e.ts))} · ${esc(e.actor_label)} · ${esc(DECISION_WORD[e.decision] || e.decision)}${e.amount != null ? ' · ' + money(e.amount, e.currency) : ''}</li>`).join('') : '<li>None yet.</li>'}
             </ul>
+            <h3 style="font-size:15px;margin:14px 0 6px">What was decided</h3>
+            <ul class="small" style="color:var(--ink-2);line-height:1.8;padding-left:18px" id="report-decisions">
+              ${d.decisions && d.decisions.length
+                ? d.decisions.map(x => `<li>${esc(fmtDate(x.at))} · <strong>${esc(x.who)}</strong> — ${esc(x.words)}${x.amount != null ? ' · ' + money(x.amount, x.currency) : ''}${x.summary ? `<br><span class="muted">${esc(x.summary)}</span>` : ''}</li>`).join('')
+                : '<li>No decision has been recorded yet.</li>'}
+            </ul>
+            <h3 style="font-size:15px;margin:14px 0 6px">Next steps</h3>
+            <ol class="small" style="color:var(--ink-2);line-height:1.8;padding-left:18px" id="report-next-steps">
+              ${(d.nextSteps || []).map(x => `<li>${esc(x)}</li>`).join('')}
+            </ol>
             <p class="small muted" style="margin-top:12px">${esc(d.note)}</p>
           </div>`;
         document.querySelector('#rp-print').onclick = () => window.print();
@@ -1352,6 +1384,77 @@ function plainMetric(m) { return PLAIN_METRIC[m] || String(m || '').replace(/_/g
 /* ============================================================
    PORTFOLIO — every case you can see, side by side
    ============================================================ */
+/**
+ * Portfolio report - the one-page, printable/PDF view across every case, for
+ * executives. Same server numbers as inside each case (found / approved /
+ * received stay three separate columns, never added together).
+ */
+async function portfolioReport() {
+  const seq = nextSeq();
+  setActiveNav('cases');
+  const v = document.querySelector('#view');
+  v.innerHTML = `<h1>Portfolio report</h1>
+    <p class="page-sub">Across every case: what was found, what was approved, what was received.</p>
+    <div class="skeleton skeleton-row"></div><div class="skeleton skeleton-row"></div>`;
+  try {
+    const data = await api('/api/cases?tab=all&sort=money');
+    if (seq !== window.__DL.getSeq()) return;
+    const rows = data.cases || [];
+    const base = (window.__DL && window.__DL.baseCurrency) || 'NGN';
+    const sum = (k) => rows.reduce((t, r) => t + (Number(r[k]) || 0), 0);
+    const open = rows.filter(r => r.stage !== 'Closed');
+    const late = rows.filter(r => r.dueDate && new Date(r.dueDate) < Date.now() && r.stage !== 'Closed');
+    v.innerHTML = `
+      <div class="row no-print" style="gap:8px;margin-bottom:10px">
+        <button class="btn btn-primary" id="pf-print">Print / Save as PDF</button>
+        <a class="btn btn-ghost" href="#/portfolio">Back to portfolio</a>
+      </div>
+      <div class="watermark-print">Portfolio report · ${esc(state.user ? state.user.name : '')} · ${esc(fmtDateTime(new Date().toISOString()))} · SAMPLE data</div>
+      <div class="card" id="portfolio-report">
+        <div class="card-title"><h2 style="margin:0">Portfolio report — ${esc(state.user && state.user.companyName || 'Company')}</h2>
+          <span class="badge badge-neutral">${esc(String(rows.length))} cases</span></div>
+        <p class="small muted">Generated ${esc(fmtDateTime(new Date().toISOString()))} by ${esc(state.user ? state.user.name : '')}.
+          Every figure is computed from stored rows. "Found" is a rule-based flag, not cash.</p>
+        <div class="trio section">
+          <div class="trio-grid">
+            <div class="trio-item identified"><div class="trio-label">Identified</div>
+              <div class="trio-value">${money(sum('moneyAtRisk'), base)}</div>
+              <div class="trio-hint">Rule-based, across all cases</div></div>
+            <div class="trio-item approved"><div class="trio-label">Approved</div>
+              <div class="trio-value">${money(sum('moneyApproved'), base)}</div>
+              <div class="trio-hint">Authorised by a second person</div></div>
+            <div class="trio-item received"><div class="trio-label">Received</div>
+              <div class="trio-value">${money(sum('moneyReceived'), base)}</div>
+              <div class="trio-hint">Verified actual cash</div></div>
+          </div>
+        </div>
+        <p class="small">Open cases: <strong>${num(open.length)}</strong> · past their due date: <strong>${num(late.length)}</strong>.</p>
+        <div class="table-wrap"><table class="data" id="portfolio-report-table">
+          <thead><tr><th>Case</th><th>Stage</th><th>Severity</th><th class="num">Identified</th>
+            <th class="num">Approved</th><th class="num">Received</th><th>Due</th></tr></thead>
+          <tbody>${rows.map(r => `<tr>
+            <td>${esc(r.name)}${r.sample ? ' <span class="badge badge-sample">SAMPLE</span>' : ''}</td>
+            <td>${esc(r.stage)}</td><td>${esc(SEV_WORD[r.severity] || r.severity || '—')}</td>
+            <td class="num">${money(r.moneyAtRisk, base)}</td>
+            <td class="num">${money(r.moneyApproved, base)}</td>
+            <td class="num">${money(r.moneyReceived, base)}</td>
+            <td>${r.dueDate ? esc(fmtDate(r.dueDate)) : '—'}</td></tr>`).join('')}
+            <tr class="totals"><td colspan="3"><strong>Total</strong></td>
+              <td class="num"><strong>${money(sum('moneyAtRisk'), base)}</strong></td>
+              <td class="num"><strong>${money(sum('moneyApproved'), base)}</strong></td>
+              <td class="num"><strong>${money(sum('moneyReceived'), base)}</strong></td>
+              <td></td></tr>
+          </tbody></table></div>
+        <p class="small muted" style="margin-top:10px">Identified, approved and received are kept as three separate numbers and are never added together. Sample deployments show clearly-labelled sample cases.</p>
+      </div>`;
+    const pb = document.querySelector('#pf-print');
+    if (pb) pb.onclick = () => window.print();
+  } catch (e) {
+    if (e.message === 'Signed out.' || seq !== window.__DL.getSeq()) return;
+    v.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+}
+
 async function portfolio() {
   const seq = nextSeq();
   setActiveNav('cases');
@@ -1378,6 +1481,7 @@ async function portfolio() {
           <p class="page-sub">One page for the whole group: what is open, what is waiting, what may be lost.</p></div>
         <div class="row no-print" style="gap:8px">
           <a class="btn btn-sm" href="#/cases">Case list</a>
+          <a class="btn btn-sm" href="#/portfolio/report">Portfolio report (print / PDF)</a>
           <a class="btn btn-sm" href="#/reports">Reports</a>
         </div>
       </div>
@@ -1440,6 +1544,6 @@ async function portfolio() {
   }
 }
 
-window.CasesUI = { list, wizard, switchUser, workspace, portfolio,
+window.CasesUI = { list, wizard, switchUser, workspace, portfolio, portfolioReport,
   stageBar, moneyTrio, emptyState, TAB_LABELS, SEV_BADGE, SEV_WORD, STAGES };
 })();

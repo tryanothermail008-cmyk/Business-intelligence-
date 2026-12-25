@@ -1850,6 +1850,7 @@ async function renderCleanTab(panel, data, id) {
     invalid_date: 'Invalid dates',
     invalid_amount: 'Invalid amounts',
     blank_key: 'Missing key (invoice/payment/contract no)',
+    mixed_currency: 'Mixed currencies (row uses a different currency from the rest of the file)',
   };
   const activeIssues = Object.entries(by).filter(([, n]) => n > 0);
 
@@ -1862,13 +1863,18 @@ async function renderCleanTab(panel, data, id) {
         <div class="check-item ${report.cleanRows === report.total ? 'goodish' : 'warnish'}"><span class="n">${num(report.cleanRows)}</span><span class="l">Fully clean</span></div>
         <div class="check-item ${report.flaggedRows ? 'warnish' : 'goodish'}"><span class="n">${num(report.flaggedRows)}</span><span class="l">Flagged rows</span></div>
         <div class="check-item"><span class="n">${esc(report.keyField)}</span><span class="l">Business key (duplicates checked on this)</span></div>
+        ${report.currencies && report.currencies.length ? `
+          <div class="check-item ${report.mixedCurrencies ? 'warnish' : 'goodish'}">
+            <span class="n">${esc(report.currencies.map(c => `${c.code} (${num(c.rows)})`).join(' · '))}</span>
+            <span class="l">${report.mixedCurrencies ? 'Mixed currencies found - amounts are converted to the base currency' : 'Currency in this file'}</span>
+          </div>` : ''}
       </div>
 
       ${activeIssues.length ? `
         <h3>Issues found</h3>
         ${activeIssues.map(([k, n]) => `
           <label class="issue-check">
-            <input type="checkbox" data-issue="${k}" ${['duplicate', 'blank_key', 'missing_required', 'invalid_date', 'invalid_amount'].includes(k) ? 'checked' : ''} ${editable ? '' : 'disabled'}>
+            <input type="checkbox" data-issue="${k}" ${['duplicate', 'blank_key', 'missing_required', 'invalid_date', 'invalid_amount', 'mixed_currency'].includes(k) ? 'checked' : ''} ${editable ? '' : 'disabled'}>
             <span>${esc(issueLabels[k] || k)} — <strong>${num(n)}</strong> rows</span>
           </label>`).join('')}
         ${editable ? `<div class="row" style="margin-top:8px">

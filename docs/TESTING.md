@@ -20,7 +20,7 @@ quality gates used before every commit/deploy of this project.
    **before** the step suites (which create cases). The step suites are written
    to tolerate a dirty database and can be re-run. Verified order with a fresh
    seed: `scenario-tests → ui-smoke → verify-security → step1-tests →
-   step2-tests → step3-tests → step4-tests → restore-test`.
+   step2-tests → step3-tests → step4-tests → restore-test → step5-tests`.
 3. **Server must be running** for all suites (default `http://localhost:4100`):
    ```bash
    npm start        # terminal 1
@@ -198,6 +198,35 @@ the ledger holds when it starts. It leaves approvals, receipts and ledger
 entries behind, so reseed before a preview. Group 5 opens
 `data/decisionlayer.db` read-mostly from the test process (a second connection)
 and only ever writes to a temp copy.
+
+---
+
+## 2f. `node scripts/step5-tests.js` — Master Build Prompt Step 5 proof
+
+**What:** upload and cleaning, the data-health dashboard and the findings
+engine. Uploads deliberately messy CSV/XLSX files over the real API, reads the
+database directly to prove the original is untouched, then checks the rules and
+the role walls.
+
+**8 groups / 63 checks:**
+
+| # | Group | Proves |
+|---|---|---|
+| A | Upload | a CSV uploads as invoices with a preview, a row count and a suggested mapping; an Excel workbook uploads the same way; `.exe` is refused with a reason and an audit entry; a binary file renamed `.csv` is refused (not parsed as text); an empty file is refused |
+| B | Mapping | the screen offers the canonical fields; a mapping missing required columns is refused and names them; a full mapping saves |
+| C | Cleaning | messages the prompt demands: duplicates (1), missing required (1), **impossible dates such as 31/02/2026** (1), non-numeric amounts (1), blank keys (1) and **mixed currencies** (1); the report lists the currency codes with row counts (NGN 7 · USD 1), names the file's main currency and flags the file as mixed; clean vs flagged rows add up; sample rows carry their issue lists. Then, straight from the database: raw cells are exactly what was uploaded, nothing is rewritten, formula-looking text is stored as text, and row order/numbering is preserved |
+| D | Reversible change | a row can be excluded (reason kept), re-included, and whole issue groups excluded/re-included in one move; `dataset.row.excluded` and `dataset.row.included` are both in the audit log |
+| E | Import | rows with blank keys, missing required values, bad dates or bad amounts are held back; a mixed-currency row is **not** held back (a warning, not an error); the dataset becomes active with its imported count; importing twice is refused; the dataset can be deactivated without deleting it |
+| F | Data health | per file: rows, status, duplicates, missing required, **date problems and amount problems reported separately**, mixed currencies with the codes, a completeness percentage; the dashboard carries a 0–100 score and ≤6 headline figures |
+| G | Findings engine | all five named checks exist as rules (unbilled work, **price below contract — added in this step**, discount without approval, overdue invoices, contract terms); the price-below-contract rule states what it checks and how the value is computed; detection runs with every rule reporting a count; findings carry rule + severity + amount; a finding opens with a plain explanation, its rule, and its evidence rows; evidence is masked per role; dismissing without a reason is refused, with a reason works, and can be undone |
+| H | Who may do what | department and executive cannot upload (403); executive cannot read raw rows (403); another company sees neither the dataset nor its rows (404); a signed-out visitor cannot upload (401) |
+
+**Run:** `node scripts/step5-tests.js` → `STEP 5: all 63 checks passed` or
+`STEP 5: n of 63 checks FAILED` (exit 1).
+
+**Notes:** the suite creates datasets and findings and mutates the sample
+company, so reseed before a preview. It reads `data/decisionlayer.db` with a
+read-only connection for the "original file untouched" and audit assertions.
 
 ---
 

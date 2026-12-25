@@ -440,9 +440,11 @@ function dataHealth(companyId) {
     // missing required values from cleaning report
     const missingRequired = cleaning && cleaning.byIssue ? (cleaning.byIssue.missing_required || 0) : 0;
     const dupes = cleaning && cleaning.byIssue ? (cleaning.byIssue.duplicate || 0) : 0;
-    const invalid = cleaning && cleaning.byIssue
-      ? (cleaning.byIssue.invalid_date || 0) + (cleaning.byIssue.invalid_amount || 0) + (cleaning.byIssue.blank_key || 0)
-      : 0;
+    const invalidDate = cleaning && cleaning.byIssue ? (cleaning.byIssue.invalid_date || 0) : 0;
+    const invalidAmount = cleaning && cleaning.byIssue ? (cleaning.byIssue.invalid_amount || 0) : 0;
+    const invalid = invalidDate + invalidAmount +
+      (cleaning && cleaning.byIssue ? (cleaning.byIssue.blank_key || 0) : 0);
+    const mixedCurrency = cleaning && cleaning.byIssue ? (cleaning.byIssue.mixed_currency || 0) : 0;
     totalRows += stats.n || 0;
     flagged += stats.flagged || 0;
     excluded += stats.excl || 0;
@@ -451,6 +453,11 @@ function dataHealth(companyId) {
       isSample: !!d.is_sample, rowCount: stats.n || 0,
       importedRows: d.imported_rows, excluded: stats.excl || 0,
       flagged: stats.flagged || 0, missingRequired, duplicates: dupes, invalid,
+      invalidDate, invalidAmount, mixedCurrency: mixedCurrency,
+      // completeness = share of rows with every required value present
+      completeness: (stats.n || 0) ? round2(((stats.n - missingRequired) / stats.n) * 100) : 0,
+      currencies: cleaning && cleaning.currencies ? cleaning.currencies : [],
+      primaryCurrency: cleaning && cleaning.primaryCurrency ? cleaning.primaryCurrency : null,
       createdAt: d.created_at, updatedAt: d.updated_at, uploadedBy: d.uploaded_by_name || null,
       error: d.error,
     });

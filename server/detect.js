@@ -7,7 +7,7 @@
  * Every number in an explanation is pulled from the data - nothing is guessed.
  *
  * Rule catalogue covers the four named leakage problems:
- *   - underbilling        (CONTRACT_NOT_BILLED, UNAPPROVED_DISCOUNT)
+ *   - underbilling        (CONTRACT_NOT_BILLED, UNAPPROVED_DISCOUNT, BELOW_CONTRACT_PRICE)
  *   - unapproved discounts (UNAPPROVED_DISCOUNT)
  *   - unpaid invoices      (OVERDUE_INVOICE, OVERPAYMENT, PAYMENT_WITHOUT_INVOICE)
  *   - contract terms       (TERMS_NOT_ENFORCED, NO_ACTIVE_CONTRACT)
@@ -90,6 +90,21 @@ const CATALOG = [
       { key: 'grace_days', label: 'Grace period after start (days)', min: 1, max: 3650 },
       { key: 'tolerance_percent', label: 'Ignore shortfalls below (% of expected)', min: 0, max: 95 },
       { key: 'high_percent', label: 'High severity at shortfall (%)', min: 1, max: 100 },
+    ],
+  },
+  {
+    code: 'BELOW_CONTRACT_PRICE',
+    name: 'Invoice priced below the contract rate',
+    problem: 'underbilling / price below contract',
+    description: 'An invoice issued well under the monthly rate the customer\'s contract implies - work billed below the agreed price.',
+    checks: 'For contracts with a value and a start/end date: implied monthly rate = contract value ÷ term in months. Invoices for that customer, in the contract currency, dated inside the contract period and more than X% below that implied rate are flagged. A 20% billing-tolerance band is left for part-months and pro-rating.',
+    valueMethod: 'The implied monthly rate minus the invoice amount (what the contract says that invoice should have been worth).',
+    severityBasis: 'Shortfall ≥ high threshold (60% below the implied rate) = high, otherwise medium.',
+    defaults: { percent: 40, high_percent: 60, tolerance_percent: 20 },
+    thresholds: [
+      { key: 'percent', label: 'Flag when below the implied monthly rate by (%)', min: 5, max: 95 },
+      { key: 'high_percent', label: 'High severity at (%)', min: 5, max: 95 },
+      { key: 'tolerance_percent', label: 'Ignore gaps below (% of expected)', min: 0, max: 60 },
     ],
   },
   {
@@ -538,12 +553,74 @@ function rulePaymentWithoutInvoice(data, cfg, now) {
   return out;
 }
 
+/**
+ * Price below contract: the contract implies a monthly rate (value ÷ term in
+ * months); an invoice dated inside the term for the same customer, in the same
+ * currency, that lands more than X% under that rate is billed below the agreed
+ * price. Pro-rating noise is handled by the tolerance band. The straight-line
+ * assumption is stated in every explanation, because that is what it is.
+ */
+function ruleBelowContractPrice(data, cfg, now) {
+  const t = cfg.values;
+  const out = [];
+  const invByCustomer = new Map();
+  for (const inv of data.invoices) {
+    const k = normName(inv.customer);
+    if (!k || !(Number(inv.amount) > 0)) continue;
+    if (!invByCustomer.has(k)) invByCustomer.set(k, []);
+    invByCustomer.get(k).push(inv);
+  }
+  for (const c of data.contracts) {
+    if (!c.start_date || !c.value || Number(c.value) <= 0) continue;
+    if (!c.end_date || c.end_date <= c.start_date) continue;
+    const months = Math.max(1, Math.round(daysBetween(c.start_date, c.end_date) / 30.44));
+    const monthlyRate = Number(c.value) / months;
+    if (!(monthlyRate > 0)) continue;
+    const k = normName(c.customer);
+    const inTerm = (invByCustomer.get(k) || []).filter(inv =>
+      inv.issue_date && inv.issue_date >= c.start_date && inv.issue_date <= c.end_date &&
+      (inv.currency || 'NGN') === (c.currency || 'NGN'));
+    for (const inv of inTerm) {
+      const amount = Number(inv.amount);
+      const gapPct = ((monthlyRate - amount) / monthlyRate) * 100;
+      if (gapPct < (t.percent ?? 40)) continue;
+      if (gapPct < (t.tolerance_percent ?? 20)) continue;   // pro-rating band
+      const gap = round2(monthlyRate - amount);
+      const severity = gapPct >= (t.high_percent ?? 60) ? 'high' : 'medium';
+      out.push({
+        rule_code: 'BELOW_CONTRACT_PRICE',
+        title: `${inv.invoice_no} billed ${Math.round(gapPct)}% below ${c.contract_no} rate`,
+        severity,
+        value: gap,
+        currency: inv.currency || 'NGN',
+        subject_type: 'invoice',
+        subject_key: `belowcontract:${inv._key}`,
+        subject_label: inv.invoice_no,
+        unit: inv.unit || c.unit, region: inv.region || c.region,
+        explanation:
+          `Contract ${c.contract_no} for ${c.customer || 'unnamed customer'} runs ${c.start_date} to ${c.end_date} ` +
+          `(${months} month(s)) with a value of ${money(Number(c.value), c.currency)}, which implies ${money(round2(monthlyRate), c.currency)} a month. ` +
+          `Invoice ${inv.invoice_no} charged ${money(amount, inv.currency)} on ${inv.issue_date} — ${Math.round(gapPct)}% below that rate. ` +
+          `The ${money(gap, inv.currency)} difference is identified for review against the agreed price ` +
+          `(rule ignores gaps under ${t.tolerance_percent ?? 20}% for pro-rating; high severity from ${t.high_percent ?? 60}%).`,
+        evidence: [
+          { kind: 'invoices', id: inv.id, label: `Invoice ${inv.invoice_no}` },
+          { kind: 'contracts', id: c.id, label: `Contract ${c.contract_no}` },
+        ],
+        value_base: toBase(gap, inv.currency, data.rates),
+      });
+    }
+  }
+  return out;
+}
+
 const RULE_FNS = {
   OVERDUE_INVOICE: ruleOverdue,
   UNAPPROVED_DISCOUNT: ruleUnapprovedDiscount,
   TERMS_NOT_ENFORCED: ruleTermsNotEnforced,
   NO_ACTIVE_CONTRACT: ruleNoActiveContract,
   CONTRACT_NOT_BILLED: ruleContractNotBilled,
+  BELOW_CONTRACT_PRICE: ruleBelowContractPrice,
   OVERPAYMENT: ruleOverpayment,
   PAYMENT_WITHOUT_INVOICE: rulePaymentWithoutInvoice,
 };

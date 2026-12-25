@@ -133,15 +133,29 @@ function suggestKind(headers) {
 
 /* ---------------- value parsing ---------------- */
 
+/**
+ * A real calendar date, or null. `31/02/2026` and `2026-02-31` are impossible
+ * dates: JavaScript happily rolls them forward to 3 March, which used to make
+ * a nonsense date look clean. Both spellings are now checked against the
+ * calendar before they are accepted.
+ */
+function realDate(y, m, d) {
+  const yy = Number(y), mm = Number(m), dd = Number(d);
+  if (!(yy >= 1900 && yy <= 2200) || !(mm >= 1 && mm <= 12) || !(dd >= 1 && dd <= 31)) return null;
+  const dt = new Date(Date.UTC(yy, mm - 1, dd));
+  if (dt.getUTCFullYear() !== yy || dt.getUTCMonth() !== mm - 1 || dt.getUTCDate() !== dd) return null;
+  return `${yy}-${String(mm).padStart(2, '0')}-${String(dd).padStart(2, '0')}`;
+}
+
 function parseDate(v) {
   if (v === null || v === undefined || v === '') return null;
   const s = String(v).trim();
   // ISO yyyy-mm-dd
   let m = /^(\d{4})-(\d{1,2})-(\d{1,2})/.exec(s);
-  if (m) return `${m[1]}-${String(m[2]).padStart(2, '0')}-${String(m[3]).padStart(2, '0')}`;
+  if (m) return realDate(m[1], m[2], m[3]);
   // dd/mm/yyyy or dd-mm-yyyy
   m = /^(\d{1,2})[\/\-.](\d{1,2})[\/\-.](\d{4})/.exec(s);
-  if (m) return `${m[3]}-${String(m[2]).padStart(2, '0')}-${String(m[1]).padStart(2, '0')}`;
+  if (m) return realDate(m[3], m[2], m[1]);
   // Excel serial date (number)
   const n = Number(s);
   if (Number.isFinite(n) && n > 20000 && n < 60000) {
@@ -202,13 +216,35 @@ function runCleaning(datasetId) {
 
   const report = {
     total: rows.length,
-    byIssue: { duplicate: 0, missing_required: 0, invalid_date: 0, invalid_amount: 0, blank_key: 0 },
+    byIssue: { duplicate: 0, missing_required: 0, invalid_date: 0, invalid_amount: 0,
+      blank_key: 0, mixed_currency: 0 },
     flaggedRows: 0,
     cleanRows: 0,
     samples: [],
     keyField: spec.key,
     mapping,
   };
+
+  // Which currency codes actually appear in this file? The Master Build Prompt
+  // asks cleaning to detect "mixed currencies", and the engine silently
+  // normalised them before, so a USD row in a naira file looked clean.
+  const currencyField = spec.fields.find(f => f.type === 'currency');
+  const currencyCounts = new Map();
+  if (currencyField && mapping[currencyField.name] !== undefined && mapping[currencyField.name] !== null) {
+    for (const r of rows) {
+      const data = JSON.parse(r.data_json);
+      const raw = data[mapping[currencyField.name]];
+      const code = normalizeCurrency(raw, currencyField.default);
+      currencyCounts.set(code, (currencyCounts.get(code) || 0) + 1);
+    }
+  }
+  const currencyValues = [...currencyCounts.entries()]
+    .map(([code, n]) => ({ code, rows: n }))
+    .sort((a, b) => b.rows - a.rows || a.code.localeCompare(b.code));
+  const dominantCurrency = currencyValues.length ? currencyValues[0].code : null;
+  report.currencies = currencyValues;
+  report.primaryCurrency = dominantCurrency;
+  report.mixedCurrencies = currencyValues.length > 1;
 
   const seenKeys = new Map(); // key -> first raw_row id
 
@@ -255,6 +291,14 @@ function runCleaning(datasetId) {
         if (v === undefined || v === null || String(v).trim() === '') continue;
         if (f.type === 'date' && !parseDate(v)) issues.push('invalid_date');
         if (f.type === 'number' && parseNumber(v) === null) issues.push('invalid_amount');
+      }
+
+      // mixed currency: this row is denominated in a code other than the
+      // file's main one. Informational - it does not hold the row back.
+      if (currencyField && dominantCurrency) {
+        const rawCode = data[mapping[currencyField.name]];
+        const code = normalizeCurrency(rawCode, currencyField.default);
+        if (code !== dominantCurrency) issues.push('mixed_currency');
       }
 
       const unique = [...new Set(issues)];

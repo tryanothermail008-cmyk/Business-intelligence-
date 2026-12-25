@@ -107,11 +107,13 @@ promoted explicitly from a READY deployment.
 |---|---|
 | `node scripts/ui-smoke.js` — 14 groups, full UI walkthrough in jsdom | **129 / 129** |
 | `node scripts/scenario-tests.js` — groups A–E (scenarios, personas, case layer) | **100 / 100** |
-| `node scripts/verify-security.js` — security battery | **75 / 75** |
+| `node scripts/verify-security.js` — security battery | **80 / 80** |
 | `node scripts/step1-tests.js` — Master Build Prompt Step 1 proof | **72 / 72** |
 | `node scripts/step2-tests.js` — Master Build Prompt Step 2 proof | **81 / 81** |
 | `node scripts/step3-tests.js` — Master Build Prompt Step 3 proof | **96 / 96** |
 | `node scripts/step4-tests.js` — Master Build Prompt Step 4 proof | **100 / 100** |
+| `node scripts/step5-tests.js` — Master Build Prompt Step 5 proof (upload, cleaning, data health, findings) | **63 / 63** |
+| `npm run audit` — per-feature MVP probe across steps 1–9 | **45 built · 0 missing · 0 errors** |
 | `node scripts/restore-test.js` — backup restore + chain verification | **PASSED** |
 | `npm run build` — syntax gate on server + client | **clean** |
 

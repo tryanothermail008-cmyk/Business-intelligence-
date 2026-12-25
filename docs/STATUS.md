@@ -30,6 +30,7 @@ proves it. Test scores are from the last full run (see [TESTING.md](TESTING.md))
 | **Phase 7 Step B** | `5637506` | Home completion: role-safe case-money trio, waiting-on-me, recent cases, + New case |
 | **Phase 7 Step C** | `46f4ba4` | Invite sign-up (7-day single-use SHA-256 tokens, admin UI, honest no-SMTP copy) + embedded leaked-password check |
 | **Phase 9** | `aee1e90`…`823534a` | Enterprise redesign: design-system.md + Overview KPI API, grouped collapsible shell, executive Overview homepage, public-site polish, 182-check suite |
+| **MBP Step 1** | this branch | Self-serve sign-up: one transaction creates company + profile + Admin + audit entries; signed-out deep links go to sign-in; new `step1-tests.js` suite (70 checks) |
 
 Production: https://decision-layer-green.vercel.app — promoted at `8344a98` (Phase 8); Phase 9 pending merge
 (Phase 6 code). Preview deployments are created automatically per push.
@@ -103,6 +104,30 @@ Production: https://decision-layer-green.vercel.app — promoted at `8344a98` (P
 - **Themes** light/dark/high-contrast, reduced motion, bottom nav ≤760px,
   table→cards, ≥1600 layout, print/watermark styles.
 - **Incident plan** written (`INCIDENT-PLAN.md`).
+
+### Master Build Prompt — Step 1 (foundation)
+
+- **Sign-up** (`#/signup`) is now self-serve. `POST /api/auth/signup` validates
+  the company name, the person's name, the email, the currency and the password
+  policy (leaked-password list included), then in **one transaction** creates the
+  company (not flagged as sample), the Admin profile, and the audit entries
+  `company.created` + `auth.signup.company_created`; the first
+  `auth.login.success` follows the session. If any part fails, nothing is
+  written. Proven in `scripts/step1-tests.js` (§3).
+- **Company setup on sign-up**: reporting currency (server-supplied list via
+  `GET /api/signup-options`), a plain-language note that the workspace starts
+  empty, a live password checklist, and a required acknowledgement that sample
+  cases stay labelled as sample. A brand-new workspace shows **empty states**
+  that say what to do next on Home, Cases, Findings, Ledger, Data, Settings,
+  Profile and the Admin pages.
+- **Signed-out deep links** to signed-in pages now show sign-in with “Sign in to
+  open that page.” and rewrite the URL, instead of rendering a page the visitor
+  has no session for.
+- **Welcome/log-in copy corrected**: the closing call to action no longer says
+  accounts are invite-only; invitations now mean “invite your team”.
+- **Not yet proven in a real browser**: the four-size × three-theme check is a
+  CSS/DOM audit (no headless browser is available in this environment) — see
+  the “Not tested” note in the Step 1 report.
 
 ### Phase 7 (public layer, sign-up, home)
 - **Welcome page** is the first screen when there is no session — the app never

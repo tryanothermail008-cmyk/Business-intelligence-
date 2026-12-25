@@ -209,6 +209,7 @@ function showLogin(message = '', opts = {}) {
         </div>
         <button class="btn btn-primary" style="width:100%" type="submit">Sign in</button>
         <p class="small" style="margin-top:12px"><a href="#/forgot">Forgot your password?</a></p>
+        <p class="small"><a href="#/signup">New here? Create a workspace</a></p>
       </form>
       <div class="demo-box">
         <strong>DEMO ACCOUNTS</strong> - sample environment, all share password <span class="code-inline">ChangeMe!2026</span>
@@ -251,6 +252,125 @@ function showLogin(message = '', opts = {}) {
       enterApp(r.user);
     } catch (err) {
       showLogin(err.message);
+    }
+  };
+}
+
+/* ---------------- Sign up: create a company, become its Admin ---------------- */
+function showSignup(message = '') {
+  authScreen = 'signup';
+  const T = (k) => window.__I18N.t(k);
+  const root = authShell(`
+    <h2>${esc(T('signup.title'))}</h2>
+    <p class="small muted" style="margin-top:-4px">${esc(T('signup.sub'))}</p>
+    ${message ? `<div class="alert alert-error" role="alert">${esc(message)}</div>` : ''}
+    <div id="su-msg"></div>
+    <form id="signup-form" novalidate>
+      <div class="field">
+        <label for="su-company">${esc(T('signup.company'))}</label>
+        <input id="su-company" autocomplete="organization" maxlength="80" required
+          placeholder="${esc(T('signup.companyPlaceholder'))}">
+      </div>
+      <div class="field">
+        <label for="su-currency">${esc(T('signup.currency'))}</label>
+        <select id="su-currency" required>
+          <option value="NGN">Nigerian naira (NGN)</option>
+        </select>
+        <p class="small muted">${esc(T('signup.currencyHint'))}</p>
+      </div>
+      <div class="field">
+        <label for="su-name">${esc(T('signup.yourName'))}</label>
+        <input id="su-name" autocomplete="name" maxlength="80" required>
+      </div>
+      <div class="field">
+        <label for="su-email">${esc(T('signup.email'))}</label>
+        <input id="su-email" type="email" autocomplete="username" required placeholder="you@company.com">
+      </div>
+      <div class="field">
+        <label for="su-password">${esc(T('signup.password'))}</label>
+        <input id="su-password" type="password" autocomplete="new-password" required>
+        <ul class="pw-rules small muted" id="su-rules">
+          <li data-rule="len">${esc(T('signup.ruleLen'))}</li>
+          <li data-rule="case">${esc(T('signup.ruleCase'))}</li>
+          <li data-rule="num">${esc(T('signup.ruleNum'))}</li>
+          <li data-rule="sym">${esc(T('signup.ruleSym'))}</li>
+        </ul>
+      </div>
+      <label class="issue-check" style="display:flex;gap:8px;align-items:flex-start;margin:6px 0 14px">
+        <input type="checkbox" id="su-ack" style="margin-top:3px">
+        <span class="small">${esc(T('signup.ack'))}</span>
+      </label>
+      <button class="btn btn-primary" style="width:100%" type="submit" id="su-submit">${esc(T('signup.submit'))}</button>
+      <p class="small" style="margin-top:14px">
+        <a href="#/login">${esc(T('signup.haveAccount'))}</a> ·
+        <a href="#/invite">${esc(T('signup.haveInvite'))}</a>
+      </p>
+    </form>`);
+
+  // Currency list comes from the server so the app has one list, not two.
+  fetch('/api/signup-options')
+    .then(r => r.json())
+    .then(d => {
+      const sel = $('#su-currency');
+      if (sel && Array.isArray(d.currencies) && d.currencies.length) {
+        sel.innerHTML = d.currencies.map(c =>
+          `<option value="${esc(c.code)}">${esc(c.label)}</option>`).join('');
+      }
+    })
+    .catch(() => { /* keep the fallback currency */ });
+
+  const pw = $('#su-password');
+  const markRules = () => {
+    const v = pw.value || '';
+    const rules = {
+      len: v.length >= 10,
+      case: /[a-z]/.test(v) && /[A-Z]/.test(v),
+      num: /[0-9]/.test(v),
+      sym: /[^A-Za-z0-9]/.test(v),
+    };
+    Object.entries(rules).forEach(([k, ok]) => {
+      const li = document.querySelector(`#su-rules [data-rule="${k}"]`);
+      if (li) li.classList.toggle('pw-rule-ok', ok);
+    });
+  };
+  pw.oninput = markRules;
+
+  $('#signup-form').onsubmit = async (e) => {
+    e.preventDefault();
+    const msg = $('#su-msg');
+    msg.innerHTML = '';
+    const companyName = String($('#su-company').value || '').trim();
+    const name = String($('#su-name').value || '').trim();
+    const email = String($('#su-email').value || '').trim();
+    const password = pw.value;
+    const currency = $('#su-currency').value;
+    const ack = $('#su-ack').checked;
+    const fail = (text) => { msg.innerHTML = `<div class="alert alert-error" role="alert">${esc(text)}</div>`; };
+
+    if (companyName.length < 2) return fail(T('signup.needCompany'));
+    if (name.length < 2) return fail(T('signup.needName'));
+    if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(email)) return fail(T('signup.needEmail'));
+    if (password.length < 10 || !/[a-z]/.test(password) || !/[A-Z]/.test(password)
+      || !/[0-9]/.test(password) || !/[^A-Za-z0-9]/.test(password)) {
+      return fail(T('signup.needPassword'));
+    }
+    if (!ack) return fail(T('signup.needAck'));
+
+    const btn = $('#su-submit');
+    btn.disabled = true;
+    btn.textContent = T('signup.creating');
+    try {
+      const r = await api('/api/auth/signup', {
+        method: 'POST',
+        body: { companyName, name, email, password, currency, acknowledgeSample: true },
+      });
+      const me = await api('/api/auth/me');
+      enterApp(me.user, me);
+      toast(r.message || 'Workspace created.', 'good');
+    } catch (err) {
+      btn.disabled = false;
+      btn.textContent = T('signup.submit');
+      fail(err.message);
     }
   };
 }
@@ -502,6 +622,7 @@ function renderNotifMenu() {
 /* ---------------- router ---------------- */
 const routes = [
   [/^#\/login$/, () => (state.user ? (location.hash = '#/home') : showLogin())],
+  [/^#\/signup$/, () => (state.user ? (location.hash = '#/home') : showSignup())],
   [/^#\/forgot$/, () => showForgot()],
   [/^#\/reset\?token=(.+)$/, (m) => showReset(m[1])],
   [/^#\/home$/, viewHome],
@@ -4664,7 +4785,7 @@ function welcomeControls(withSignIn) {
       <option value="contrast" ${cur === 'contrast' ? 'selected' : ''}>${esc(T('welcome.themeContrast'))}</option>
     </select>
     <a class="btn btn-ghost-gold btn-sm" href="#/login">${esc(T('login.login'))}</a>
-    <a class="btn btn-gold btn-sm" href="#/invite">${esc(T('login.signup'))}</a>
+    <a class="btn btn-gold btn-sm" href="#/signup">${esc(T('login.signup'))}</a>
   </div>`;
 }
 
@@ -4849,7 +4970,7 @@ async function showWelcome() {
         <h2>${esc(T('welcome.closeTitle'))}</h2>
         <p class="welcome-sub">${esc(T('welcome.closeSub'))}</p>
         <div class="welcome-cta" style="justify-content:center">
-          <a class="btn btn-gold btn-lg" href="#/invite">${esc(T('login.signup'))}</a>
+          <a class="btn btn-gold btn-lg" href="#/signup">${esc(T('login.signup'))}</a>
           <a class="btn btn-ghost-gold btn-lg" href="#/login">${esc(T('login.login'))}</a>
         </div>
       </section>
@@ -5011,6 +5132,9 @@ function showInviteAccept(token) {
   };
 }
 
+// Pages that only exist inside a signed-in workspace.
+const SIGNED_IN_ONLY = /^#\/(home|cases|findings|ledger|dashboards|data|settings|profile|admin|alerts|reports|screening|portfolio|actions|forecast|ask)(\/|\?|$)/;
+
 function routeUnauth(hash) {
   const h = String(hash || '#/');
   if (h.startsWith('#/forgot')) { authScreen = 'forgot'; return showForgot(); }
@@ -5020,6 +5144,7 @@ function routeUnauth(hash) {
     return showReset(token);
   }
   if (h.startsWith('#/login')) { if (authScreen === 'login') return; authScreen = 'login'; return showLogin(); }
+  if (h.startsWith('#/signup')) { if (authScreen === 'signup') return; return showSignup(); }
   let sm = h.match(/^#\/sample\/(\d+)\/report$/);
   if (sm) { authScreen = 'sample-report'; return showSampleReport(Number(sm[1])); }
   sm = h.match(/^#\/sample\/(\d+)$/);
@@ -5031,6 +5156,13 @@ function routeUnauth(hash) {
     return showInviteAccept(token);
   }
   if (h.startsWith('#/invite')) { if (authScreen === 'invite-paste') return; return showInvitePaste(); }
+  // A deep link to a signed-in page while signed out: say why, and ask them to
+  // sign in. The URL is rewritten so a refresh does not loop.
+  if (SIGNED_IN_ONLY.test(h)) {
+    try { window.history.replaceState(null, '', '#/login'); } catch (e) { location.hash = '#/login'; }
+    if (authScreen === 'login') return;
+    return showLogin('Sign in to open that page.');
+  }
   if ((h === '#/' || h === '' || h === '#/welcome') && authScreen === 'welcome') return;
   return showWelcome();
 }

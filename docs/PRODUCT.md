@@ -238,11 +238,25 @@ Glossary labels (exact) used throughout:
 - **`#/sample`** shows the 3 SAMPLE cases without an account, from the
   unauthenticated `/api/sample-cases` (server-computed figures, SAMPLE label,
   “not verified findings” warning).
-- **Sign-up is invite-only**: an Admin creates a 7-day single-use link on
-  Users & roles (shown once, copy button, revoke list). Opening
-  `#/invite/<token>` sets name + password and signs the person in with the
-  invited role. There is no mail server, and the UI says so instead of
+- **Self-serve sign-up creates the company** (`#/signup`, Master Build Prompt
+  Step 1): company name, reporting currency, your name, work email and a
+  password that meets the policy (including the embedded leaked-password
+  check). One safe step creates the company, the profile, the **Admin** role
+  and the audit entries (`company.created`, `auth.signup.company_created`,
+  `auth.login.success`) inside a single transaction — a half-made company
+  cannot exist. A new workspace starts **empty and honestly so**: the form
+  asks you to confirm that, pages show empty states that say what to do next,
+  and nothing is labelled as a result until real data is imported.
+- **Invitations add the rest of the team**: an Admin creates a 7-day
+  single-use link on Users & roles (shown once, copy button, revoke list).
+  Opening `#/invite/<token>` sets name + password and signs the person in with
+  the invited role. There is no mail server, and the UI says so instead of
   pretending an email was sent.
+- **One email, one account**: sign-in looks accounts up by email, so a second
+  sign-up with an existing email is refused in plain words (409) rather than
+  creating a duplicate that cannot sign in. Signed-out deep links to
+  signed-in pages (`#/home`, `#/cases`, …) show sign-in with “Sign in to open
+  that page.” instead of silently rendering the page.
 
 ## 16. Home money summary (Phase 7)
 

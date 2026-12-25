@@ -320,6 +320,16 @@ table.data tr.clickable { cursor: pointer; }
 .auth-card { width: min(420px, 100%); }
 .auth-card .brand { margin-bottom: 22px; }
 .auth-card h2 { font-size: 22px; }
+/* sign-up: live password checklist (all three themes) */
+.pw-rules { list-style: none; padding: 0; margin: 8px 0 0; display: grid; gap: 2px; }
+.pw-rules li { display: flex; gap: 7px; align-items: baseline; }
+.pw-rules li::before { content: "○"; font-weight: 700; color: var(--ink-3); }
+.pw-rules li.pw-rule-ok { color: var(--good); }
+.pw-rules li.pw-rule-ok::before { content: "✓"; color: var(--good); }
+[data-theme="dark"] .pw-rules li.pw-rule-ok { color: #4ade80; }
+[data-theme="dark"] .pw-rules li.pw-rule-ok::before { color: #4ade80; }
+[data-theme="contrast"] .pw-rules li.pw-rule-ok { color: #0b3f2f; font-weight: 700; }
+
 .demo-box {
   background: var(--warn-soft); border: 1px solid #fde68a; border-radius: var(--radius);
   padding: 12px 14px; font-size: 13px; margin-top: 18px; color: #78350f;

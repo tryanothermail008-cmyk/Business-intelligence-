@@ -1,6 +1,6 @@
 # Decision Layer — Testing
 
-Four suites, all runnable locally against a seeded database. They are the
+Five suites, all runnable locally against a seeded database. They are the
 quality gates used before every commit/deploy of this project.
 
 ---
@@ -73,6 +73,41 @@ setting `location.hash` and asserting on the DOM.
 `ALL UI SMOKE CHECKS PASSED` or `FAILED: n check(s)` (exit 1).
 
 **Current: 182/182.**
+
+---
+
+## 2b. `node scripts/step1-tests.js` — Master Build Prompt Step 1 proof
+
+**What:** the Step 1 acceptance proof (foundation: public welcome, sample pages,
+sign-up, roles, audit, signed-out walls, themes/sizes). Boots the real frontend
+in jsdom, performs a **real sign-up through the form**, then walks an empty
+workspace.
+
+**9 groups / 70 checks:**
+
+| # | Group | Proves |
+|---|---|---|
+| 0 | Signed out, by API | `/api/findings`, `/api/cases`, `/api/ledger`, `/api/home`, `/api/admin/users` → 401; `/api/sample-cases` and `/api/signup-options` answer without a session and carry the not-verified wording |
+| 1 | First visit | welcome page (not a login form), no workspace chrome, sample cards; `#/home` while signed out does not render a signed-in page |
+| 2 | Sign-up page | own form (not the invite box), all company + profile fields, currency list from the server, password rules shown, weak password refused client-side, checklist ticks all four rules |
+| 3 | Real sign-up | signed straight in, company in the header, role Admin, not marked as sample; server side: profile + `admin` role + currency + `companyIsSample:false`; audit has `company.created`, `auth.signup.company_created`, `auth.login.success`; **audit chain verifies** |
+| 4 | Empty workspace | `#/home`, `#/cases`, `#/findings`, `#/ledger`, `#/settings`, `#/profile`, `#/admin/users`, `#/admin/audit`, `#/data` all render with content and no runtime error; Home explains what to do next |
+| 5 | Isolation | new company sees 0 cases and 0 findings; another company's case is refused without a session |
+| 6 | Sign out | Sign out (real menu button) returns to the public welcome page; APIs are 401 again |
+| 7 | Keyboard | every field has a real `<label for>`, submit is a focusable button, no positive `tabindex`, skip-to-content link, visible focus ring, Escape handled |
+| 8 | Shell | light/dark/contrast themes defined, ≤360 px rule, wider breakpoints, tables scroll inside their card, reduced motion, no fixed width > 360 px, containers use `max-width` |
+| 9 | Runtime errors | zero jsdom/console/window errors during the whole walk |
+
+**Run:** `node scripts/step1-tests.js` → `STEP 1: all 70 checks passed` or
+`STEP 1: n of 70 checks FAILED` (exit 1). Safe to re-run: the company name and
+email are stamped per run.
+
+**Honest limit:** jsdom has no layout engine, so group 8 is a CSS/DOM audit,
+not a rendered measurement. The four-size × three-theme pass in a real browser
+is still outstanding (tracked in STATUS.md).
+
+**Ordering:** run this suite **before** `verify-security` if you re-use a
+database — both sign in repeatedly and the login limiter is per-process.
 
 ---
 

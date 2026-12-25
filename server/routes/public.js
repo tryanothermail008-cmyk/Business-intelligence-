@@ -38,6 +38,23 @@ router.get('/sample-cases', (req, res) => {
   });
 });
 
+/* Options a visitor needs on the sign-up form (currencies the app can convert
+ * between). No data, no secrets — just the list the form offers. */
+router.get('/signup-options', (req, res) => {
+  res.json({
+    currencies: [
+      { code: 'NGN', label: 'Nigerian naira (NGN)' },
+      { code: 'USD', label: 'US dollar (USD)' },
+      { code: 'EUR', label: 'Euro (EUR)' },
+      { code: 'GBP', label: 'Pound sterling (GBP)' },
+      { code: 'KES', label: 'Kenyan shilling (KES)' },
+      { code: 'GHS', label: 'Ghanaian cedi (GHS)' },
+      { code: 'ZAR', label: 'South African rand (ZAR)' },
+    ],
+    passwordRule: 'At least 10 characters, with upper case, lower case, a number and a symbol.',
+  });
+});
+
 /* Full detail for one sample case: the story, the money, the findings and
  * the actions — everything a visitor needs to "get more details" without an
  * account. Sample rows only; figures stay server-computed. */

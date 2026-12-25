@@ -15,7 +15,9 @@ delivered through a tamper-evident Decision Ledger.
 > one scenario with its own team, per-case roles, a server-enforced access
 > matrix, a test-user switcher, and four role-built views of the same source
 > of truth; and — new in Phase 7 — a public **welcome page** (first screen for
-> visitors), **sign-up by invite** (7-day single-use links), an embedded
+> visitors), **self-serve sign-up** (one safe step creates the company, the
+> Admin profile and the audit entries; teammates join by 7-day single-use
+> invite links), an embedded
 > **leaked-password check**, and a home **money summary** that keeps
 > identified / approved / received separate; and — new in Phase 8 — a
 > **premium charcoal/gold landing** (spec in `design.md`), **public

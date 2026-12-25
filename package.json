@@ -12,7 +12,8 @@
     "dev": "node --experimental-sqlite --watch server/index.js",
     "seed": "node --experimental-sqlite server/seed.js",
     "build": "node --check server/index.js && node --check api/index.js && node --check public/app.js && node -e \"require('node:sqlite'); console.log('node:sqlite available')\"",
-    "restore-test": "node --experimental-sqlite scripts/restore-test.js"
+    "restore-test": "node --experimental-sqlite scripts/restore-test.js",
+    "test:step1": "node --experimental-sqlite scripts/step1-tests.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

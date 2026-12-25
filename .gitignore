@@ -5,3 +5,4 @@ backups/
 *.log
 .DS_Store
 Unselected files/
+docs-uploads/

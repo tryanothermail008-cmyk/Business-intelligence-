@@ -13,6 +13,7 @@ const { audit } = require('../audit');
 const { requireAuth, accessFor } = require('../rbac');
 const { getDb, tx, nowIso } = require('../db');
 const { sha256, hashPassword } = require('../crypto');
+const cryptoMod = require('crypto');
 
 const router = express.Router();
 
@@ -147,6 +148,126 @@ router.post('/sessions/revoke-others', requireAuth, (req, res) => {
     entityType: 'user', entityId: req.user.id, ip: null, detail: {},
   });
   res.json({ ok: true, message: 'All other sessions were signed out.' });
+});
+
+/* ---------------- sign-up: create the company, its first Admin, one safe step ---------------- */
+
+// Currencies the app can convert between (see server/fx rates table).
+const SIGNUP_CURRENCIES = ['NGN', 'USD', 'EUR', 'GBP', 'KES', 'GHS', 'ZAR'];
+
+// Tighter than the login limiter: creating companies is expensive and rare.
+const signupLimiter = rateLimit({
+  windowMs: 60 * 60 * 1000,
+  max: 20,
+  standardHeaders: true,
+  legacyHeaders: false,
+  message: { error: 'Too many sign-up attempts from this connection. Please wait an hour and try again.' },
+});
+
+function slugifyCompany(name) {
+  const base = String(name).toLowerCase()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '')
+    .slice(0, 40);
+  return base || 'workspace';
+}
+
+router.post('/signup', signupLimiter, (req, res) => {
+  const db = getDb();
+  const body = req.body || {};
+  const companyName = String(body.companyName || '').trim();
+  const name = String(body.name || '').trim();
+  const emailNorm = String(body.email || '').trim().toLowerCase();
+  const password = String(body.password || '');
+  const currency = String(body.currency || 'NGN').toUpperCase();
+
+  // Plain-language validation, one problem at a time, in the order a person fills the form.
+  if (companyName.length < 2 || companyName.length > 80) {
+    return res.status(400).json({ error: 'Enter your company name (2 to 80 characters).' });
+  }
+  if (name.length < 2 || name.length > 80) {
+    return res.status(400).json({ error: 'Enter your full name.' });
+  }
+  if (!/^[^@\s]+@[^@\s]+\.[^@\s]+$/.test(emailNorm)) {
+    return res.status(400).json({ error: 'Enter a valid work email address.' });
+  }
+  if (!SIGNUP_CURRENCIES.includes(currency)) {
+    return res.status(400).json({ error: 'Choose the currency your company reports in.' });
+  }
+  const problems = checkPasswordPolicy(password);
+  if (problems.length) {
+    return res.status(400).json({ error: 'Password needs ' + problems.join(', ') + '.' });
+  }
+
+  // Sign-in looks accounts up by email across companies (see auth.login), so one
+  // email can only own one account. Say so plainly instead of failing at sign-in.
+  const clash = db.prepare('SELECT id FROM users WHERE email = ?').get(emailNorm);
+  if (clash) {
+    return res.status(409).json({
+      error: 'An account with that email already exists. Sign in instead, or use a different email address.',
+    });
+  }
+
+  let created;
+  try {
+    created = tx((d) => {
+      const ts = nowIso();
+
+      // Unique, readable slug; the random suffix keeps two same-named companies apart.
+      let slug = slugifyCompany(companyName);
+      for (let i = 0; i < 5; i++) {
+        const taken = d.prepare('SELECT id FROM companies WHERE slug = ?').get(slug);
+        if (!taken) break;
+        slug = slugifyCompany(companyName) + '-' + cryptoMod.randomBytes(3).toString('hex');
+      }
+
+      const companyId = Number(d.prepare(`
+        INSERT INTO companies (name, slug, base_currency, is_sample, created_at)
+        VALUES (?,?,?,?,?)
+      `).run(companyName, slug, currency, 0, ts).lastInsertRowid);
+
+      const userId = Number(d.prepare(`
+        INSERT INTO users (company_id, email, name, role, business_unit, password_hash,
+          must_change_password, created_at)
+        VALUES (?,?,?,?,?,?,0,?)
+      `).run(companyId, emailNorm, name, 'admin', null, hashPassword(password), ts).lastInsertRowid);
+
+      // Audit entries are written inside the same transaction, so a half-made
+      // company (company without Admin, or Admin without a record) cannot exist.
+      audit({
+        companyId, userId, action: 'company.created',
+        entityType: 'company', entityId: companyId, ip: clientIp(req), ts,
+        detail: { name: companyName, slug, baseCurrency: currency, firstAdmin: emailNorm },
+      });
+      audit({
+        companyId, userId, action: 'auth.signup.company_created',
+        entityType: 'user', entityId: userId, ip: clientIp(req), ts,
+        detail: { email: emailNorm, role: 'admin', companyName },
+      });
+      return { companyId, userId };
+    });
+  } catch (e) {
+    if (/UNIQUE/.test(String(e && e.message))) {
+      return res.status(409).json({ error: 'That company or email already exists. Try signing in instead.' });
+    }
+    throw e;
+  }
+
+  const userRow = db.prepare('SELECT * FROM users WHERE id = ?').get(created.userId);
+  const company = db.prepare('SELECT * FROM companies WHERE id = ?').get(created.companyId);
+  const token = createSession(req, userRow, false);
+  setSessionCookie(res, token, IDLE_TIMEOUT_S);
+  audit({
+    companyId: created.companyId, userId: created.userId, action: 'auth.login.success',
+    entityType: 'user', entityId: created.userId, ip: clientIp(req),
+    detail: { email: emailNorm, firstSignIn: true },
+  });
+
+  res.status(201).json({
+    ok: true,
+    message: 'Workspace created. You are the Admin for ' + companyName + '.',
+    user: publicUser(userRow, company),
+  });
 });
 
 /* ---------------- invite acceptance (public — the token is the credential) ---------------- */

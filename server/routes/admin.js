@@ -11,6 +11,7 @@ const { audit, verifyChain, listAudit } = require('../audit');
 const { requireAuth, requireRole, ROLES, ROLE_LABELS, roleMatrix } = require('../rbac');
 const cryptoMod = require('../crypto');
 const { checkPasswordPolicy, revokeAllSessions } = require('../auth');
+const { deviceLabel, ipLabel, secondsBetween } = require('../device');
 
 const router = express.Router();
 router.use(requireAuth, requireRole('admin'));
@@ -257,7 +258,122 @@ router.get('/security', (req, res) => {
   for (const r of db.prepare('SELECT key, value FROM settings WHERE company_id = ?').all(req.user.companyId)) {
     settings[r.key] = r.value;
   }
+  const cid = req.user.companyId;
+  const sessions = activeSessions(cid, req.session && req.session.id);
+
+  /* --- the check-up: one row per control, each with a plain verdict --- */
+  const nowTs = nowIso();
+  const admins = db.prepare("SELECT id, name, mfa_enabled FROM users WHERE company_id = ? AND role = 'admin' AND status = 'active'").all(cid);
+  const adminsNoMfa = admins.filter(a => !a.mfa_enabled);
+  const locked = db.prepare('SELECT COUNT(*) AS n FROM users WHERE company_id = ? AND locked_until IS NOT NULL AND locked_until > ?').get(cid, nowTs).n;
+  const failed24 = db.prepare(`
+    SELECT COUNT(*) AS n FROM audit_log
+    WHERE company_id = ? AND action = 'auth.login.failed' AND ts >= ?
+  `).get(cid, new Date(Date.now() - 86400000).toISOString()).n;
+  let chain = { ok: true, checked: 0 };
+  try { chain = verifyChain(cid); } catch (e) { chain = { ok: false, checked: 0, reason: e.message }; }
+  const lastBackup = (() => {
+    try {
+      const dir = require('../paths').BACKUP_DIR;
+      const files = fs.readdirSync(dir).filter(f => f.endsWith('.db'))
+        .map(f => ({ f, t: fs.statSync(path.join(dir, f)).mtimeMs }))
+        .sort((a, b) => b.t - a.t);
+      return files.length ? { file: files[0].f, ageDays: Math.floor((Date.now() - files[0].t) / 86400000) } : null;
+    } catch (e) { return null; }
+  })();
+  const disabledRules = db.prepare('SELECT COUNT(*) AS n FROM alert_rules WHERE company_id = ? AND enabled = 0').get(cid).n;
+  const retention = parseInt(settings.retention_days || '365', 10);
+
+  const checkup = [
+    {
+      key: 'sessions',
+      label: 'Sign-in sessions',
+      status: sessions.length ? 'ok' : 'info',
+      value: `${sessions.length} active on ${new Set(sessions.map(x => x.userId)).size} account(s)`,
+      detail: sessions.length
+        ? `Every session can be ended from this page. They expire on their own after ${Math.round(IDLE_S() / 60)} idle minutes.`
+        : 'Nobody is signed in right now.',
+      href: '#/admin/security',
+    },
+    {
+      key: 'mfa',
+      label: 'Second check on admin accounts',
+      status: adminsNoMfa.length ? 'warn' : 'ok',
+      value: adminsNoMfa.length
+        ? `${adminsNoMfa.length} of ${admins.length} admin(s) without it`
+        : `all ${admins.length} admin(s) have it on`,
+      detail: adminsNoMfa.length
+        ? `Ask ${adminsNoMfa.map(a => a.name).join(', ')} to turn on the extra sign-in check under Profile & security.`
+        : 'Every admin has to enter a 6-digit code as well as a password.',
+      href: '#/admin/users',
+    },
+    {
+      key: 'lockout',
+      label: 'Locked accounts',
+      status: locked ? 'warn' : 'ok',
+      value: locked ? `${locked} locked right now` : 'none locked',
+      detail: locked
+        ? 'They unlock themselves; an admin can also reset the sign-in count.'
+        : `Accounts lock after ${parseInt(process.env.MAX_LOGIN_ATTEMPTS || '5', 10)} wrong passwords.`,
+      href: '#/admin/users',
+    },
+    {
+      key: 'failed',
+      label: 'Failed sign-ins (24h)',
+      status: failed24 > 10 ? 'warn' : 'ok',
+      value: `${failed24} in the last 24 hours`,
+      detail: failed24 > 10
+        ? 'That is a lot. Look at the audit log for the addresses involved.'
+        : 'Normal level of mistyped passwords.',
+      href: '#/admin/audit',
+    },
+    {
+      key: 'audit',
+      label: 'Audit chain',
+      status: chain.ok ? 'ok' : 'fail',
+      value: chain.ok ? `${chain.checked} entries, chain intact` : `broken at entry ${chain.brokenAt}`,
+      detail: chain.ok
+        ? 'Each entry carries the hash of the one before it, so edits are detectable.'
+        : `Reason: ${chain.reason || 'hash mismatch'}. Export the log before changing anything.`,
+      href: '#/admin/audit',
+    },
+    {
+      key: 'backup',
+      label: 'Backups',
+      status: !lastBackup ? 'warn' : lastBackup.ageDays > 7 ? 'warn' : 'ok',
+      value: lastBackup ? `newest is ${lastBackup.ageDays} day(s) old` : 'none yet',
+      detail: lastBackup
+        ? 'Restores are proved by npm run restore-test against a real backup.'
+        : 'Create one from this page before importing or deleting data.',
+      href: '#/admin/security',
+    },
+    {
+      key: 'retention',
+      label: 'Data retention',
+      status: retention >= 30 ? 'ok' : 'warn',
+      value: `${retention} days`,
+      detail: 'Documents how long imported rows are kept. Deleted means deleted.',
+      href: '#/admin/security',
+    },
+    {
+      key: 'alerts',
+      label: 'Alert rules switched off',
+      status: disabledRules ? 'info' : 'ok',
+      value: disabledRules ? `${disabledRules} switched off` : 'all on',
+      detail: disabledRules
+        ? 'A switched-off rule never fires. That is a choice, not a fault - but know that you made it.'
+        : 'Every rule is watching.',
+      href: '#/alerts',
+    },
+  ];
+
   res.json({
+    checkup,
+    sessionsSummary: {
+      active: sessions.length,
+      people: new Set(sessions.map(x => x.userId)).size,
+      withoutMfa: sessions.filter(x => !x.mfaEnabled).length,
+    },
     sessionIdleTimeoutSeconds: parseInt(process.env.SESSION_IDLE_TIMEOUT || '1800', 10),
     sessionAbsoluteTimeoutSeconds: parseInt(process.env.SESSION_ABSOLUTE_TIMEOUT || '43200', 10),
     maxLoginAttempts: parseInt(process.env.MAX_LOGIN_ATTEMPTS || '5', 10),
@@ -269,6 +385,119 @@ router.get('/security', (req, res) => {
     training: 'Customer data is never used for model training. Uploaded file text is treated as data, never as instructions.',
     retentionDays: settings.retention_days || '365',
     settings,
+  });
+});
+
+/* ---------------- security check-up: sessions & devices (Step 7) ---------------- */
+
+const IDLE_S = () => parseInt(process.env.SESSION_IDLE_TIMEOUT || '1800', 10);
+const ABS_S = () => parseInt(process.env.SESSION_ABSOLUTE_TIMEOUT || '43200', 10);
+
+/** Active, non-revoked sessions for this company only, ready for the screen. */
+function activeSessions(companyId, currentSessionId) {
+  const db = getDb();
+  const now = nowIso();
+  const idleCutoff = new Date(Date.now() - IDLE_S() * 1000).toISOString();
+  const rows = db.prepare(`
+    SELECT s.id, s.user_id, s.created_at, s.last_seen, s.expires_at, s.mfa_pending,
+           s.ip, s.user_agent, s.revoked,
+           u.name, u.email, u.role, u.mfa_enabled, u.status AS user_status
+    FROM sessions s JOIN users u ON u.id = s.user_id
+    WHERE u.company_id = ?
+    ORDER BY s.last_seen DESC, s.id DESC
+    LIMIT 200
+  `).all(companyId);
+
+  const active = rows.filter(r => !r.revoked && r.expires_at > now && r.last_seen > idleCutoff);
+  return active.map(r => ({
+    id: r.id,
+    userId: r.user_id,
+    name: r.name,
+    email: r.email,
+    role: r.role,
+    device: deviceLabel(r.user_agent),
+    userAgent: String(r.user_agent || '').slice(0, 160),
+    ip: ipLabel(r.ip),
+    signedInAt: r.created_at,
+    lastSeenAt: r.last_seen,
+    idleMinutes: Math.round((secondsBetween(r.last_seen, now) || 0) / 60),
+    mfaPending: !!r.mfa_pending,
+    mfaEnabled: !!r.mfa_enabled,
+    current: Number(r.id) === Number(currentSessionId),
+  }));
+}
+
+router.get('/security/sessions', (req, res) => {
+  const db = getDb();
+  const sessions = activeSessions(req.user.companyId, req.session && req.session.id);
+  const locked = db.prepare(`
+    SELECT COUNT(*) AS n FROM users
+    WHERE company_id = ? AND locked_until IS NOT NULL AND locked_until > ?
+  `).get(req.user.companyId, nowIso()).n;
+
+  res.json({
+    sessions,
+    summary: {
+      active: sessions.length,
+      people: new Set(sessions.map(s => s.userId)).size,
+      devices: new Set(sessions.map(s => s.device)).size,
+      withoutMfa: sessions.filter(s => !s.mfaEnabled).length,
+      lockedAccounts: locked,
+    },
+    idleTimeoutSeconds: IDLE_S(),
+    absoluteTimeoutSeconds: ABS_S(),
+    notes: [
+      'The device name is the browser\'s own self-reported name, not proof of identity - it can be spoofed, so treat it as a hint.',
+      'An address on this machine or a private network is labelled as such rather than shown as a number.',
+      `Sessions end themselves after ${Math.round(IDLE_S() / 60)} minutes without use, and in any case after ${Math.round(ABS_S() / 3600)} hours.`,
+      'Revoking ends that person\'s session immediately on their next request; it is written to the audit log.',
+    ],
+  });
+});
+
+router.post('/security/sessions/:id/revoke', (req, res) => {
+  const db = getDb();
+  // Company scope is enforced by the join: another tenant's session is a 404.
+  const row = db.prepare(`
+    SELECT s.id, s.user_id, u.name, u.email, u.company_id
+    FROM sessions s JOIN users u ON u.id = s.user_id
+    WHERE s.id = ? AND u.company_id = ?
+  `).get(Number(req.params.id), req.user.companyId);
+  if (!row) return res.status(404).json({ error: 'Session not found.' });
+  const mine = req.session && Number(req.session.id) === Number(row.id);
+  db.prepare('UPDATE sessions SET revoked = 1 WHERE id = ?').run(row.id);
+  audit({
+    companyId: req.user.companyId, userId: req.user.id, action: 'security.session.revoked',
+    entityType: 'session', entityId: row.id, ip: req.ip,
+    detail: { forUser: row.email, own: mine },
+  });
+  res.json({
+    ok: true,
+    message: mine
+      ? 'Your own session was revoked. You will be signed out on the next request.'
+      : `${row.name}'s session was ended. They will be signed out on their next request.`,
+    ...{ sessions: activeSessions(req.user.companyId, req.session && req.session.id) },
+  });
+});
+
+/** Sign every device of one person out (admin, company-scoped). */
+router.post('/security/sessions/revoke-user/:userId', (req, res) => {
+  const db = getDb();
+  const u = db.prepare('SELECT id, name, email FROM users WHERE id = ? AND company_id = ?')
+    .get(Number(req.params.userId), req.user.companyId);
+  if (!u) return res.status(404).json({ error: 'Person not found.' });
+  const info = db.prepare('UPDATE sessions SET revoked = 1 WHERE user_id = ? AND revoked = 0').run(u.id);
+  audit({
+    companyId: req.user.companyId, userId: req.user.id, action: 'security.sessions.revoked_all',
+    entityType: 'user', entityId: u.id, ip: req.ip, detail: { email: u.email, count: info.changes },
+  });
+  res.json({
+    ok: true,
+    ended: info.changes,
+    message: info.changes
+      ? `Signed ${u.name} out of ${info.changes} device(s).`
+      : `${u.name} had no active sessions.`,
+    sessions: activeSessions(req.user.companyId, req.session && req.session.id),
   });
 });
 

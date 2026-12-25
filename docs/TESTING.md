@@ -20,7 +20,7 @@ quality gates used before every commit/deploy of this project.
    **before** the step suites (which create cases). The step suites are written
    to tolerate a dirty database and can be re-run. Verified order with a fresh
    seed: `scenario-tests → ui-smoke → verify-security → step1-tests →
-   step2-tests → step3-tests → step4-tests → restore-test → step5-tests → step6-tests`.
+   step2-tests → step3-tests → step4-tests → restore-test → step5-tests → step6-tests → step7-tests`.
 3. **Server must be running** for all suites (default `http://localhost:4100`):
    ```bash
    npm start        # terminal 1
@@ -254,6 +254,36 @@ server) and clicks through the screens and the print button.
 most checks (no company data is mutated), so it can run after any other suite.
 The jsdom run is **not** a real browser: it proves the DOM and the click
 handlers, not layout, CSS or the OS print dialog.
+
+---
+
+## 2h. `node scripts/step7-tests.js` — Master Build Prompt Step 7 proof
+
+**What:** security, alerts and collaboration. Checks the security check-up, the
+sessions/devices list and revocation, the role walls, live alert evaluation,
+comments with @mentions, hand-offs and the digest outbox — then boots the real
+frontend in jsdom to prove the two screens that changed.
+
+**8 groups / 78 checks:**
+
+| # | Group | Proves |
+|---|---|---|
+| A | The check-up | the security page reports eight controls, each with a label, a one-of-four verdict, a plain value and an explanation; the audit chain is **verified** rather than assumed; sessions are part of the check-up; an admin without a second factor is named in the text, not hidden |
+| B | Sessions & devices | active sessions are listed with who, device, address and idle time; exactly one is marked "this device"; the device name is described as self-reported and *not* proof of identity; loopback/private addresses are labelled rather than shown raw; the list never crosses companies (both directions); an admin can end someone else's session, that person is **really** 401 on their next request, the revocation is audited, and they can sign in again |
+| C | Role walls | analyst, executive and department all get 403 on the session list and on revoke; another company gets 404 on this company's session; the digest queue (`/api/schedules`) is 403 for department and analyst, 200 for executive and admin; a department user still gets 200 on their own alerts |
+| D | Alerts | the catalogue names every rule with severity and parameter spec; every rule reports a **live** computed value; a department user's rules are scoped to their cases and say so, and the company-wide number is never presented as the same figure; non-admins cannot change a rule (403), unknown codes 404; an admin can switch a rule off, a switched-off rule **never fires even when true**, and switching it back on is audited |
+| E | Comments | a case member can comment; the mention count is returned and the message states that people outside the case can never see it; the comment is audited (`case.comment.added`) and appears on the timeline with its author; a 1-character comment is refused; a same-company non-member cannot comment or read the activity (403/404); another company gets 404; only the author may edit |
+| F | Hand-offs | an analyst hands the case to the executive with a note; it appears as an open hand-off, the case's "waiting on" list names the person and repeats the note, `/api/home` counts it, closing it removes it from that list, only the person it was handed to (or an admin) may close it, closing twice is refused with a reason, both actions are audited, and a message lands in the outbox for the recipient |
+| G | Digests | a bad recipient address is refused with a reason; a schedule can be created, run (writes a `logged`, never `sent` entry), paused and deleted while the outbox record survives; every response carries the "no SMTP is configured, never claimed as sent" note; create/run/delete are audited |
+| H | The screens | the security screen renders the check-up rows, the session rows and a Sign out button, repeats the "not proof of identity" warning, and throws no console errors; a department user's alerts screen shows their rules, the "limited to your cases" badge, and a plain "digests are an Admin/Executive matter" panel instead of an error |
+
+**Run:** `node scripts/step7-tests.js` → `STEP 7: all 78 checks passed` or
+`STEP 7: n of 78 checks FAILED` (exit 1).
+
+**Notes:** this suite **mutates** the sample company (it comments, hands off,
+creates and deletes a digest schedule, and revokes a session), so reseed before
+showing the app. It reads `data/decisionlayer.db` read-only to confirm the audit
+entries. The jsdom run is not a real browser: layout and CSS are unproven.
 
 ---
 

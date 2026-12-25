@@ -5,7 +5,7 @@
  * disabled rules never fire. Defaults are seeded per company on first read.
  */
 const { getDb, nowIso } = require('./db');
-const { dataHealth, aggregate, parseFilters, round2 } = require('./metrics');
+const { dataHealth, aggregate, parseFilters, round2, memberCaseIds } = require('./metrics');
 
 const CATALOG = [
   {
@@ -17,10 +17,17 @@ const CATALOG = [
     href: '#/actions',
     evaluate(db, cid, p, user) {
       const cutoff = new Date(Date.now() - (p.hours || 24) * 3600000).toISOString();
-      const row = db.prepare(`
-        SELECT COUNT(*) AS n, COALESCE(SUM(expected_base), 0) AS v
-        FROM actions WHERE company_id = ? AND status = 'proposed' AND proposed_at <= ?
-      `).get(cid, cutoff);
+      // A department user is only told about proposals on the cases they are on;
+      // everyone else sees the company queue.
+      const mine = user && user.role === 'department' ? memberCaseIds(db, cid, user.id) : null;
+      if (mine && !mine.length) {
+        return { active: false, value: 0, display: 'nothing waiting on your cases',
+          detail: 'You are not on any case yet, so there is nothing here to approve.', scopeNote: 'Limited to your cases.' };
+      }
+      const sql = `SELECT COUNT(*) AS n, COALESCE(SUM(expected_base), 0) AS v
+        FROM actions WHERE company_id = ? AND status = 'proposed' AND proposed_at <= ?`
+        + (mine ? ` AND case_id IN (${mine.map(() => '?').join(',')})` : '');
+      const row = db.prepare(sql).get(cid, cutoff, ...(mine || []));
       return {
         active: row.n > 0,
         value: row.n,
@@ -28,6 +35,7 @@ const CATALOG = [
         detail: row.v > 0
           ? `Expected value ${round2(row.v)} base currency. Nothing executes without approval.`
           : 'Expected value not set on the proposal(s). Nothing executes without approval.',
+        scopeNote: mine ? 'Limited to your cases.' : null,
       };
     },
   },
@@ -38,17 +46,23 @@ const CATALOG = [
     defaultParams: { min: 1 },
     paramsSpec: [{ key: 'min', label: 'Minimum count', min: 1, max: 100 }],
     href: '#/findings',
-    evaluate(db, cid, p) {
+    evaluate(db, cid, p, user) {
       const cutoff = new Date(Date.now() - 24 * 3600000).toISOString();
-      const row = db.prepare(`
-        SELECT COUNT(*) AS n FROM findings
-        WHERE company_id = ? AND status = 'new' AND created_at >= ?
-      `).get(cid, cutoff);
+      const mine = user && user.role === 'department' ? memberCaseIds(db, cid, user.id) : null;
+      if (mine && !mine.length) {
+        return { active: false, value: 0, display: 'no new findings on your cases',
+          detail: 'Nothing new was found on the cases you are on.', scopeNote: 'Limited to your cases.' };
+      }
+      const sql = `SELECT COUNT(*) AS n FROM findings
+        WHERE company_id = ? AND status = 'new' AND created_at >= ?`
+        + (mine ? ` AND case_id IN (${mine.map(() => '?').join(',')})` : '');
+      const row = db.prepare(sql).get(cid, cutoff, ...(mine || []));
       return {
         active: row.n >= (p.min || 1),
         value: row.n,
         display: `${row.n} new finding(s) in 24h`,
         detail: 'Detection found new rule hits since yesterday.',
+        scopeNote: mine ? 'Limited to your cases.' : null,
       };
     },
   },

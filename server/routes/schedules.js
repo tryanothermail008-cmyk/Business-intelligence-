@@ -10,6 +10,8 @@ const router = express.Router();
 router.use(requireAuth);
 
 const CADENCES = ['daily', 'weekly', 'monthly'];
+const DELIVERY_NOTE = 'No SMTP is configured in this deployment: generated emails are written to the outbox '
+  + 'for review (status "logged"), never claimed as sent. Use Run now to generate one on demand.';
 
 function listFor(companyId) {
   const db = getDb();
@@ -20,17 +22,22 @@ function listFor(companyId) {
     SELECT id, schedule_id, recipients, subject, status, created_at
     FROM email_outbox WHERE company_id = ? ORDER BY id DESC LIMIT 10
   `).all(companyId);
-  return { schedules, outbox };
-}
-
-router.get('/', (req, res) => {
-  const { schedules, outbox } = listFor(req.user.companyId);
-  res.json({
+  return {
     schedules,
     outbox,
     smtpConfigured: false,
-    deliveryNote: 'No SMTP is configured in this deployment: generated emails are written to the outbox for review (status "logged"), never claimed as sent. Use Run now to generate one on demand.',
-  });
+    deliveryNote: DELIVERY_NOTE,
+  };
+}
+
+/**
+ * Digests carry the stakeholder figures and the recipient list, so they are
+ * read by Admins and Executives only. Everyone else still gets the alerts that
+ * concern them from /api/alerts - this is the mail queue, not the alert feed.
+ */
+router.get('/', requireRole('admin', 'executive'), (req, res) => {
+  const { schedules, outbox } = listFor(req.user.companyId);
+  res.json(listFor(req.user.companyId));
 });
 
 router.post('/', requireRole('admin'), (req, res) => {

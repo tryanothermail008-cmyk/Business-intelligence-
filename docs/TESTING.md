@@ -89,7 +89,7 @@ sign-up, roles, audit, signed-out walls, themes/sizes). Boots the real frontend
 in jsdom, performs a **real sign-up through the form**, then walks an empty
 workspace.
 
-**9 groups / 70 checks:**
+**9 groups / 72 checks:**
 
 | # | Group | Proves |
 |---|---|---|
@@ -104,8 +104,8 @@ workspace.
 | 8 | Shell | light/dark/contrast themes defined, ≤360 px rule, wider breakpoints, tables scroll inside their card, reduced motion, no fixed width > 360 px, containers use `max-width` |
 | 9 | Runtime errors | zero jsdom/console/window errors during the whole walk |
 
-**Run:** `node scripts/step1-tests.js` → `STEP 1: all 70 checks passed` or
-`STEP 1: n of 70 checks FAILED` (exit 1). Safe to re-run: the company name and
+**Run:** `node scripts/step1-tests.js` → `STEP 1: all 72 checks passed` or
+`STEP 1: n of 72 checks FAILED` (exit 1). Safe to re-run: the company name and
 email are stamped per run.
 
 **Honest limit:** jsdom has no layout engine, so group 8 is a CSS/DOM audit,

@@ -129,6 +129,9 @@ async function main() {
   check('welcome shows no workspace chrome (tabs/menu only after login)',
     $('#app-root').hidden && !$('.tab-strip') && !$('#case-tabs') && !$('.case-tabs'),
     `appRootHidden=${String($('#app-root').hidden)} tabStrip=${String(!!$('.tab-strip'))}`);
+  check('welcome shows no phone tab bar (Overview/Cases/Actions/Reports/More)',
+    !!$('#bottom-nav') && $('#bottom-nav').hidden,
+    `hidden=${$('#bottom-nav') ? $('#bottom-nav').hidden : 'no nav'}`);
 
   // guest sample page — reachable with no account at all
   window.location.hash = '#/sample';
@@ -195,6 +198,9 @@ async function main() {
   check('company shown', text('#company-name').includes('Aurora'));
   check('sample badge shown', !$('#company-sample-badge').hidden);
   check('admin nav visible', !$('#nav-admin').hidden);
+  check('signed in, the app owns the phone tab bar (it is no longer hidden)',
+    !!$('#bottom-nav') && $('#bottom-nav').hidden === false,
+    `hidden=${$('#bottom-nav') ? $('#bottom-nav').hidden : 'no nav'}`);
 
   console.log('2a. Grouped sidebar, notifications, Overview command centre');
   check('sidebar shows grouped navigation (5 groups)',
@@ -658,6 +664,8 @@ async function main() {
   check('logout returns to the public homepage (no app chrome, no login form)',
     !!$('.welcome-hero h1') && $('#app-root').hidden && !$('#login-form'),
     `hero=${!!$('.welcome-hero h1')} appHidden=${String($('#app-root').hidden)}`);
+  check('logout takes the phone tab bar away with the session',
+    $('#bottom-nav').hidden === true, `hidden=${$('#bottom-nav').hidden}`);
 
   console.log('13b. Session-timeout message (401 path)');
   // sign back in (from #/login), drop the cookie client-side (session

@@ -167,9 +167,31 @@ function sessionEndedMessage(ended) {
   }
 }
 
+/**
+ * The phone tab bar (Overview / Cases / Actions / Reports / More) and its
+ * "More" sheet belong to the signed-in app. They must never appear on the
+ * public homepage, the sign-in screens or the sample pages — those are for
+ * visitors who are not signed in (and whose links would only bounce back to
+ * sign-in). `hidden` is enough because the stylesheet has
+ * `[hidden] { display: none !important; }`.
+ */
+function setAppChrome(on) {
+  const nav = $('#bottom-nav');
+  const sheet = $('#more-sheet');
+  const moreBtn = $('#more-sheet-btn');
+  if (nav) {
+    nav.hidden = !on;
+    if (on) nav.removeAttribute('aria-hidden'); else nav.setAttribute('aria-hidden', 'true');
+  }
+  if (moreBtn) moreBtn.setAttribute('aria-expanded', 'false');
+  if (sheet) sheet.hidden = true;
+  document.body.classList.toggle('is-signed-in', !!on);
+}
+
 /* ---------------- auth screens ---------------- */
 function authShell(inner) {
   const root = $('#auth-root');
+  setAppChrome(false);
   root.hidden = false;
   $('#app-root').hidden = true;
   root.innerHTML = `
@@ -500,6 +522,7 @@ function forcePasswordChange() {
 /* ---------------- app shell ---------------- */
 function enterApp(user, me = null) {
   state.user = user;
+  setAppChrome(true);
   $('#auth-root').hidden = true;
   $('#auth-root').innerHTML = '';
   $('#app-root').hidden = false;
@@ -4791,6 +4814,7 @@ let authScreen = null; // last unauth screen shown (hashchange re-render guard)
 
 function setAuthChrome() {
   const root = $('#auth-root');
+  setAppChrome(false);
   root.hidden = false;
   $('#app-root').hidden = true;
   return root;

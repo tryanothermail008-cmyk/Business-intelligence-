@@ -121,6 +121,14 @@ async function main() {
   await waitFor(() => $('.welcome-hero h1'), 9000, 'welcome hero');
   check('welcome page shown, not a sign-in form', !!$('.welcome-hero h1') && !$('#login-form'));
   check('no workspace chrome before sign-in', $('#app-root').hidden && !$('#case-tabs'));
+  // The phone tab bar (Overview / Cases / Actions / Reports / More) belongs to
+  // the signed-in app; on the public homepage it must not be there at all.
+  check('the phone tab bar is not on the public homepage',
+    !!$('#bottom-nav') && $('#bottom-nav').hidden
+      && !$('#bottom-nav').hasAttribute('aria-expanded'),
+    `hidden=${$('#bottom-nav') ? $('#bottom-nav').hidden : 'no nav'}`);
+  check('the "More" sheet is closed on the public homepage',
+    !!$('#more-sheet') && $('#more-sheet').hidden);
   await waitFor(() => $$('.w-case', window.document).length >= 3, 9000, 'sample preview cards');
   check('sample cases previewed for a visitor', $$('.w-case', window.document).length >= 3,
     `got ${$$('.w-case', window.document).length}`);

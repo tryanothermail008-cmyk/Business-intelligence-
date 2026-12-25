@@ -105,10 +105,10 @@ promoted explicitly from a READY deployment.
 
 | Suite | Result |
 |---|---|
-| `node scripts/ui-smoke.js` — 14 groups, full UI walkthrough in jsdom | **126 / 126** |
+| `node scripts/ui-smoke.js` — 14 groups, full UI walkthrough in jsdom | **129 / 129** |
 | `node scripts/scenario-tests.js` — groups A–E (scenarios, personas, case layer) | **100 / 100** |
 | `node scripts/verify-security.js` — security battery | **75 / 75** |
-| `node scripts/step1-tests.js` — Master Build Prompt Step 1 proof | **70 / 70** |
+| `node scripts/step1-tests.js` — Master Build Prompt Step 1 proof | **72 / 72** |
 | `node scripts/step2-tests.js` — Master Build Prompt Step 2 proof | **81 / 81** |
 | `node scripts/step3-tests.js` — Master Build Prompt Step 3 proof | **96 / 96** |
 | `node scripts/step4-tests.js` — Master Build Prompt Step 4 proof | **100 / 100** |

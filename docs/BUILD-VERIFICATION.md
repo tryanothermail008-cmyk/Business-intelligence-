@@ -109,7 +109,26 @@ their own yet. They are the work of MBP steps 5–9:
 
 ---
 
-## 7. Fixed while verifying this
+## 7. Deployment reality: the Vercel preview cannot keep a session
+
+`decision-layer-green.vercel.app` runs as a Vercel **serverless function**. The
+serverless filesystem is read-only except `/tmp`, so `server/paths.js` puts the
+SQLite database in `/tmp/decisionlayer` — **per function instance**, auto-seeded
+on cold start (see `api/index.js`). Consequences, stated plainly:
+
+- every cold start (or different instance) is a fresh database, so the session
+  row written at sign-in may not exist when the next request arrives → the
+  person appears **signed out** even though the cookie is valid;
+- anything created in the session (a new case, a comment, a ledger entry) is
+  visible until the instance recycles, then gone.
+
+That is why the production URL signs people out quickly — it is not the cookie
+(app-side sessions now slide correctly, see §7). Sessions that survive instances
+need either a **stateless signed cookie** (no database lookup; revocation only
+while the row exists) or **a durable database**. Neither is in place yet; the
+local/long-running deployment on `:4100` behaves correctly.
+
+## 8. Fixed while verifying this
 
 - **"Login session signs out too quickly."** The session cookie was issued once
   with `Max-Age` = the idle window (30 min) and never renewed, while the server

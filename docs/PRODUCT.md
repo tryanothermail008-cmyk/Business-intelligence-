@@ -129,6 +129,11 @@ be losing (found)**, approved, received, open flags, due date, and a
 filters, isolation between companies, teams + access table, the sample-mode
 test-user switch, and the new-case flow end to end through the real UI.
 
+**Workspace proof:** `scripts/step3-tests.js` (96 checks) — all nine tabs per
+role (open where allowed, 403 where not), the full stage walk with its rules,
+the Team tab's access levels, the Activity timeline, the Report export, and the
+workspace screen itself in jsdom.
+
 ## 8. New case — 4-step wizard
 
 1. **Describe it** (name, plain summary, **sector** with suggestions,
@@ -151,15 +156,23 @@ Tab strip shows only tabs the role can open (server returns levels).
 
 | Tab | Content |
 |---|---|
-| **Overview** | Role-specific block (Admin quick links / Analyst workspace / Executive decision view / Department “My part”), stage bar + responsible person, money trio, top flags, due date |
+| **Overview** | Role-specific block (Admin quick links / Analyst workspace / Executive decision view / Department “My part”), stage bar + responsible person, **Next step** card, **Who is waiting on whom** card, money trio, top flags, due date |
 | **Data** | Figures from public reports with source + audited flag next to every number, datasets, risk score |
 | **Findings** | Flags with severity, amount (**found, not recovered**), link to full finding detail + evidence rows |
 | **Analysis** | ≤6 KPIs (worry score, money at risk, DSO, leverage, provision coverage, months in arrears), what-if runs (slip months / never-paid %) re-runnable by edit-level roles, full metric table with sources |
 | **Actions** | Propose form, status badges, SoD badges (“You proposed this”), approve/reject/start/complete with required notes |
 | **Decision Ledger** | Totals kept **separate** (found / approved / received), append-only entries, enter-expected (Analyst), sign-off (Exec), confirm received with proof (Dept), second check (different person) |
-| **Team** | Members, add/remove (owner), read-only matrix of who-can-do-what |
+| **Team** | Members with their role on this case and their **access level** (None / View / Comment / Edit / Approve, from the access table for that role — the same person can have a different level on another case), the tabs they can open, a plain list of what they can do, add/remove (owner, audited), read-only matrix of who-can-do-what |
 | **Activity** | Comment composer (@mentions), four handoff buttons with required notes, merged history of events/comments/handoffs (who/when/why) |
 | **Report** | Printable report with watermark line (“Exported by … — sample data”), Print/PDF, CSV exports (watermarked, audited, level-gated) |
+
+**The case header** shows name, SAMPLE badge, sector, stage + severity, **owner**
+(a named person), when it was opened and the **last activity** in plain words.
+
+**Who is waiting on whom** is a real list, not a guess: the person who owns the
+next stage, open hand-offs, proposed actions waiting for an approval, and money
+recorded as received but not yet second-checked — each with who, what and since
+when. A closed case says nobody is waiting.
 
 **Found / approved / received are always kept separate** — expected value
 never counts as cash.

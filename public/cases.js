@@ -549,6 +549,12 @@ async function workspace(id, tab) {
             <span class="badge ${SEV_BADGE[c.severity] || 'badge-neutral'}">${SEV_WORD[c.severity] || esc(c.severity)}</span>
           </h1>
           <p class="page-sub" style="max-width:80ch">${esc(c.summary || '')}</p>
+          <p class="case-meta" style="margin-top:-4px">
+            ${c.sector ? `<span class="badge badge-neutral">${esc(c.sector)}</span>` : ''}
+            <span>Owner: <strong>${esc((c.owner && c.owner.name) || '—')}</strong></span>
+            <span>Opened ${esc(fmtDate(c.createdAt))}</span>
+            <span>Last activity: ${esc((c.lastActivity && c.lastActivity.label) || 'none yet')}${c.lastActivity && c.lastActivity.by ? ` — ${esc(c.lastActivity.by)}` : ''}${c.lastActivity && c.lastActivity.at ? ' · ' + esc(fmtDateTime(c.lastActivity.at)) : ''}</span>
+          </p>
           ${c.sample ? `<p class="small muted" style="margin-top:-6px">${esc(c.sampleLabel)} — public annual-report figures, not verified findings.</p>` : ''}
         </div>
         <div class="row no-print" style="gap:8px;flex-wrap:wrap">${stageActions.join('')}</div>
@@ -718,8 +724,30 @@ async function workspace(id, tab) {
               <p class="small" style="color:var(--ink-2);margin:0">Source rows on the Data tab, what-if runs on Analysis, drafts and proposals under Actions, and every comment in Activity. ${H.stageInfo.canAdvance ? `<strong>You can move this case to “${esc(H.stageInfo.next)}”.</strong>` : ''}</p>
             </div>`;
         }
+        const wait = H.waitingOn || [];
         body.innerHTML = `
           ${roleBlock}
+          <div class="grid grid-2 section">
+            <div class="card" style="margin-top:0">
+              <div class="card-title"><h2 style="margin:0">Next step</h2>
+                <span class="badge badge-neutral">${esc(c.stage)}</span></div>
+              <p class="small" style="color:var(--ink-2);margin:0">
+                ${H.stageInfo.next
+                  ? `Move to <strong>${esc(H.stageInfo.next)}</strong> — with the <strong>${esc(H.stageInfo.responsibleRolePlain || 'team')}</strong>${H.stageInfo.responsibleName ? ` (${esc(H.stageInfo.responsibleName)})` : ''}.`
+                  : 'This case is closed. Nothing is waiting on anyone.'}
+                ${c.dueDate ? ` Due ${esc(fmtDate(c.dueDate))}.` : ' No due date set.'}
+              </p>
+              ${H.stageInfo.canAdvance ? `<p class="small muted" style="margin:8px 0 0">You can move it forward from the button at the top of this page.</p>` : ''}
+            </div>
+            <div class="card" style="margin-top:0">
+              <div class="card-title"><h2 style="margin:0">Who is waiting on whom</h2>
+                <span class="small muted">${wait.length ? wait.length + ' item' + (wait.length === 1 ? '' : 's') : 'nobody'}</span></div>
+              ${wait.length ? `<ul class="small" style="color:var(--ink-2);line-height:1.7;padding-left:18px;margin:0">
+                ${wait.map(w => `<li><strong>${esc(w.who)}</strong>${w.whoRole ? ` <span class="muted">(${esc(w.whoRole)})</span>` : ''} — ${esc(w.what)}
+                  <span class="muted">· since ${esc(fmtDateTime(w.since))}</span></li>`).join('')}
+              </ul>` : '<p class="small muted" style="margin:0">Nobody is waiting on anyone right now.</p>'}
+            </div>
+          </div>
           <div class="grid grid-3 section">
             <div class="kpi"><div class="kpi-label">Open flags</div><div class="kpi-value">${num(H.stats.openFindings)}</div>
               <div class="kpi-hint">found by the checks — linked to source rows</div></div>
@@ -1066,11 +1094,16 @@ async function workspace(id, tab) {
             <div class="card-title"><h2 style="margin:0">Case team</h2>
               <span class="small muted">${esc(d.note)}</span></div>
             <div class="table-wrap"><table class="data cards">
-              <thead><tr><th>Person</th><th>Role on this case</th><th>Unit</th><th>Normal role</th><th></th></tr></thead>
+              <thead><tr><th>Person</th><th>Role on this case</th><th>Access level</th><th>Unit</th><th>Normal role</th><th></th></tr></thead>
               <tbody>${d.members.map(m => `
                 <tr>
-                  <td data-label="Person"><strong>${esc(m.name)}</strong><br><span class="small muted">${esc(m.email)}</span></td>
+                  <td data-label="Person"><strong>${esc(m.name)}</strong>${m.userId === state.user.id ? ' <span class="small muted">(you)</span>' : ''}<br><span class="small muted">${esc(m.email)}</span></td>
                   <td data-label="Role on this case"><span class="badge badge-info">${esc(m.caseRolePlain)}</span></td>
+                  <td data-label="Access level">
+                    <span class="badge ${({ None: 'badge-neutral', View: 'badge-neutral', Edit: 'badge-info', Approve: 'badge-good' })[m.access.accessLevel] || 'badge-neutral'}"
+                      title="${esc((m.access.can || []).join(', '))}">${esc(m.access.accessLevel)}</span>
+                    <br><span class="small muted" title="${esc((m.access.accessTabs || []).join(', '))}">${(m.access.accessTabs || []).length} tab${(m.access.accessTabs || []).length === 1 ? '' : 's'}: ${esc((m.access.can || []).slice(0, 2).join(', '))}</span>
+                  </td>
                   <td data-label="Unit">${esc(m.unit || '—')}</td>
                   <td data-label="Normal role" class="small muted">${esc(roleLabel(m.globalRole))}</td>
                   <td data-label="">${d.canEdit && m.userId !== state.user.id ? `<button class="btn btn-sm" data-rm="${m.id}">Remove</button>` : ''}</td>
@@ -1109,7 +1142,7 @@ async function workspace(id, tab) {
                   return `<td data-label="${esc(roleLabel(rr))}"${me}>${esc(word)}</td>`;
                 }).join('')}</tr>`).join('')}</tbody>
             </table></div>
-            <p class="small muted" style="margin-top:8px">Enforced on the server for every page, file, export, comment and search result — not just hidden in the browser.</p>
+            <p class="small muted" style="margin-top:8px">Access levels are None, View, Comment, Edit or Approve, worked out from the access table for each person’s role on this case — a person can have a different level on a different case. Enforced on the server for every page, file, export, comment and search result — not just hidden in the browser.</p>
           </div>`;
         const sel = document.querySelector('#tm-role');
         if (sel) sel.onchange = () => { document.querySelector('#tm-unit').hidden = sel.value !== 'department'; };

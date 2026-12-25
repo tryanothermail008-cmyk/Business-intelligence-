@@ -1,6 +1,6 @@
 # Decision Layer — Testing
 
-Six suites, all runnable locally against a seeded database. They are the
+Seven suites, all runnable locally against a seeded database. They are the
 quality gates used before every commit/deploy of this project.
 
 ---
@@ -9,9 +9,10 @@ quality gates used before every commit/deploy of this project.
 
 1. **Serial only.** Suites share `data/decisionlayer.db` — never run two at
    once, never run ui-smoke twice concurrently (races corrupt assertions).
-2. **Seed first when a suite writes.** ui-smoke, scenario-tests, step1-tests
-   and step2-tests all mutate the DB (dismissals, throwaway cases, new
-   companies). Standing flow before preview/deploy:
+2. **Seed first when a suite writes.** ui-smoke, scenario-tests, step1-tests,
+   step2-tests and step3-tests all mutate the DB (dismissals, throwaway cases,
+   comments, a case walked to Closed, new companies). Standing flow before
+   preview/deploy:
    ```bash
    rm -f data/decisionlayer.db* && npm run seed
    ```
@@ -19,7 +20,7 @@ quality gates used before every commit/deploy of this project.
    **before** the step suites (which create cases). The step suites are written
    to tolerate a dirty database and can be re-run. Verified order with a fresh
    seed: `scenario-tests → ui-smoke → verify-security → step1-tests →
-   step2-tests → restore-test`.
+   step2-tests → step3-tests → restore-test`.
 3. **Server must be running** for all suites (default `http://localhost:4100`):
    ```bash
    npm start        # terminal 1
@@ -138,6 +139,34 @@ end to end through the wizard.
 **Run:** `node scripts/step2-tests.js` → `STEP 2: all 81 checks passed` or
 `STEP 2: n of 81 checks FAILED` (exit 1). Uses one sign-up per run (the
 sign-up limiter allows 20 per hour per connection), so re-running is safe.
+
+---
+
+## 2d. `node scripts/step3-tests.js` — Master Build Prompt Step 3 proof
+
+**What:** the case-workspace acceptance proof. Checks the nine tabs through the
+API for each role, walks a throwaway case through every stage, then opens the
+real workspace in jsdom and clicks all nine tabs.
+
+**7 groups / 96 checks:**
+
+| # | Group | Proves |
+|---|---|---|
+| 0 | Header + waiting-on | the case header carries the nine tabs, sector, owner and last activity; stage info names the next step and its responsible role; `waitingOn[]` is a real list of `{who, whoRole, what, since}` |
+| 1 | Nine tabs | an Admin opens all nine (Overview is the case header; the other eight have their own endpoint) |
+| 2 | Role-specific views | Executive: no Data tab (403 from the server), no Team, but Actions + Ledger; decision banner. Department: a narrower tab set, Data/Analysis/Team all 403, Findings + Activity 200. Someone not on the team: 404 on every tab |
+| 3 | Stage tracking | Draft → Data ready → Findings → Action proposed by the analyst; skipping a stage and unknown stages refused; the analyst is refused at Approval **with the responsible role named**; the Executive moves it on; back without a reason 400, with a reason 200 and the reason kept; Admin walks it to Money received; closing without a sign-off note 400, with one 200; a closed case has no next step and nobody waiting; every move is in the timeline and the audit trail |
+| 4 | Team tab | members with case roles; an access level in the spec's five words (the Executive shows Approve); tabs + abilities per person; the access table is still 9×4; an Executive cannot add people; an owner can add and remove, both audited |
+| 5 | Activity timeline | events carry names and times; comments and hand-offs share the timeline; a Department user is narrowed to their unit and told so; a posted comment comes back with author and time |
+| 6 | Report tab | the report loads, keeps the three amounts separate, says who generated it and when; the findings CSV exports; a Department user cannot export |
+| 7 | The screen | jsdom: nine tabs for an Admin, header shows sector/owner/last activity, Overview shows **Next step** and **Who is waiting on whom**, the three amounts, the eight-stage track; each of the nine tabs renders content with no runtime error; Team shows the Access level column and explains the five words; Activity shows the timeline and offers comments/hand-offs; a Department user gets fewer tabs and a hidden tab says it is hidden *and* that the server refuses it too; zero JS errors |
+
+**Run:** `node scripts/step3-tests.js` → `STEP 3: all 96 checks passed`, or
+`STEP 3: n of 96 checks FAILED` (exit 1).
+
+**Notes:** the stage group creates one throwaway case ("Stage walk …"), adds the
+Executive to it and walks it to Closed — reseed before a preview. Like the other
+suites it runs against a live server on `:4100`.
 
 ---
 

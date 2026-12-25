@@ -204,6 +204,84 @@ function stageInfo(db, c, user, role) {
   };
 }
 
+/**
+ * "Who is waiting on whom" — one plain-language list per case, computed here
+ * so the screen never has to guess. Each item says who the case is waiting on,
+ * what they need to do, and since when.
+ */
+function waitingOnList(db, c, si) {
+  const out = [];
+  if (si.next) {
+    const who = si.responsibleName || (si.responsibleRolePlain ? 'an ' + si.responsibleRolePlain : 'someone');
+    const lastChange = db.prepare(
+      `SELECT at FROM case_events WHERE case_id = ? AND kind = 'stage_change' ORDER BY id DESC LIMIT 1`
+    ).get(c.id);
+    out.push({
+      who,
+      whoRole: si.responsibleRolePlain || null,
+      what: `move the case from “${c.stage}” to “${si.next}”`,
+      since: lastChange ? lastChange.at : c.updated_at,
+      kind: 'stage',
+    });
+  }
+  // Open handoffs: one person is waiting for another.
+  const handoffs = db.prepare(`
+    SELECT h.kind, h.note, h.created_at, h.to_role, tu.name AS to_name
+    FROM case_handoffs h LEFT JOIN users tu ON tu.id = h.to_user
+    WHERE h.case_id = ? AND h.status = 'open' ORDER BY h.id
+  `).all(c.id);
+  for (const h of handoffs) {
+    out.push({
+      who: h.to_name || (h.to_role ? 'a ' + (ROLE_PLAIN[h.to_role] || h.to_role) : 'the team'),
+      whoRole: h.to_role ? ROLE_PLAIN[h.to_role] || h.to_role : null,
+      what: h.note,
+      since: h.created_at,
+      kind: 'handoff',
+    });
+  }
+  // Actions proposed and waiting for an approval that the proposer cannot give.
+  const proposed = db.prepare(`
+    SELECT a.title, a.proposed_at, a.unit, u.name AS proposer
+    FROM actions a LEFT JOIN users u ON u.id = a.proposed_by
+    WHERE a.case_id = ? AND a.status = 'proposed' ORDER BY a.id
+  `).all(c.id);
+  if (proposed.length) {
+    const execs = db.prepare(`
+      SELECT u.name FROM case_members cm JOIN users u ON u.id = cm.user_id
+      WHERE cm.case_id = ? AND cm.case_role = 'executive' ORDER BY cm.id
+    `).all(c.id).map(r => r.name);
+    for (const a of proposed) {
+      out.push({
+        who: execs.length ? execs.join(' or ') : 'an Executive on this case',
+        whoRole: 'Executive',
+        what: `approve “${a.title}”${a.proposer ? ` (proposed by ${a.proposer})` : ''}`,
+        since: a.proposed_at,
+        kind: 'approval',
+      });
+    }
+  }
+  // Money confirmed as received by one person still needs a different person.
+  const lastReceived = db.prepare(
+    `SELECT actor_id, actor_label, ts, amount, currency FROM ledger
+     WHERE case_id = ? AND decision = 'received' ORDER BY id DESC LIMIT 1`
+  ).get(c.id);
+  const verified = lastReceived ? db.prepare(
+    `SELECT id FROM ledger WHERE case_id = ? AND decision = 'received_verified' AND id > (
+       SELECT id FROM ledger WHERE case_id = ? AND decision = 'received' ORDER BY id DESC LIMIT 1
+     ) LIMIT 1`
+  ).get(c.id, c.id) : null;
+  if (lastReceived && !verified) {
+    out.push({
+      who: 'someone other than ' + (lastReceived.actor_label || 'the person who confirmed'),
+      whoRole: null,
+      what: 'confirm the proof so the money counts as received',
+      since: lastReceived.ts,
+      kind: 'second_check',
+    });
+  }
+  return out;
+}
+
 /** Role banner: what this person sees, and what is hidden. */
 function bannerFor(role) {
   switch (role) {
@@ -230,4 +308,5 @@ module.exports = {
   STAGES, STAGE_RESPONSIBLE, STAGE_FORWARD, STAGE_BACK, SAMPLE_LABEL, ROLE_PLAIN,
   getCase, memberOf, caseRoleFor, visibleCaseIds, tabLevel, levelOps, canTab,
   logCaseEvent, memberUnit, caseStats, computeWaiting, stageInfo, bannerFor, deptFilter,
+  waitingOnList,
 };

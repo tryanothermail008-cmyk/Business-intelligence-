@@ -18,9 +18,10 @@ const {
   STAGES, STAGE_FORWARD, STAGE_BACK, SAMPLE_LABEL, ROLE_PLAIN,
   getCase, memberOf, caseRoleFor, visibleCaseIds, tabLevel, levelOps, canTab,
   logCaseEvent, memberUnit, caseStats, computeWaiting, stageInfo, bannerFor, deptFilter,
+  waitingOnList,
 } = require('../cases');
 const {
-  CASE_TABS, CASE_ACCESS_DEFAULT, caseAccessLevel, saveCaseAccess,
+  CASE_TABS, CASE_ACCESS_DEFAULT, LEVEL_OPS, caseAccessLevel, saveCaseAccess,
 } = require('../rbac');
 const { buildScreeningEntity } = require('../screen');
 
@@ -445,6 +446,7 @@ router.get('/:id', (req, res) => {
   const levels = {};
   for (const t of CASE_TABS) levels[t] = tabLevel(db, c, req.user, t, role);
   const stats = caseStats(db, c);
+  const si = stageInfo(db, c, req.user, role);
   const members = db.prepare(`
     SELECT cm.case_role, cm.business_unit, u.id, u.name, u.email, u.role AS global_role
     FROM case_members cm JOIN users u ON u.id = cm.user_id
@@ -459,6 +461,7 @@ router.get('/:id', (req, res) => {
     case: {
       id: c.id, name: c.name, summary: c.summary, sector: c.sector || null,
       stage: c.stage, severity: c.severity,
+      lastActivity: caseLastActivity(db, c),
       dueDate: c.due_date, updatedAt: c.updated_at, entity: c.entity_code || null,
       sample: !!c.sample_label, sampleLabel: c.sample_label,
       createdBy: c.created_by, createdAt: c.created_at,
@@ -473,7 +476,8 @@ router.get('/:id', (req, res) => {
     myRolePlain: ROLE_PLAIN[role],
     banner: bannerFor(role),
     levels,
-    stageInfo: stageInfo(db, c, req.user, role),
+    stageInfo: si,
+    waitingOn: waitingOnList(db, c, si),
     stats,
     waiting: computeWaiting(db, c, req.user, role),
     members: members.map(m => ({ userId: m.id, name: m.name, email: m.email,
@@ -863,6 +867,46 @@ router.post('/:id/ledger', (req, res) => {
 });
 
 /* --- Team --- */
+/**
+ * A person's access level on this case, derived from the access table for their
+ * case role. The spec's words are None / View / Comment / Edit / Approve;
+ * everything beyond those (propose, sign, confirm, export) is named in `can`.
+ */
+const ACCESS_OPS_WORD = {
+  view: 'see it',
+  edit: 'change it',
+  propose: 'propose actions',
+  approve: 'approve actions',
+  sign: 'sign off',
+  confirm: 'confirm money received',
+  export: 'export',
+};
+
+function memberAccess(matrix, caseRole) {
+  const ops = new Set();
+  const tabs = [];
+  for (const tab of CASE_TABS) {
+    const level = (matrix[tab] || {})[caseRole] || 'none';
+    if (level !== 'none') tabs.push(tab);
+    for (const op of (LEVEL_OPS[level] || [])) ops.add(op);
+  }
+  const has = (...names) => names.some(n => ops.has(n));
+  const canComment = tabs.includes('activity');
+  let headline = 'None';
+  if (has('approve', 'sign')) headline = 'Approve';
+  else if (has('edit', 'propose', 'expected')) headline = 'Edit';
+  else if (canComment) headline = 'Comment';
+  else if (has('view')) headline = 'View';
+  const can = [...new Set([...ops].map(op => ACCESS_OPS_WORD[op] || op).filter(Boolean))];
+  if (canComment && !can.includes(ACCESS_OPS_WORD.confirm)) can.unshift('comment on the timeline');
+  return {
+    accessLevel: headline,
+    accessPlain: headline,
+    accessTabs: tabs.map(t => t.charAt(0).toUpperCase() + t.slice(1)),
+    can,
+  };
+}
+
 router.get('/:id/team', (req, res) => {
   const ctx = loadTab(req, res, 'team', 'view');
   if (!ctx) return;
@@ -884,10 +928,12 @@ router.get('/:id/team', (req, res) => {
     ).all(c.company_id).filter(u => !on.includes(u.id))
       .map(u => ({ id: u.id, name: u.name, email: u.email, role: u.role, unit: u.business_unit || null }));
   }
+  const matrix = effectiveMatrix(c.company_id);
   res.json({
     members: members.map(m => ({ id: m.id, userId: m.user_id, name: m.name, email: m.email,
       caseRole: m.case_role, caseRolePlain: ROLE_PLAIN[m.case_role],
-      unit: m.business_unit, globalRole: m.global_role })),
+      unit: m.business_unit, globalRole: m.global_role,
+      access: memberAccess(matrix, m.case_role) })),
     canEdit,
     available,
     matrix: effectiveMatrix(c.company_id),

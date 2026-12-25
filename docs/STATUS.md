@@ -32,6 +32,7 @@ proves it. Test scores are from the last full run (see [TESTING.md](TESTING.md))
 | **Phase 9** | `aee1e90`…`823534a` | Enterprise redesign: design-system.md + Overview KPI API, grouped collapsible shell, executive Overview homepage, public-site polish, 182-check suite |
 | **MBP Step 1** | this branch | Self-serve sign-up: one transaction creates company + profile + Admin + audit entries; signed-out deep links go to sign-in; new `step1-tests.js` suite (70 checks) |
 | **MBP Step 2** | this branch | Case list completion: sector, owner, people involved, last activity on every row; server-side stage/sector/owner/waiting filters with clear-filters note; sector + owner in the new-case wizard; `step2-tests.js` (81 checks) |
+| **MBP Step 3** | this branch | Case workspace completion: header carries sector/owner/last activity; Overview answers **who is waiting on whom**; Team tab shows each person's **access level** (None/View/Comment/Edit/Approve) plus their tabs and abilities; `step3-tests.js` (96 checks) covering all nine tabs per role, stage rules, team and timeline |
 
 Production: https://decision-layer-green.vercel.app — promoted at `8344a98` (Phase 8); Phase 9 pending merge
 (Phase 6 code). Preview deployments are created automatically per push.
@@ -105,6 +106,38 @@ Production: https://decision-layer-green.vercel.app — promoted at `8344a98` (P
 - **Themes** light/dark/high-contrast, reduced motion, bottom nav ≤760px,
   table→cards, ≥1600 layout, print/watermark styles.
 - **Incident plan** written (`INCIDENT-PLAN.md`).
+
+### Master Build Prompt — Step 3 (case workspace)
+
+- **All nine tabs are there for everyone who may see them** — Overview, Data,
+  Findings, Analysis, Actions, Decision Ledger, Team, Activity, Report — and the
+  server refuses the ones a role may not open (Executive and Department: no
+  Data tab at all; Department: no Analysis, Team or Report either). The
+  refusal is a server 403, not a hidden button.
+- **Overview now answers the spec's question “who is waiting on whom”.**
+  `GET /api/cases/:id` returns `waitingOn[]` — `{who, whoRole, what, since,
+  kind}` — built from four honest sources: the person who owns the next stage,
+  open hand-offs, proposed actions waiting for an approval, and money recorded
+  as received but not yet second-checked. Nothing is invented: a closed case
+  returns an empty list and the page says nobody is waiting.
+- **Overview also shows the plain summary, the stage, the next step** (stage,
+  responsible role, named person, due date) **and the three amounts** kept
+  apart (found / approved / received).
+- **The case header** carries sector, owner, when it was opened and **last
+  activity** (plain words, who, when) so the workspace never opens on an
+  anonymous case.
+- **Team tab shows each person's access level** in the spec's words — None,
+  View, Comment, Edit, Approve — worked out from the access table for their
+  role on *that* case, with the tabs they can open and a plain list of what
+  they can do (see it, change it, propose, approve, sign off, confirm money
+  received, export). Adding/removing people stays owner-only and is audited
+  (`case.team.added` / `case.team.removed`).
+- **Stage tracking** proven end to end on a throwaway case: the responsible
+  role may move forward, anyone else is refused by name, skipping a stage and
+  unknown stages are 400, going back needs a reason, closing needs an
+  Executive sign-off note, and every move lands in the timeline with its
+  reason and in the audit trail (`case.stage.changed`).
+- **Proven**: `scripts/step3-tests.js` (96 checks).
 
 ### Master Build Prompt — Step 2 (case list)
 

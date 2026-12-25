@@ -54,7 +54,7 @@ router.post('/logout', (req, res) => {
   if (token) {
     const db = getDb();
     const row = db.prepare('SELECT user_id FROM sessions WHERE token_hash = ?')
-      .get(require('../crypto').sha256(token));
+      .get(require('../auth').sessionHashOf(token));
     if (row) {
       const u = db.prepare('SELECT company_id FROM users WHERE id = ?').get(row.user_id);
       audit({

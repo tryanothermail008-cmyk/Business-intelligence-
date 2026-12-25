@@ -161,7 +161,7 @@ router.post('/switch-user', requireRole('admin'), (req, res) => {
 
   const token = createSession(req, { id: t.id }, false);
   db.prepare('UPDATE sessions SET switched_from = ? WHERE token_hash = ?')
-    .run(req.user.id, require('crypto').createHash('sha256').update(token).digest('hex'));
+    .run(req.user.id, require('../auth').sessionHashOf(token));
   // Revoke the session we are leaving so exactly one identity is live.
   db.prepare('UPDATE sessions SET revoked = 1 WHERE id = ?').run(req.session.id);
   setSessionCookie(res, token, ABS_TIMEOUT_S);

@@ -33,17 +33,18 @@ proves it. Test scores are from the last full run (see [TESTING.md](TESTING.md))
 | **MBP Step 1** | this branch | Self-serve sign-up: one transaction creates company + profile + Admin + audit entries; signed-out deep links go to sign-in; new `step1-tests.js` suite (70 checks) |
 | **MBP Step 2** | this branch | Case list completion: sector, owner, people involved, last activity on every row; server-side stage/sector/owner/waiting filters with clear-filters note; sector + owner in the new-case wizard; `step2-tests.js` (81 checks) |
 | **MBP Step 3** | this branch | Case workspace completion: header carries sector/owner/last activity; Overview answers **who is waiting on whom**; Team tab shows each person's **access level** (None/View/Comment/Edit/Approve) plus their tabs and abilities; `step3-tests.js` (96 checks) covering all nine tabs per role, stage rules, team and timeline |
+| **Signed sessions** | this branch | Session cookies are signed tokens (`v2.…`); an instance with no session row verifies the signature, enforces idle/absolute limits from the signed timestamp, rebuilds the row and audits `auth.session.resumed`. `APP_ENCRYPTION_KEY` set on Vercel so every instance derives the same key; `sessionHashOf()` replaces raw `sha256(token)` at every call site (logout, MFA verify, switch-user). verify-security 80 checks (G8a-G10) |
 | **Session + chrome fix** | `8af1ea6` | Two defects reported from the live URL: **(1)** the phone tab bar (Overview / Cases / Actions / Reports / More) rendered at ≤760 px in *every* state, including the signed-out public homepage and the sample pages — it is now owned by the app (`setAppChrome()`; hidden in `index.html`, off on the welcome/sign-in/sample screens, on only once signed in, gone again at logout); **(2)** an active session never slid its cookie, so people were signed out mid-use — `loadSession` now refreshes `last_seen` *and* re-issues `dl_session` with a full `Max-Age`, and every 401 carries `{ended:{reason,minutes}}` so the UI says why. step1-tests 72, ui-smoke 129, security 75 |
 | **MBP Step 4** | this branch | Actions, approvals and the Decision Ledger: propose → approve (note required, proposer refused) → start → complete, rejection needs a reason and is a ledger entry, **executive sign-off fixed (was a 500)**, one second-check per receipt (was double counting), append-only + two-person triggers **in the database**, case ledger now shows its hash chain; `step4-tests.js` (100 checks) |
 
 Production: https://decision-layer-green.vercel.app — promoted to `8af1ea6` (session + chrome fix,
 `dpl_5izLRNUcckfMwpkHyAurnA5jQC2W`). Preview deployments are created automatically per push.
 
-**Caveat that matters for that URL:** it runs serverless, so the SQLite database lives in `/tmp`
-per function instance and is re-seeded on cold start (`server/paths.js`, `api/index.js`). A session
-row written by one instance is missing on the next, so the deployment signs people out quickly no
-matter how the cookie behaves, and anything created in-session disappears. Sessions on serverless
-need a signed stateless cookie or a durable database — see docs/BUILD-VERIFICATION.md §7.
+**Serverless caveat:** that URL runs as a Vercel function, so the SQLite database lives in `/tmp`
+per instance and is re-seeded on cold start (`server/paths.js`, `api/index.js`). Sign-in now survives
+this - the session cookie is signed and an instance rebuilds the row from it (`auth.session.resumed`)
+- but data written at runtime (new cases, comments, uploads) still disappears when the instance
+recycles. A durable database is the fix for that; see docs/BUILD-VERIFICATION.md §7.
 
 ---
 

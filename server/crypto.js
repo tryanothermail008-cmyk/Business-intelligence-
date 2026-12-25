@@ -59,6 +59,26 @@ function decryptField(stored) {
 }
 
 function randomToken(bytes = 32) { return crypto.randomBytes(bytes).toString('hex'); }
+
+/* ---- session-token signatures ------------------------------------------
+ * The session cookie is signed with a key derived from APP_ENCRYPTION_KEY
+ * (documented, never sent to a browser). That makes the cookie verifiable on
+ * its own, which is what lets a cold serverless instance honour a session
+ * whose database row it has never seen.
+ */
+const SESSION_MAC_KEY = crypto.createHmac('sha256', KEY)
+  .update('decision-layer/session-token/v2').digest();
+
+function signSessionPayload(payload) {
+  return crypto.createHmac('sha256', SESSION_MAC_KEY)
+    .update(String(payload)).digest('base64url');
+}
+function verifySessionPayload(payload, sig) {
+  const want = Buffer.from(signSessionPayload(payload));
+  const got = Buffer.from(String(sig || ''));
+  if (want.length !== got.length) return false;
+  return crypto.timingSafeEqual(want, got);
+}
 function sha256(str) { return crypto.createHash('sha256').update(String(str)).digest('hex'); }
 function hashPassword(plain) { return bcrypt.hashSync(plain, 12); }
 function verifyPassword(plain, hash) {
@@ -73,4 +93,5 @@ function timingSafeEqual(a, b) {
 module.exports = {
   encryptField, decryptField, randomToken, sha256,
   hashPassword, verifyPassword, timingSafeEqual,
+  signSessionPayload, verifySessionPayload,
 };

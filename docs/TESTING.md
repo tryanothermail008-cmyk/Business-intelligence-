@@ -224,7 +224,7 @@ batch runs.
 
 ## 4. `node scripts/verify-security.js` — security battery
 
-**What:** 75 checks across authentication, authorization, isolation, exports
+**What:** 80 checks across authentication, authorization, isolation, exports
 and tamper-evidence: login success/failure paths, lockout/limiter behaviour,
 MFA flows, single-use reset, role-denied routes for all four roles,
 cross-company zero-leak probes, export gating, upload defences, security

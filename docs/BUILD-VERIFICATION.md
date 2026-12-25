@@ -109,24 +109,34 @@ their own yet. They are the work of MBP steps 5–9:
 
 ---
 
-## 7. Deployment reality: the Vercel preview cannot keep a session
+## 7. Deployment reality: what the Vercel preview can and cannot keep
 
 `decision-layer-green.vercel.app` runs as a Vercel **serverless function**. The
 serverless filesystem is read-only except `/tmp`, so `server/paths.js` puts the
-SQLite database in `/tmp/decisionlayer` — **per function instance**, auto-seeded
-on cold start (see `api/index.js`). Consequences, stated plainly:
+SQLite database in `/tmp/decisionlayer` - **per function instance**, re-seeded on
+cold start (`api/index.js`).
 
-- every cold start (or different instance) is a fresh database, so the session
-  row written at sign-in may not exist when the next request arrives → the
-  person appears **signed out** even though the cookie is valid;
-- anything created in the session (a new case, a comment, a ledger entry) is
-  visible until the instance recycles, then gone.
+**Sign-in now survives that.** Session cookies are signed (`v2.<userId>.<mfa>.
+<issuedAt>.<sid>.<hmac>`, HMAC keyed from `APP_ENCRYPTION_KEY`, which is set in
+the Vercel project so every instance derives the same key). When the instance
+answering a request has no session row - the cold-start case - it verifies the
+signature, checks the idle and absolute limits against the signed timestamp,
+rebuilds the row and carries on, writing `auth.session.resumed` to the audit
+trail. Proven by `scripts/verify-security.js` G8a-G10.
 
-That is why the production URL signs people out quickly — it is not the cookie
-(app-side sessions now slide correctly, see §7). Sessions that survive instances
-need either a **stateless signed cookie** (no database lookup; revocation only
-while the row exists) or **a durable database**. Neither is in place yet; the
-local/long-running deployment on `:4100` behaves correctly.
+What still does **not** survive a cold start: everything else written at
+runtime - a case you create, a comment, a ledger entry, an upload. The next
+instance re-seeds the sample data and those are gone. That is a database
+problem, not a session problem, and it needs a durable database (Postgres,
+Turso, Neon) before this URL can hold real work. The long-running deployment on
+`:4100` has none of these limits.
+
+Security notes on the signed cookie: the value is opaque, `HttpOnly`,
+`SameSite=Lax`, signed with a key that never reaches a browser, and it still
+obeys the idle (30 min) and absolute (12 h) limits - G10 proves an
+authentically-signed but hour-old cookie is refused. Revocation is exact on the
+instance holding the row; a stolen-and-cleared cookie cannot be replayed
+anywhere the row still exists.
 
 ## 8. Fixed while verifying this
 

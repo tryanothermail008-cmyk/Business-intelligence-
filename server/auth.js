@@ -5,7 +5,8 @@
  * Idle + absolute session timeouts are enforced server-side on every request.
  */
 const { getDb, nowIso } = require('./db');
-const { randomToken, sha256, verifyPassword, hashPassword, encryptField, decryptField } = require('./crypto');
+const { randomToken, sha256, verifyPassword, hashPassword, encryptField, decryptField,
+  signSessionPayload, verifySessionPayload } = require('./crypto');
 const { audit } = require('./audit');
 const { isBreachedPassword } = require('./pwned');
 const { authenticator } = require('otplib');
@@ -55,19 +56,117 @@ function recentFailures(email, ip) {
 
 /* ---------------- sessions ---------------- */
 
+/**
+ * Session token layout (v2): `v2.<userId>.<mfa 0|1>.<issuedAtEpoch>.<sid>.<sig>`
+ *
+ * - `sid` is the secret half: the sessions table stores only sha256(sid) and is
+ *   keyed by it, so re-issuing the cookie to slide the idle window leaves the
+ *   row alone.
+ * - `sig` is an HMAC over the rest, keyed from the app key. It proves we minted
+ *   the cookie, which is what lets a serverless instance honour the session
+ *   when the database row is missing (resumeSessionFromCookie below). Tokens
+ *   issued before v2 (plain random hex) still work - no stateless fallback.
+ */
+const SESSION_TOKEN_VERSION = 'v2';
+
+function issueToken(userId, mfaPending, sid, issuedEpoch) {
+  const payload = [SESSION_TOKEN_VERSION, String(userId), mfaPending ? '1' : '0',
+    String(issuedEpoch), sid].join('.');
+  return payload + '.' + signSessionPayload(payload);
+}
+
+/** Parse + verify a v2 token. Null for legacy values or anything tampered with. */
+function parseSessionToken(token) {
+  const parts = String(token || '').split('.');
+  if (parts.length !== 6 || parts[0] !== SESSION_TOKEN_VERSION) return null;
+  const payload = parts.slice(0, 5).join('.');
+  if (!verifySessionPayload(payload, parts[5])) return null;
+  const [, userId, mfa, issued, sid] = parts;
+  if (!/^\d+$/.test(userId) || !/^\d+$/.test(issued) || !/^[0-9a-f]{16,}$/i.test(sid)) return null;
+  return { payload, userId: Number(userId), mfaPending: mfa === '1', issued: Number(issued), sid };
+}
+
+/** What the sessions table is keyed by (the hash of this is stored, never the value). */
+function sessionKeyOf(token) {
+  const p = parseSessionToken(token);
+  return p ? p.sid : String(token || '');
+}
+
+function sessionHashOf(token) { return sha256(sessionKeyOf(token)); }
+
+/** Same session, fresh signed timestamp - used when the idle window slides. */
+function refreshToken(token) {
+  const p = parseSessionToken(token);
+  if (!p) return token;
+  return issueToken(p.userId, p.mfaPending, p.sid, Math.floor(Date.now() / 1000));
+}
+
 function createSession(req, user, mfaPending) {
   const db = getDb();
-  const token = randomToken(32);
+  const sid = randomToken(32);
+  const token = issueToken(user.id, mfaPending, sid, Math.floor(Date.now() / 1000));
   const ts = nowIso();
   db.prepare(`
     INSERT INTO sessions (user_id, token_hash, mfa_pending, created_at, last_seen, expires_at, ip, user_agent)
     VALUES (?,?,?,?,?,?,?,?)
   `).run(
-    user.id, sha256(token), mfaPending ? 1 : 0, ts, ts,
+    user.id, sha256(sid), mfaPending ? 1 : 0, ts, ts,
     addSeconds(ts, ABS_TIMEOUT_S),
     clientIp(req), String(req.headers['user-agent'] || '').slice(0, 300)
   );
   return token;
+}
+
+const SESSION_ROW_SQL = `
+  SELECT s.*, u.email, u.name, u.role, u.business_unit, u.company_id, u.status AS user_status,
+         u.mfa_enabled, u.must_change_password, c.name AS company_name, c.base_currency,
+         c.is_sample AS company_is_sample
+  FROM sessions s
+  JOIN users u ON u.id = s.user_id
+  JOIN companies c ON c.id = u.company_id
+  WHERE s.token_hash = ?
+`;
+
+/**
+ * The session row is gone: a serverless cold start, or a different instance is
+ * answering. The cookie is signed, so if the signature checks out the person
+ * never left - rebuild the row and carry on.
+ *
+ * Refusals are deliberate: an MFA-pending cookie is never resumed (that window
+ * is seconds and stays database-bound), and a stale `issuedAt` still hits the
+ * idle and absolute limits.
+ */
+function resumeSessionFromCookie(db, res, token) {
+  const p = parseSessionToken(token);
+  if (!p || p.mfaPending) return null;
+  const nowS = Math.floor(Date.now() / 1000);
+  const age = nowS - p.issued;
+  if (age > ABS_TIMEOUT_S) {
+    res.locals.sessionEnd = { reason: 'expired', minutes: Math.round(ABS_TIMEOUT_S / 60) };
+    return null;
+  }
+  if (age > IDLE_TIMEOUT_S) {
+    res.locals.sessionEnd = { reason: 'idle', minutes: Math.round(IDLE_TIMEOUT_S / 60) };
+    return null;
+  }
+  const user = db.prepare('SELECT id, status FROM users WHERE id = ?').get(p.userId);
+  if (!user || user.status !== 'active') return null;
+  const createdIso = new Date(p.issued * 1000).toISOString();
+  db.prepare(`
+    INSERT OR IGNORE INTO sessions
+      (user_id, token_hash, mfa_pending, created_at, last_seen, expires_at, ip, user_agent)
+    VALUES (?,?,?,?,?,?,?,?)
+  `).run(p.userId, sha256(p.sid), 0, createdIso, nowIso(),
+    addSeconds(createdIso, ABS_TIMEOUT_S), 'resumed', 'signed cookie (no row on this instance)');
+  const row = db.prepare(SESSION_ROW_SQL).get(sha256(p.sid));
+  if (row && !row.revoked) {
+    try {
+      audit({ companyId: row.company_id, actorUserId: row.user_id, action: 'auth.session.resumed',
+        entityType: 'session', entityId: row.id,
+        detail: 'Session row rebuilt from a signed cookie on an instance that had no row.' });
+    } catch (e) { /* never block a sign-in on auditing */ }
+  }
+  return row || null;
 }
 
 function setSessionCookie(res, token, maxAgeS) {
@@ -91,20 +190,13 @@ function reqIsSecure(req) {
  * Rejects: missing cookie, revoked, idle timeout, absolute expiry, disabled user.
  */
 function loadSession(req, res, next) {
-  const token = req.cookies && req.cookies[SESSION_COOKIE];
+  let token = req.cookies && req.cookies[SESSION_COOKIE];
   req.user = null;
   req.session = null;
   if (!token) return next();
   const db = getDb();
-  const row = db.prepare(`
-    SELECT s.*, u.email, u.name, u.role, u.business_unit, u.company_id, u.status AS user_status,
-           u.mfa_enabled, u.must_change_password, c.name AS company_name, c.base_currency,
-           c.is_sample AS company_is_sample
-    FROM sessions s
-    JOIN users u ON u.id = s.user_id
-    JOIN companies c ON c.id = u.company_id
-    WHERE s.token_hash = ?
-  `).get(sha256(token));
+  let row = db.prepare(SESSION_ROW_SQL).get(sessionHashOf(token));
+  if (!row) row = resumeSessionFromCookie(db, res, token);
   if (!row || row.revoked) {
     if (row && row.revoked) res.locals.sessionEnd = { reason: 'revoked', minutes: null };
     return next();
@@ -135,6 +227,9 @@ function loadSession(req, res, next) {
     db.prepare('UPDATE sessions SET last_seen = ? WHERE id = ?').run(ts, row.id);
     const absLeft = Math.floor((new Date(row.expires_at) - new Date(ts)) / 1000);
     const cookieAge = Math.max(60, Math.min(IDLE_TIMEOUT_S, absLeft));
+    // Fresh signed timestamp, same sid: the row stays put and the cookie keeps
+    // proving itself valid on instances that have never seen this session.
+    token = refreshToken(token);
     setSessionCookie(res, token, cookieAge);
   }
 
@@ -155,7 +250,7 @@ function loadSession(req, res, next) {
 function revokeSession(token) {
   if (!token) return;
   const db = getDb();
-  db.prepare('UPDATE sessions SET revoked = 1 WHERE token_hash = ?').run(sha256(token));
+  db.prepare('UPDATE sessions SET revoked = 1 WHERE token_hash = ?').run(sessionHashOf(token));
 }
 
 function revokeAllSessions(userId) {
@@ -248,7 +343,7 @@ function verifyMfa(req, code) {
     SELECT s.id AS sid, s.mfa_pending, u.*, c.name AS company_name, c.base_currency, c.is_sample AS company_is_sample
     FROM sessions s JOIN users u ON u.id = s.user_id JOIN companies c ON c.id = u.company_id
     WHERE s.token_hash = ? AND s.revoked = 0
-  `).get(sha256(token));
+  `).get(sessionHashOf(token));
   if (!row || !row.mfa_pending) return { error: 'Session expired. Sign in again.', status: 401 };
 
   const secret = decryptField(row.mfa_secret_enc);
@@ -413,6 +508,7 @@ function publicUser(u, company) {
 }
 
 module.exports = {
+  sessionHashOf, sessionKeyOf, parseSessionToken, refreshToken,
   SESSION_COOKIE, IDLE_TIMEOUT_S, ABS_TIMEOUT_S,
   login, verifyMfa, loadSession, createSession, setSessionCookie, revokeSession,
   revokeAllSessions, clientIp, checkPasswordPolicy,

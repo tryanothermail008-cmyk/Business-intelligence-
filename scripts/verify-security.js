@@ -261,6 +261,63 @@ async function main() {
     check('G7 the absolute time limit ends the session, and says so',
       absMe.status === 401 && (absMe.data.ended || {}).reason === 'expired',
       JSON.stringify({ status: absMe.status, ended: absMe.data && absMe.data.ended }));
+
+    // ---- signed cookie: survives a lost session row (the serverless case) ----
+    const jarResume = makeJar();
+    await api(jarResume, 'POST', '/api/auth/login', { email: 'dayo@aurora-demo.com', password: 'ChangeMe!2026' });
+    const resumeCookie = jarResume.dl_session;
+    check('G8a the session cookie is a signed v2 token (identity + timestamp + HMAC)',
+      /^v2\.\d+\.\d\.\d+\.[0-9a-f]{16,}\.[A-Za-z0-9_-]{20,}$/.test(String(resumeCookie || '')),
+      String(resumeCookie || '').slice(0, 46));
+    {
+      // Simulate a cold serverless instance: the row this cookie points at is gone.
+      const db4 = new DatabaseSync(path.join(ROOT, 'data', 'decisionlayer.db'));
+      db4.prepare('DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE email = ?)')
+        .run('dayo@aurora-demo.com');
+      db4.close();
+    }
+    const resumed = await api(jarResume, 'GET', '/api/auth/me');
+    check('G8b a signed cookie with no session row still identifies the person (no phantom sign-out)',
+      resumed.status === 200 && (resumed.data.user || {}).email === 'dayo@aurora-demo.com',
+      `got ${resumed.status}`);
+    {
+      const db5 = new DatabaseSync(path.join(ROOT, 'data', 'decisionlayer.db'));
+      const rebuilt = db5.prepare(`SELECT COUNT(*) AS c FROM sessions
+        WHERE user_id = (SELECT id FROM users WHERE email = 'dayo@aurora-demo.com') AND revoked = 0`).get().c;
+      const audited = db5.prepare(`SELECT COUNT(*) AS c FROM audit_log WHERE action = 'auth.session.resumed'`).get().c;
+      db5.close();
+      check('G8c the session row is rebuilt, and the rebuild is in the audit trail',
+        rebuilt >= 1 && audited >= 1, `rows=${rebuilt} audit=${audited}`);
+    }
+    // tampering with the signed part must fail closed
+    const tamperedJar = { dl_session: String(resumeCookie).replace(/\.(\d+)\.([0-9a-f]{16,})\./, '.99.$2.') };
+    const tampered = await api(tamperedJar, 'GET', '/api/auth/me');
+    // (userId is inside the signed payload, so changing it invalidates the HMAC)
+    const flippedJar = { dl_session: String(resumeCookie).slice(0, -3) + (String(resumeCookie).endsWith('AAA') ? 'BBB' : 'AAA') };
+    const flipped = await api(flippedJar, 'GET', '/api/auth/me');
+    check('G9 a tampered cookie is refused (signature checked, fail closed)',
+      tampered.status === 401 && flipped.status === 401,
+      `userId-edit=${tampered.status} sig-flip=${flipped.status}`);
+
+    // A cookie we really did sign, but an hour old, must be refused: the
+    // signature proves origin, the timestamp enforces the idle window.
+    {
+      const { signSessionPayload } = require('../server/crypto');
+      const parts = String(resumeCookie).split('.');
+      const old = Math.floor(Date.now() / 1000) - 3600;
+      const payload = ['v2', parts[1], parts[2], String(old), parts[4]].join('.');
+      // ...and no row on this instance, so the stateless path must be the one
+      // deciding (otherwise a live row would legitimately win).
+      const dbStale = new DatabaseSync(path.join(ROOT, 'data', 'decisionlayer.db'));
+      dbStale.prepare('DELETE FROM sessions WHERE user_id = (SELECT id FROM users WHERE email = ?)')
+        .run('dayo@aurora-demo.com');
+      dbStale.close();
+      const staleJar = { dl_session: payload + '.' + signSessionPayload(payload) };
+      const stale = await api(staleJar, 'GET', '/api/auth/me');
+      check('G10 a correctly signed but hour-old cookie is refused as idle (signature is not a free pass)',
+        stale.status === 401 && (stale.data.ended || {}).reason === 'idle',
+        JSON.stringify({ status: stale.status, ended: stale.data && stale.data.ended }));
+    }
   }
 
   /* ============ H. Tamper-evident audit log ============ */

@@ -10,7 +10,7 @@ const { getDb, nowIso, DB_PATH } = require('../db');
 const { audit, verifyChain, listAudit } = require('../audit');
 const { requireAuth, requireRole, ROLES, ROLE_LABELS, roleMatrix } = require('../rbac');
 const cryptoMod = require('../crypto');
-const { checkPasswordPolicy, revokeAllSessions } = require('../auth');
+const { checkPasswordPolicy, revokeAllSessions, verifyStepUp, issueTemporaryPassword } = require('../auth');
 const { deviceLabel, ipLabel, secondsBetween } = require('../device');
 
 const router = express.Router();
@@ -623,6 +623,20 @@ router.post('/backups', (req, res) => {
  * and the copy is made with VACUUM INTO so it is consistent while in use.
  */
 router.get('/export', (req, res) => {
+  // Step-up: a whole-database download is the single most damaging thing an
+  // Admin can do with a stolen session, so it costs the password again.
+  // Sent as a header, never in the URL (URLs end up in logs).
+  const pw = String(req.headers['x-confirm-password'] || '');
+  if (!verifyStepUp(req.user, pw).ok) {
+    audit({
+      companyId: req.user.companyId, userId: req.user.id, action: 'security.step_up.failed',
+      entityType: 'user', entityId: req.user.id, ip: req.ip, detail: { route: 'admin.export' },
+    });
+    return res.status(401).json({
+      error: 'step_up_required',
+      message: 'Send your password in the X-Confirm-Password header to download the database.',
+    });
+  }
   const fsx = require('fs');
   const pathx = require('path');
   const os = require('os');
@@ -770,5 +784,168 @@ router.post('/invites/:id/revoke', (req, res) => {
   });
   res.json({ ok: true, message: 'Invite revoked. The link will not work.' });
 });
+
+/* =====================================================================
+ * Operations (TODO.md Phases 1-6)
+ *
+ * Everything here is Admin-only (router-level guard above) and everything
+ * destructive additionally demands the caller's own password: a stolen admin
+ * session must not be enough to export or erase a database.
+ * ===================================================================== */
+
+const opsConfig = require('../config');
+const jobs = require('../jobs');
+const retention = require('../retention');
+const backups = require('../backups');
+
+/** Step-up gate. Body must carry { confirmPassword }. */
+function stepUp(req, res) {
+  const r = verifyStepUp(req.user, (req.body || {}).confirmPassword);
+  if (!r.ok) {
+    audit({
+      companyId: req.user.companyId, userId: req.user.id, action: 'security.step_up.failed',
+      entityType: 'user', entityId: req.user.id, ip: req.ip, detail: { route: req.path },
+    });
+    res.status(401).json({
+      error: 'step_up_required',
+      message: 'Confirm your password to do this. A session on its own is not enough for an action this large.',
+    });
+    return false;
+  }
+  return true;
+}
+
+router.get('/ops/config', (req, res) => {
+  res.json(opsConfig.publicView());
+});
+
+router.get('/ops/jobs', (req, res) => {
+  res.json({
+    jobs: jobs.catalogue(),
+    recent: jobs.recentRuns(15),
+    note: 'Jobs are idempotent and claimed: two schedulers calling at once do the work once.',
+  });
+});
+
+router.post('/ops/jobs/:name/run', async (req, res) => {
+  const name = req.params.name;
+  if (!jobs.jobNames().includes(name)) {
+    return res.status(404).json({ error: `Unknown job. Known jobs: ${jobs.jobNames().join(', ')}` });
+  }
+  const out = await jobs.runJob(name, {
+    trigger: 'manual',
+    actor: `user:${req.user.id}`,
+    options: { actor: req.user, companyId: req.user.companyId, dryRun: !!(req.body || {}).dryRun },
+  });
+  audit({
+    companyId: req.user.companyId, userId: req.user.id, action: 'admin.job.run',
+    entityType: 'job', entityId: out.runId || null, ip: req.ip,
+    detail: { job: name, status: out.status },
+  });
+  res.status(out.ok ? 200 : 500).json(out);
+});
+
+/* ---- retention ---- */
+
+router.get('/ops/retention', (req, res) => {
+  const cfg = opsConfig.buildConfig();
+  const days = Number(req.query.days) || cfg.jobs.operationalRetentionDays;
+  res.json({
+    days,
+    businessDataDays: cfg.jobs.retentionDays,
+    plan: retention.plan({ days }),
+    note: 'This job deletes operational records only (sessions, tokens, delivered mail, stale drafts). Imported business data is never deleted by a timer - that is the erasure workflow below, or deleting the dataset explicitly.',
+  });
+});
+
+router.post('/ops/retention/purge', (req, res) => {
+  const cfg = opsConfig.buildConfig();
+  const days = Number((req.body || {}).days) || cfg.jobs.operationalRetentionDays;
+  const dryRun = !!(req.body || {}).dryRun;
+  if (!dryRun && !stepUp(req, res)) return;
+  const result = retention.purge({ days, dryRun, actor: req.user, trigger: 'manual' });
+  res.json({ ok: true, ...result });
+});
+
+/* ---- erasure of one person ---- */
+
+router.post('/ops/erasure', (req, res) => {
+  if (!stepUp(req, res)) return;
+  const { userId, confirmEmail } = req.body || {};
+  const result = retention.erasePerson(req.user, Number(userId), { confirmEmail });
+  if (result.error) return res.status(result.status || 400).json(result);
+  res.json(result);
+});
+
+/* ---- backups ---- */
+
+router.get('/ops/backups', (req, res) => {
+  const cfg = opsConfig.buildConfig();
+  res.json({
+    backups: backups.listBackups(req.user.companyId),
+    directory: cfg.storage.backupDir,
+    jobEnabled: cfg.jobs.backupEnabled,
+    durable: !cfg.storage.backupsEphemeral,
+    note: 'Files are AES-256-GCM encrypted with a SHA-256 manifest. Point rclone/restic at this directory to get them off the host.',
+  });
+});
+
+router.post('/ops/backups', (req, res) => {
+  if (!stepUp(req, res)) return;
+  try {
+    const b = backups.createBackup({ companyId: req.user.companyId, userId: req.user.id, encrypt: true, label: 'manual' });
+    res.json({ ok: true, ...b, message: `Encrypted backup written (${b.sizeBytes} bytes). Verify it before you need it.` });
+  } catch (e) {
+    res.status(500).json({ error: 'Backup failed: ' + e.message });
+  }
+});
+
+router.post('/ops/backups/:id/verify', (req, res) => {
+  const db = getDb();
+  const row = db.prepare('SELECT * FROM backup_log WHERE id = ? AND company_id = ?')
+    .get(Number(req.params.id), req.user.companyId);
+  if (!row) return res.status(404).json({ error: 'No such backup for your company.' });
+  const file = row.location || path.join(require('../paths').BACKUP_DIR, row.filename);
+  const result = backups.verifyBackup(file);
+  audit({
+    companyId: req.user.companyId, userId: req.user.id, action: 'admin.backup.verified',
+    entityType: 'backup', entityId: row.id, ip: null, detail: { ok: result.ok, error: result.error || null },
+  });
+  res.status(result.ok ? 200 : 422).json(result);
+});
+
+/* ---- people: temporary password, step-up protected ---- */
+
+router.post('/users/:id/temp-password', (req, res) => {
+  if (!stepUp(req, res)) return;
+  const r = issueTemporaryPassword(req.user, { userId: Number(req.params.id) });
+  if (r.error) return res.status(r.status || 400).json(r);
+  res.json(r);
+});
+
+/* ---- audit export for a SIEM ---- */
+
+router.get('/audit/export', (req, res) => {
+  const db = getDb();
+  const from = String(req.query.from || '');
+  const to = String(req.query.to || '');
+  const rows = db.prepare(`
+    SELECT * FROM audit_log WHERE company_id = ?
+      AND (? = '' OR ts >= ?) AND (? = '' OR ts <= ?)
+    ORDER BY id ASC LIMIT 50000
+  `).all(req.user.companyId, from, from, to, to);
+  audit({
+    companyId: req.user.companyId, userId: req.user.id, action: 'admin.audit.exported',
+    entityType: 'audit', entityId: null, ip: req.ip, detail: { rows: rows.length, from, to },
+  });
+  res.setHeader('Content-Type', 'application/x-ndjson; charset=utf-8');
+  res.setHeader('Content-Disposition', `attachment; filename="audit-${new Date().toISOString().slice(0, 10)}.ndjson"`);
+  res.send(rows.map(r => JSON.stringify({
+    id: r.id, ts: r.ts, actorId: r.user_id, action: r.action,
+    entityType: r.entity_type, entityId: r.entity_id, detail: safeParse(r.detail), hash: r.hash, prevHash: r.prev_hash,
+  })).join('\n') + (rows.length ? '\n' : ''));
+});
+
+function safeParse(s) { try { return s ? JSON.parse(s) : null; } catch (e) { return s; } }
 
 module.exports = router;

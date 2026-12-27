@@ -1,0 +1,39 @@
+# Decision Layer — single-node production unit.
+# Install: cp to /etc/systemd/system/, then
+#   systemctl daemon-reload && systemctl enable --now decision-layer
+[Unit]
+Description=Decision Layer
+Documentation=file:///opt/decision-layer/docs/DEPLOYMENT.md
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=decisionlayer
+Group=decisionlayer
+WorkingDirectory=/opt/decision-layer
+EnvironmentFile=/etc/decision-layer.env
+ExecStart=/usr/bin/node --experimental-sqlite server/index.js
+Restart=on-failure
+RestartSec=3
+
+# Hardening: the service only needs its data and backup directories.
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ProtectHome=true
+ReadWritePaths=/var/lib/decisionlayer /var/backups/decisionlayer
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6
+LockPersonality=true
+MemoryDenyWriteExecute=true
+
+# The process refuses to start on an unsafe production configuration; a crash
+# loop here means the environment file needs fixing, not that systemd is wrong.
+StartLimitIntervalSec=60
+StartLimitBurst=5
+
+[Install]
+WantedBy=multi-user.target

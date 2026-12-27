@@ -227,26 +227,142 @@ no residency guarantee, no per-tenant region and no failover. On the Vercel
 demo the SQLite file lives in `/tmp` and is **not durable** — that is a demo
 caveat, stated on screen, not a promise.
 
+## 10b. Production hardening (TODO.md Phases 0–6)
+
+Everything in this section is proved by `npm run test:prod` (108 checks) and is
+true of the deployed build, not a plan.
+
+### 10b.1 Configuration that fails closed
+
+`server/config.js` validates the whole environment. In `NODE_ENV=production` the
+process **refuses to start** — printing each item — when any of these is wrong:
+`APP_ENCRYPTION_KEY` missing/placeholder/not 32 bytes, `DATA_DIR` on a temporary
+filesystem, `BACKUP_DIR` temporary, `COOKIE_SECURE` not true, `CRON_SECRET`
+shorter than 32 characters, no mail transport (`MAIL_TRANSPORT=outbox`), the
+published `SEED_PASSWORD`, `MAIL_SMTP_HOST`/`MAIL_HTTP_URL` missing for the
+chosen transport, or an absolute session limit shorter than the idle one. In
+development the same findings are warnings, so the demo still runs.
+
+`GET /api/ready` reports the same list (and `prodReady: false`) without leaking
+values; `GET /api/admin/ops/config` gives an Admin the full picture with every
+secret replaced by "is it set".
+
+### 10b.2 Password reset (a real vulnerability, fixed)
+
+Until this phase, `POST /api/auth/password/forgot` returned the reset token in
+its JSON response ("simulated email"), so **anyone who knew an address could
+take over that account**. Now:
+
+- the token is generated, hashed (SHA-256) and stored; it is sent **only**
+  through the configured mail transport;
+- the response never contains it, and is identical for unknown addresses
+  (`If that email exists…`), with no mail sent for them;
+- asking again invalidates the previous link;
+- a link works once, expires in 30 minutes, and using it revokes every session;
+- the copy stored in `email_outbox` is **redacted** (`[redacted]`) so tokens do
+  not accumulate in the database;
+- an Admin can issue a temporary password instead (step-up protected, shown
+  once, forced change at next sign-in) — the way back in when a deployment has
+  no mail transport.
+
+### 10b.3 Mail transports and honest delivery states
+
+`MAIL_TRANSPORT` = `smtp` (Nodemailer), `http` (JSON POST to any gateway:
+Postmark/SES/Resend/Mailgun), or `outbox` (development only). Every message is
+recorded in `email_outbox` with `queued`/`sent`/`failed`, the transport, the
+attempt count and the error. A message is called **sent only when a transport
+accepted it**; refusals keep their reason and are retried by the `mail-retry`
+job up to `MAIL_MAX_ATTEMPTS`.
+
+### 10b.4 MFA enforced by policy, recovery codes, step-up
+
+- `MFA_REQUIRED_ROLES=admin,executive` makes the wall real: a session without a
+  second factor gets `403 mfa_enrollment_required` on everything outside
+  `/api/auth`, so the person cannot work but *can* reach the enrolment screen.
+- Recovery codes: 10 per person, single-use, stored as SHA-256 hashes, shown
+  once. A recovery code works as a second factor at sign-in and is audited.
+- Step-up authentication: the database export, retention purge, erasure,
+  backups and temporary passwords all require the caller's **password** again
+  (header `X-Confirm-Password` for the GET export, `confirmPassword` in the
+  body elsewhere). A stolen session cookie is not enough for any of them.
+  Failures are audited as `security.step_up.failed`.
+- Password policy now also refuses reuse of the last two passwords and any
+  password built from the person's own name or address.
+
+### 10b.5 Session control
+
+`GET /api/auth/sessions` lists the person's own sessions (device, IP, last
+seen, current one marked) and `POST /api/auth/sessions/:id/revoke` ends one by
+id. Sessions are always tenant-scoped by `user_id`, so one person cannot revoke
+another's.
+
+### 10b.6 Retention that executes, and erasure
+
+- The `retention` job (or Admin → Operations) deletes **operational** records
+  past `OPERATIONAL_RETENTION_DAYS`: revoked/expired sessions, login attempts,
+  used/expired reset and invite tokens, delivered mail, stale drafts, spent
+  recovery codes and old job rows. Dry-run first; every run is audited with the
+  counts.
+- Business data is **never** deleted by a timer. Deleting a dataset is an
+  explicit action, and removing a person is the erasure workflow.
+- Erasure (`POST /api/admin/ops/erasure`) anonymises the identity (name, email,
+  password, second factor, recovery codes), deletes drafts and live invitations,
+  revokes sessions and blocks the account. The audit log and the append-only
+  Decision Ledger keep their rows, re-attributed to `Erased person #id` — a
+  company must still be able to show who approved what. The last Admin cannot be
+  erased, so a company cannot lock itself out.
+
+### 10b.7 Backups
+
+`VACUUM INTO` → AES-256-GCM (key from `BACKUP_KEY`, or HKDF domain-separated
+from `APP_ENCRYPTION_KEY`) → SHA-256 manifest beside the file → row in
+`backup_log`. Verification decrypts, compares the hash, opens the copy as SQLite
+and reads real rows; a wrong key or a single flipped byte fails. The CLI
+(`scripts/restore-backup.js`) refuses to restore a damaged file. Shipping files
+off the host is deliberately the operator's job (`rclone`/`restic`, see
+`docs/DEPLOYMENT.md`) because that is the step that silently fails.
+
+### 10b.8 Observability
+
+Request ids on every response (`X-Request-Id`, honoured if supplied), one JSON
+log line per request, Prometheus metrics at `/api/metrics` (token or Admin),
+`/api/health` for liveness, `/api/ready` for readiness, and `ERROR_WEBHOOK_URL`
+for unhandled errors — body contains request id, route, error and user/company
+ids only, never a request body or a password.
+
+### 10b.9 Scheduled work cannot silently disappear
+
+Jobs are named, claimed (a row, not a variable), recorded in `job_runs` and
+authenticated by `CRON_SECRET` bearer or an Admin session. A failed job leaves
+`status='failed'` with the message; a second caller while one is running is told
+`already running` instead of duplicating work. `vercel.json` here declares **no
+crons** on purpose (the Hobby plan only runs them daily and the demo storage is
+temporary); `ops/crontab.example` and `ops/vercel-crons.example.json` are the
+wiring for a real host.
+
 ## 11. Known security gaps (honest list)
 
 - No SMTP → email notifications are outbox-only (no delivery, no phishing
   surface either — but no real alerting).
 - Backups unencrypted, not offsite.
 - No new-device/odd-hours anomaly alerting (data exists: sessions + audit).
-- MFA not enforced by *server policy* for Admin/Exec/Analyst (policy text
-  says required; enforcement is soft) — roadmap: hard gate.
-- No SSO/WebAuthn, no per-company encryption keys, no WAF rules beyond
-  platform defaults.
+- MFA enforcement is only as strong as `MFA_REQUIRED_ROLES`; if that is left
+  empty the wall is soft (the app warns about it at boot and on Admin → Operations).
+- No SSO/WebAuthn, no SCIM, no per-company encryption keys, no WAF rules
+  beyond platform defaults (all listed in `docs/ENTERPRISE.md`).
 - Independent pen test outstanding (see §8).
 - Connector tokens have **no expiry** (rotation is manual); a leaked push token
   keeps working until someone pauses or rotates it. It is rate-limited
   (60/10 min) and every push is audited, but a low-and-slow leak is not
   detectable from the app alone.
-- Connector syncs are started by a person — there is no scheduler, so "nightly"
-  means "the billing system calls us", not "we run at 02:00".
+- Connector syncs are still started by a person: the job runner schedules
+  digests, retention, backups and mail retries, but a *connector* pull is not yet
+  a job. "Nightly" still means "the billing system calls us".
 - No per-company region choice and no multi-region failover (see §10).
 - A downloaded export is unprotected at rest — once it leaves the server it is
-  the operator's file to encrypt, store and delete.
+  the operator's file to encrypt, store and delete. (Backups *written by the app*
+  are encrypted; the on-demand download is a plain SQLite file by design, so it
+  can be opened without this key.)
 - Drafts are not versioned: two tabs on the same account both write the same
   key, and the last save wins.
 - Leaked-password check is a curated **offline subset**, not the full HIBP

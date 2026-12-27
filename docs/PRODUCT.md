@@ -448,3 +448,66 @@ true, Admin → Security says so in a warning card next to the download button, 
 `GET /api/admin/region` returns `durable: false`. Nothing you typed is lost by
 the app — the app keeps it; the storage does not keep it. Run the same build with
 `DATA_DIR` pointing at a real disk and the question disappears.
+
+---
+
+## 21. Running it for real (operations, in plain words)
+
+The product shipped its sample mode first; this section is what changed when it
+had to be fit for a company's own data.
+
+**It refuses to start badly configured.** A production start checks the
+environment before serving anything: a placeholder encryption key, a database on
+a temporary disk, cookies over plain HTTP, the published demo password, a cron
+secret short enough to guess, or no way to send email — each one stops the
+process with a list. Admin → **Operations** shows the same list in the browser,
+with the item, the reason and what to set. A demo deployment says out loud that
+it is not production-ready (`prodReady: false`) instead of looking fine.
+
+**Password resets actually arrive.** Before, the reset link was printed on the
+screen, which meant anyone who knew your address could take your account. Now the
+link is emailed, works once, expires in half an hour, and using it signs every
+device out. If a deployment has no mail server, the screen says so and points to
+Admin → People → *Reset password*, where an Admin issues a temporary password
+that is shown once and must be changed at the next sign-in.
+
+**Two-factor can be required, not suggested.** A company can say *"Admin and
+Executive accounts must have it"* (`MFA_REQUIRED_ROLES`). Those accounts then
+cannot use the product until they have enrolled — but they can always reach the
+enrolment screen, so nobody is locked out by the rule meant to protect them.
+Ten single-use **recovery codes** cover the lost-phone case.
+
+**Big actions ask for the password again.** Downloading the whole database,
+deleting records, erasing a person, taking a backup and issuing a temporary
+password each re-check the password of the person asking. A stolen session alone
+is not enough.
+
+**Retention finally deletes something — and says exactly what.** The nightly job
+removes operational records past their window: ended sessions, used tokens,
+delivered mail, abandoned drafts, spent recovery codes. **Imported business data
+is never deleted by a timer**; deleting a dataset is a deliberate action, and
+removing a person is the erasure workflow, which strips their identity, drafts
+and invitations while keeping the audit trail and the Decision Ledger (a payment
+approval must remain attributable). The screen states both halves of that
+sentence, because "we delete everything after a year" would be a lie and
+"nothing is ever deleted" would be a liability.
+
+**Backups are encrypted and provable.** One click (or the nightly job) writes an
+AES-256-GCM file with a SHA-256 manifest; **Verify** decrypts it, checks the
+hash, opens the copy and reads real rows. It is the difference between "a file
+exists" and "this file can bring the company back". Nothing claims to ship it off
+the host — that is rclone/restic on your side, documented step by step.
+
+**Nothing scheduled can vanish silently.** Digests, retention, backups and mail
+retries are named jobs, run by the host's cron with a secret, recorded with
+status, duration and error, and visible on Operations with a **Run now** button.
+Two schedulers firing at once do the work once.
+
+**The lights that should be on.** `/api/ready` for the load balancer and the
+uptime monitor, `/api/metrics` for Prometheus (requests, errors, latency,
+failed mail, failed jobs, storage durability), and an error webhook that carries
+a request id so "it broke earlier" becomes a searchable line.
+
+**What is still not there** is stated just as plainly, in
+[`ENTERPRISE.md`](ENTERPRISE.md) and on the Operations screen: no SSO, no SCIM, no
+Postgres, one region, and no independent penetration test yet.

@@ -124,6 +124,18 @@ const PROBES = [
     d => d && d.hosting && Array.isArray(d.notOffered)],
   ['Step 9', 'Work in progress kept on the account (drafts)', 'admin', 'GET', '/api/drafts',
     d => d && Array.isArray(d.drafts)],
+
+  // ---- Production hardening (TODO.md): operations, jobs, readiness
+  ['Ops', 'Readiness probe (schema, storage, mail, config)', 'admin', 'GET', '/api/ready',
+    d => d && Array.isArray(d.checks) && d.checks.length >= 4],
+  ['Ops', 'Effective configuration for Admins (secrets redacted)', 'admin', 'GET', '/api/admin/ops/config',
+    d => d && d.storage && d.mail && Array.isArray(d.errors)],
+  ['Ops', 'Scheduled jobs: catalogue and recent runs', 'admin', 'GET', '/api/admin/ops/jobs',
+    d => d && Array.isArray(d.jobs) && d.jobs.length >= 5],
+  ['Ops', 'Retention plan (what the purge would delete)', 'admin', 'GET', '/api/admin/ops/retention',
+    d => d && Array.isArray(d.plan) && d.plan.length >= 8],
+  ['Ops', 'Backups: encrypted files, verification state', 'admin', 'GET', '/api/admin/ops/backups',
+    d => d && Array.isArray(d.backups)],
 ];
 
 function label(status, data, count, expectStatus) {

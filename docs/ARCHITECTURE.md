@@ -16,8 +16,12 @@ Express app  (server/index.js)
    ├─ helmet, cookie-parser, express-rate-limit, JSON bodies
    ├─ auth middleware  → loads session → req.user {id, role, companyId, …}
    ├─ route modules    → server/routes/*.js  (one file per area)
+   ├─ request id + JSON access log (server/observability.js)
    ├─ domain modules   → cases, rbac, ledger, audit, screen, detect, …
-   └─ error handler    → safe message, logs [error] server-side
+   ├─ config guard     → server/config.js (refuses an unsafe production boot)
+   ├─ jobs             → server/jobs.js behind /api/jobs/* (cron or Admin)
+   ├─ mail             → server/mailer.js (outbox | smtp | http)
+   └─ error handler    → safe message + request id, logs JSON, posts to ERROR_WEBHOOK_URL
    ▼
 node:sqlite (DatabaseSync)  →  data/decisionlayer.db   (file, WAL-ish default)
 ```
@@ -40,7 +44,14 @@ node:sqlite (DatabaseSync)  →  data/decisionlayer.db   (file, WAL-ish default)
 | `server/seed.js` | `npm run seed` |
 | `scripts/*.js` | Test suites (see TESTING.md) |
 
-Health: `GET /api/health` → `{ok, app, phase: 6, seeded, node}`.
+Operational endpoints:
+
+| Endpoint | Auth | Purpose |
+|---|---|---|
+| `GET /api/health` | none | liveness: is the process answering (uptime checks) |
+| `GET /api/ready` | none | readiness: database, schema, storage durability, mail transport, config errors; also `prodReady` |
+| `GET /api/metrics` | `METRICS_TOKEN` or Admin | Prometheus text format (requests, errors, latency histogram, outbox/job/session gauges) |
+| `GET/POST /api/jobs/<name>/run` | `CRON_SECRET` bearer or Admin | run a scheduled job (scheduler, retention, backup, mail-retry, housekeeping) |
 
 ## 3. Repository layout
 
@@ -122,7 +133,7 @@ docs/                 documentation set
   `.tab-strip`, `.attention`, `.empty-state`, `.skeleton`,
   table→cards at ≤760px, bottom nav ≤760px).
 
-## 5. Database (34 tables)
+## 5. Database (39 tables)
 
 | Area | Tables |
 |---|---|
@@ -133,7 +144,9 @@ docs/                 documentation set
 | Case layer (Phase 6) | `cases`, `case_members`, `case_events`, `case_comments`, `case_handoffs` |
 | Operations | `audit_log` (hash chain), `email_outbox`, `schedules`, `alert_rules`, `settings`, `backup_log` |
 | Connectors (Step 9) | `connectors` (kind pull/inbound, `token_hash` + `token_hint`, encrypted `auth_header`), `connector_runs` (status, rows, dataset, reason) |
-| Work in progress | `user_drafts` (UNIQUE(user_id, key), 32 KB payload cap) — the case wizard's draft lives here so a refresh, sign-out or another device finds it |
+| Work in progress | `user_drafts` (UNIQUE(user_id, key), 32 KB payload cap) — the case wizard's draft and the column-mapping picks live here so a refresh, sign-out or another device finds them |
+| Operations (production) | `job_runs` (name, status, trigger, actor, duration, error — one row per attempt, the claim that stops double work), `audit_forwards` (SIEM forwarding state) |
+| Identity (production) | `mfa_recovery_codes` (hashed, single use), `password_history` (last 2 hashes, for reuse refusal) |
 
 Key invariants:
 
@@ -146,8 +159,12 @@ Key invariants:
   chains; verification endpoints/UI detect any tampering.
 - **`settings`** key/value per company: `case_matrix` (access overrides),
   sample_mode, security knobs.
-- **`email_outbox.status`** CHECK ∈ (logged, sent) — the app only ever writes
-  `logged`.
+- **`email_outbox.status`** CHECK ∈ (queued, logged, sent, failed) with
+  `transport`, `kind`, `attempts`, `error`, `sent_at`. `sent` is written only
+  when a transport accepted the message; `logged` means "stored, not delivered"
+  (development outbox); the stored `body` is redacted of tokens.
+- **`job_runs`** is the job claim and the audit trail for background work: the
+  insert is the lock, the row is the record.
 - **`connectors.token_hash`** is the only copy of a push token (`sha256`); the
   clear token is shown once at creation/rotation and never stored.
   `connector_runs.connector_id` cascades on delete.
@@ -275,6 +292,33 @@ screen.js: pull filing rows per entity → metrics → risk score (0–100),
   → honest null (UI shows “—”), never a fabricated number.
 ```
 
+## 9b. Background jobs, mail and backups
+
+```
+cron / systemd timer ──POST /api/jobs/<name>/run──▶ jobs.runJob()
+                                                     │ claim() ─▶ job_runs (running)
+                                                     │ run  ───▶ scheduler | retention | backup | mail-retry | housekeeping
+                                                     └ finish ─▶ job_runs (ok/skipped/failed + duration + detail)
+Admin → Operations ──same endpoint, session auth──▶ (identical path; trigger recorded as 'manual')
+```
+
+- **Authentication:** `Authorization: Bearer <CRON_SECRET>` (constant-time) or
+  a signed-in Admin. Nothing else reaches a job.
+- **Idempotence:** the claim is a database row, so a second scheduler gets
+  `already running` rather than doing the work twice; claims older than 30
+  minutes are closed as abandoned by `housekeeping`.
+- **Mail:** `server/mailer.js` records every attempt in `email_outbox` and
+  reports `logged`/`sent`/`failed` honestly; `mail-retry` re-attempts failures.
+- **Backups:** `VACUUM INTO` → AES-256-GCM (`DLBAK1` container) → SHA-256
+  manifest → `backup_log`. Verification and restore are separate, explicit
+  commands (`scripts/restore-backup.js`).
+- **Retention:** `server/retention.js` purges operational records only; business
+  data is removed by explicit action or erasure, never by a timer.
+
+Deployment shapes (single node vs serverless vs Postgres) are in
+[DEPLOYMENT.md](DEPLOYMENT.md); the enterprise picture is in
+[ENTERPRISE.md](ENTERPRISE.md).
+
 ## 10. Deployment (Vercel)
 
 - `vercel.json`: `/api/*` → function; static from `public/`.
@@ -297,10 +341,10 @@ screen.js: pull filing rows per entity → metrics → risk score (0–100),
 
 | Where | What |
 |---|---|
-| `.env` (optional, git-ignored) | `PORT`, `SESSION_SECRET`, mail/TOTP knobs if any |
+| `.env` / `/etc/decision-layer.env` | every knob, documented in `.env.example` and validated by `server/config.js` (secrets, storage, sessions, mail, jobs, observability, security policy) |
 | `settings` table (per company) | `case_matrix`, `sample_mode`, security/retention values |
 | `data/` | DB + `samples/` CSVs (git-ignored) |
 | `backups/` | manual + test backups (git-ignored) |
-| Vercel project env | `NODE_OPTIONS=--experimental-sqlite` |
+| Vercel project env | `NODE_OPTIONS=--experimental-sqlite`, `APP_ENCRYPTION_KEY`; the demo runs without the production set and reports `prodReady: false` |
 
 No secrets ship to the client; the browser only ever sees plain JSON.

@@ -41,8 +41,8 @@ const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 function makeClient(base = BASE) {
   const cookies = {};
-  async function call(method, url, body) {
-    const headers = {};
+  async function call(method, url, body, extraHeaders) {
+    const headers = { ...(extraHeaders || {}) };
     const ck = Object.entries(cookies).map(([k, v]) => `${k}=${v}`).join('; ');
     if (ck) headers.Cookie = ck;
     if (body !== undefined) headers['Content-Type'] = 'application/json';
@@ -336,13 +336,18 @@ async function main() {
 
   // -------------------------------------------------- E. take it out as a file
   console.log('\nE. The whole database can always be taken out');
-  const exported = await own.call('GET', '/api/admin/export');
+  check('the database download refuses a session without the password (step-up)',
+    (await own.call('GET', '/api/admin/export')).status === 401);
+  const exported = await own.call('GET', '/api/admin/export', undefined, { 'X-Confirm-Password': PASSWORD });
   check('an admin can download the database', exported.status === 200, String(exported.status));
   check('the download is a real SQLite file', String(exported.data).slice(0, 15) === 'SQLite format 3',
     String(exported.data).slice(0, 30));
   const exportPath = path.join(TMP_DATA, 'exported.db');
   const res = await fetch(`http://localhost:${TMP_PORT}/api/admin/export`, {
-    headers: { Cookie: Object.entries(own.cookies).map(([k, v]) => `${k}=${v}`).join('; ') },
+    headers: {
+      Cookie: Object.entries(own.cookies).map(([k, v]) => `${k}=${v}`).join('; '),
+      'X-Confirm-Password': PASSWORD,
+    },
   });
   fs.writeFileSync(exportPath, Buffer.from(await res.arrayBuffer()));
   const exportedUsers = dbRows(exportPath, 'SELECT COUNT(*) AS n FROM users')[0].n;

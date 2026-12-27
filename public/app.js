@@ -44,6 +44,15 @@ function fmtDateTime(iso) {
   if (Number.isNaN(d.getTime())) return String(iso);
   return d.toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit' });
 }
+
+function fmtBytes(n) {
+  const v = Number(n || 0);
+  if (!v) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let i = 0, x = v;
+  while (x >= 1024 && i < units.length - 1) { x /= 1024; i++; }
+  return `${x < 10 && i > 0 ? x.toFixed(1) : Math.round(x)} ${units[i]}`;
+}
 function num(n) { return Number(n || 0).toLocaleString(); }
 
 /* ---------------- toasts ---------------- */
@@ -463,11 +472,12 @@ function showForgot() {
     e.preventDefault();
     try {
       const r = await api('/api/auth/password/forgot', { method: 'POST', body: { email: $('#forgot-email').value } });
-      let html = `<div class="alert alert-good" role="status">${esc(r.message)}</div>`;
-      if (r.simulatedEmail) {
-        html += `<div class="alert alert-warn"><strong>DEMO MODE</strong> - no mail server is configured, so the reset link is shown here instead of being emailed.<br>
-          <a href="#/reset?token=${esc(r.simulatedEmail.token)}">Open reset link</a><br>
-          <span class="mono">${esc(r.simulatedEmail.body)}</span></div>`;
+      // The server never returns the reset token: it is emailed, full stop.
+      let html = `<div class="alert ${r.blocked ? 'alert-warn' : 'alert-good'}" role="status">${esc(r.message)}</div>`;
+      if (r.blocked) {
+        html += `<div class="alert alert-warn" role="note">This deployment has no mail transport configured
+          (<span class="mono">MAIL_TRANSPORT=${esc((r.delivery || {}).transport || 'outbox')}</span>), so nothing was delivered.
+          An Admin can issue a temporary password from <strong>Admin → People → Reset password</strong>.</div>`;
       }
       $('#forgot-msg').innerHTML = html;
     } catch (err) {
@@ -736,6 +746,7 @@ const routes = [
   [/^#\/admin\/metrics$/, viewAdminMetrics],
   [/^#\/admin\/audit$/, viewAdminAudit],
   [/^#\/admin\/security$/, viewAdminSecurity],
+  [/^#\/admin\/ops$/, viewAdminOps],
   [/^#\/admin$/, () => { location.hash = '#/admin/users'; }],
 ];
 
@@ -3718,7 +3729,8 @@ async function viewProfile() {
           <p class="small muted">Adds a 6-digit code step at sign-in using any authenticator app. Required for Admin, Executive and Analyst accounts before real data is loaded. Recommended for everyone.</p>
           <div id="mfa-area">
             ${u.mfaEnabled
-              ? `<button class="btn btn-sm" id="mfa-off">Turn off extra sign-in check</button>`
+              ? `<button class="btn btn-sm" id="mfa-off">Turn off extra sign-in check</button>
+                 <button class="btn btn-sm" id="mfa-recovery" style="margin-left:6px">Get recovery codes</button>`
               : `<button class="btn btn-primary btn-sm" id="mfa-on">Turn on extra sign-in check</button>`}
           </div>
         </div>
@@ -3727,7 +3739,8 @@ async function viewProfile() {
           <h2>Sessions</h2>
           <p class="small muted">Idle timeout ${Math.round(me.session.idleTimeoutSeconds / 60)} minutes. Absolute session limit 12 hours.</p>
           <ul class="small" style="padding-left:18px;color:var(--ink-2)">
-            ${me.sessions.map(s => `<li>${fmtDateTime(s.lastSeen)} · ${esc(s.ip || 'local')} · <span class="mono">${esc((s.agent || '').slice(0, 40))}</span></li>`).join('')}
+            ${me.sessions.map(s => `<li style="margin-bottom:4px">${s.current ? '<span class="badge badge-good">this device</span> ' : ''}${fmtDateTime(s.lastSeen)} · ${esc(s.ip || 'local')} · <span class="mono">${esc((s.agent || '').slice(0, 40))}</span>
+              ${s.current ? '' : `<button class="btn btn-sm" data-signout="${s.id}" style="margin-left:6px;padding:1px 6px">Sign out</button>`}</li>`).join('')}
           </ul>
           <button class="btn btn-sm" id="revoke-others">Sign out all other sessions</button>
         </div>
@@ -3787,6 +3800,35 @@ async function viewProfile() {
       if (!ok) return;
       await api('/api/auth/mfa/disable', { method: 'POST' });
       toast('Two-factor turned off.', 'warn'); viewProfile();
+    };
+    $$('[data-signout]').forEach(b => b.onclick = async () => {
+      const ok = await confirmDialog({
+        title: 'Sign that device out?',
+        message: 'Its session stops working on the very next request.',
+        confirmLabel: 'Sign out', danger: true,
+      });
+      if (!ok) return;
+      try {
+        const r = await api(`/api/auth/sessions/${b.dataset.signout}/revoke`, { method: 'POST', body: {} });
+        toast(r.message, 'good'); viewProfile();
+      } catch (e) { toast(e.message, 'error'); }
+    });
+    const recBtn = $('#mfa-recovery');
+    if (recBtn) recBtn.onclick = async () => {
+      const ok = await confirmDialog({
+        title: 'New recovery codes?',
+        message: 'This replaces any codes you already have. Ten codes, each works once, shown once.',
+        confirmLabel: 'Issue codes',
+      });
+      if (!ok) return;
+      try {
+        const r = await api('/api/auth/mfa/recovery-codes', { method: 'POST', body: {} });
+        openModal(`<h2 id="modal-title">Your recovery codes</h2>
+          <div class="alert alert-warn">Store these somewhere other than your phone. Each works once, and this is the only time they are shown.</div>
+          <pre class="mono" style="background:var(--surface-2);padding:12px;border-radius:8px;user-select:all">${esc(r.codes.join('\n'))}</pre>
+          <p class="small muted">${esc(r.note)}</p>
+          <div class="modal-actions"><button class="btn btn-primary" onclick="document.getElementById('modal-backdrop').hidden=true">I have saved them</button></div>`);
+      } catch (e) { toast(e.message, 'error'); }
     };
     $('#revoke-others').onclick = async () => {
       const r = await api('/api/auth/sessions/revoke-others', { method: 'POST' });
@@ -4481,6 +4523,276 @@ function placeholder(title, phase, text, emoji) {
 /* ============================================================
    ADMIN
    ============================================================ */
+/**
+ * Admin -> Operations (TODO.md Phase 5).
+ *
+ * One screen that answers the questions an operator actually has: is this
+ * instance fit to serve, what ran and when, where is the last backup, what will
+ * retention delete, and how do I remove a person. Destructive buttons ask for
+ * the password again - a session alone is not permission.
+ */
+function askPassword({ title, explain, confirmLabel = 'Confirm' }) {
+  return new Promise((resolve) => {
+    const m = openModal(`
+      <h2 id="modal-title">${esc(title)}</h2>
+      <p class="small muted">${explain}</p>
+      <div class="field"><label for="stepup-pw">Your password</label>
+        <input id="stepup-pw" type="password" autocomplete="current-password" required></div>
+      <div id="stepup-msg"></div>
+      <div class="spread" style="margin-top:14px;gap:8px">
+        <button class="btn btn-sm" id="stepup-cancel" type="button">Cancel</button>
+        <button class="btn btn-primary" id="stepup-go" type="button">${esc(confirmLabel)}</button>
+      </div>`);
+    let done = false;
+    const finish = (value) => { if (done) return; done = true; closeModal(); resolve(value); };
+    const input = m.querySelector('#stepup-pw');
+    input.focus();
+    m.querySelector('#stepup-cancel').onclick = () => finish(null);
+    m.querySelector('#stepup-go').onclick = () => {
+      const pw = input.value;
+      if (!pw) { m.querySelector('#stepup-msg').innerHTML = '<div class="alert alert-error">Enter your password.</div>'; return; }
+      finish(pw);
+    };
+    input.onkeydown = (e) => { if (e.key === 'Enter') m.querySelector('#stepup-go').click(); };
+  });
+}
+
+function stepUpBody(password, extra = {}) {
+  return { confirmPassword: password, ...extra };
+}
+
+async function viewAdminOps() {
+  if (state.user.role !== 'admin') { location.hash = '#/home'; return; }
+  const seq = ++viewSeq;
+  setActiveNav('admin');
+  const v = $('#view');
+  v.innerHTML = '<h1>Operations</h1><div class="skeleton" style="height:260px"></div>';
+  try {
+    const [ready, cfg, jobsOut, backupOut, retentionOut] = await Promise.all([
+      fetch('/api/ready').then(r => r.json()).catch(() => null),
+      api('/api/admin/ops/config').catch(e => ({ error: e.message })),
+      api('/api/admin/ops/jobs').catch(() => ({ jobs: [], recent: [] })),
+      api('/api/admin/ops/backups').catch(() => ({ backups: [] })),
+      api('/api/admin/ops/retention').catch(() => ({ plan: [] })),
+    ]);
+    if (seq !== viewSeq) return;
+    const badge = (ok, yes, no) => ok
+      ? `<span class="badge badge-good">${esc(yes)}</span>`
+      : `<span class="badge badge-warn">${esc(no)}</span>`;
+    const errs = (cfg.errors || []);
+    const warns = (cfg.warnings || []);
+    v.innerHTML = `
+      <div class="spread">
+        <div><h1>Operations</h1><p class="page-sub">Whether this instance is fit to serve, what ran, and what is protected. Read live from the server.</p></div>
+        <a class="btn btn-sm" href="#/admin/security">Security &amp; retention</a>
+      </div>
+
+      <div class="card" id="ops-readiness" style="margin-bottom:14px">
+        <div class="card-title"><h2 style="margin:0">Is this instance fit to serve?</h2>
+          <span class="small muted">${ready ? (ready.ok ? 'answering' : 'database not answering') : 'probe unavailable'}</span></div>
+        <div class="table-wrap"><table class="data">
+          <thead><tr><th style="width:34px"></th><th>Check</th><th>State</th></tr></thead>
+          <tbody>
+            <tr><td>${ready && ready.ok ? '<span class="badge badge-good">✓</span>' : '<span class="badge badge-bad">✕</span>'}</td>
+                <td><strong>Database answers</strong></td>
+                <td class="small">${ready && ready.checks ? esc((ready.checks.find(c => c.check === 'database answers and the schema is applied') || {}).tables || '—') + ' tables' : '—'}</td></tr>
+            <tr class="${cfg.storage && cfg.storage.durable ? '' : 'is-overdue'}"><td>${cfg.storage && cfg.storage.durable ? '<span class="badge badge-good">✓</span>' : '<span class="badge badge-warn">!</span>'}</td>
+                <td><strong>Storage survives a restart</strong></td>
+                <td class="small">${cfg.storage ? esc(cfg.storage.dataDir) + (cfg.storage.durable ? '' : ' — temporary filesystem') : '—'}</td></tr>
+            <tr class="${cfg.mail && cfg.mail.delivers ? '' : 'is-overdue'}"><td>${cfg.mail && cfg.mail.delivers ? '<span class="badge badge-good">✓</span>' : '<span class="badge badge-warn">!</span>'}</td>
+                <td><strong>Mail is actually delivered</strong></td>
+                <td class="small">${cfg.mail ? esc(cfg.mail.transport) + (cfg.mail.delivers ? '' : ' — messages are stored, not sent (password resets cannot leave)') : '—'}</td></tr>
+            <tr><td>${cfg.jobs && cfg.jobs.cronSecretSet ? '<span class="badge badge-good">✓</span>' : '<span class="badge badge-warn">!</span>'}</td>
+                <td><strong>Scheduled jobs are authenticated</strong></td>
+                <td class="small">${cfg.jobs && cfg.jobs.cronSecretSet ? 'CRON_SECRET is set' : 'CRON_SECRET is missing or short'}</td></tr>
+            <tr><td>${errs.length ? '<span class="badge badge-bad">✕</span>' : '<span class="badge badge-good">✓</span>'}</td>
+                <td><strong>Configuration is production-safe</strong></td>
+                <td class="small">${errs.length ? esc(errs.length + ' blocking item(s) below') : 'no blocking items'}${warns.length ? ' · ' + esc(warns.length + ' warning(s)') : ''}</td></tr>
+          </tbody>
+        </table></div>
+        ${errs.length ? `<div class="alert alert-warn" style="margin-top:10px" id="ops-errors"><strong>A production boot would refuse this configuration.</strong>
+          <ul style="margin:6px 0 0 18px">${errs.map(e => `<li><span class="mono">${esc(e.code)}</span> — ${esc(e.message)}</li>`).join('')}</ul></div>` : ''}
+        ${warns.length ? `<details style="margin-top:8px"><summary class="small muted">${warns.length} warning(s)</summary>
+          <ul class="small muted" style="margin:6px 0 0 18px">${warns.map(w => `<li><span class="mono">${esc(w.code)}</span> — ${esc(w.message)}</li>`).join('')}</ul></details>` : ''}
+      </div>
+
+      <div class="card" id="ops-jobs" style="margin-bottom:14px">
+        <div class="card-title"><h2 style="margin:0">Scheduled jobs</h2>
+          <span class="small muted">claimed, recorded, idempotent</span></div>
+        <p class="small muted">A platform cron calls <span class="mono">/api/jobs/&lt;name&gt;/run</span> with the
+          <span class="mono">CRON_SECRET</span> bearer token. These buttons do exactly the same thing,
+          for when you want it now.</p>
+        <div class="table-wrap"><table class="data" id="ops-jobs-table">
+          <thead><tr><th>Job</th><th>What it does</th><th>Last run</th><th></th></tr></thead>
+          <tbody>${(jobsOut.jobs || []).map(j => `
+            <tr>
+              <td><strong>${esc(j.name)}</strong></td>
+              <td class="small muted">${esc(j.description)}</td>
+              <td class="small">${j.last
+                ? `<span class="badge ${j.last.status === 'ok' ? 'badge-good' : j.last.status === 'failed' ? 'badge-bad' : 'badge-neutral'}">${esc(j.last.status)}</span>
+                   ${esc(fmtDateTime(j.last.startedAt))}${j.last.durationMs != null ? ' · ' + j.last.durationMs + ' ms' : ''}
+                   ${j.last.error ? `<div class="small" style="color:var(--bad)">${esc(j.last.error)}</div>` : ''}`
+                : '<span class="muted">never</span>'}</td>
+              <td><button class="btn btn-sm" data-job="${esc(j.name)}">Run now</button></td>
+            </tr>`).join('')}</tbody>
+        </table></div>
+      </div>
+
+      <div class="card" id="ops-backups" style="margin-bottom:14px">
+        <div class="card-title"><h2 style="margin:0">Backups</h2>
+          ${badge(!!backupOut.durable, 'directory is durable', 'directory is temporary')}</div>
+        <p class="small muted">Encrypted with AES-256-GCM and given a SHA-256 manifest. "Verified" means the app decrypted it, checked the hash and opened it as a database — not that a file exists.
+          ${backupOut.jobEnabled ? '' : '<strong>The nightly job is off</strong> (BACKUP_JOB_ENABLED). Take one by hand before any large change.'}</p>
+        <div class="table-wrap"><table class="data" id="ops-backups-table">
+          <thead><tr><th>File</th><th>Taken</th><th>Size</th><th>Encrypted</th><th>Verified</th><th></th></tr></thead>
+          <tbody>${(backupOut.backups || []).length ? (backupOut.backups || []).map(b => `
+            <tr>
+              <td class="mono small">${esc(b.filename)}</td>
+              <td class="small">${esc(fmtDateTime(b.createdAt))}</td>
+              <td class="small">${fmtBytes(b.sizeBytes)}</td>
+              <td>${b.encrypted ? '<span class="badge badge-good">AES-256-GCM</span>' : '<span class="badge badge-warn">plain</span>'}</td>
+              <td>${b.verifiedAt ? `<span class="badge badge-good">checked</span> <span class="small muted">${esc(fmtDateTime(b.verifiedAt))}</span>` : '<span class="badge badge-neutral">not checked</span>'}</td>
+              <td><button class="btn btn-sm" data-verify="${b.id}">Verify</button></td>
+            </tr>`).join('') : '<tr><td colspan="6" class="muted small">No backups yet. A disk failure right now would lose everything.</td></tr>'}</tbody>
+        </table></div>
+        <div class="spread" style="margin-top:10px;gap:8px">
+          <span class="small muted mono">${esc(backupOut.directory || '')}</span>
+          <button class="btn btn-primary btn-sm" id="ops-backup-now">Create encrypted backup</button>
+        </div>
+      </div>
+
+      <div class="card" id="ops-retention" style="margin-bottom:14px">
+        <div class="card-title"><h2 style="margin:0">Retention</h2>
+          <span class="small muted">operational window: ${esc(String(retentionOut.days || '—'))} days</span></div>
+        <p class="small muted">This deletes <strong>operational records</strong> — sessions, used tokens, delivered mail, stale drafts, old job rows.
+          Imported business data is <strong>never</strong> deleted by a timer: that is the erasure workflow below, or deleting a dataset on purpose.
+          The audit log is never purged.</p>
+        <div class="table-wrap"><table class="data" id="ops-retention-table">
+          <thead><tr><th>Table</th><th>Would delete</th><th>What it is</th></tr></thead>
+          <tbody>${(retentionOut.plan || []).map(r => `
+            <tr><td class="mono small">${esc(r.table)}</td><td>${r.count}</td><td class="small muted">${esc(r.why)}</td></tr>`).join('')}</tbody>
+        </table></div>
+        <div class="spread" style="margin-top:10px;gap:8px">
+          <button class="btn btn-sm" id="ops-retention-dry">Dry run</button>
+          <button class="btn btn-sm" id="ops-retention-purge">Delete these records</button>
+        </div>
+      </div>
+
+      <div class="card" id="ops-erasure" style="margin-bottom:14px">
+        <div class="card-title"><h2 style="margin:0">Erase one person</h2>
+          <span class="small muted">right to be forgotten</span></div>
+        <p class="small muted">Removes their name, address, password, second factor, drafts and live invitations, and blocks the account.
+          The audit log and the Decision Ledger keep their entries, attributed to “Erased person #id” — a company must still be able to show who approved what.</p>
+        <div class="form-row">
+          <div class="field"><label for="erase-id">Person id</label>
+            <input id="erase-id" type="number" min="1" placeholder="from the Users table"></div>
+          <div class="field"><label for="erase-email">Type their exact email to confirm</label>
+            <input id="erase-email" type="email" placeholder="name@company.com" autocomplete="off"></div>
+          <div class="field" style="align-self:flex-end"><button class="btn btn-sm" id="ops-erase">Erase</button></div>
+        </div>
+        <div id="ops-erase-msg"></div>
+      </div>
+
+      <div class="card" id="ops-audit">
+        <div class="card-title"><h2 style="margin:0">Audit trail for a SIEM</h2></div>
+        <p class="small muted">One JSON object per line, with the hash chain included, so a collector can verify it after ingest.</p>
+        <a class="btn btn-sm" href="/api/admin/audit/export" download>Download NDJSON</a>
+        <span class="small muted" style="margin-left:8px">Filter with <span class="mono">?from=2026-01-01&amp;to=2026-12-31</span></span>
+      </div>`;
+
+    // --- job buttons ---
+    $$('#ops-jobs-table [data-job]').forEach(btn => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          const r = await api(`/api/admin/ops/jobs/${btn.dataset.job}/run`, { method: 'POST', body: {} });
+          toast(r.skipped ? r.message : `Job ${r.job}: ${r.status}${r.error ? ' — ' + r.error : ''}`, r.ok ? 'good' : 'error', 6000);
+          viewAdminOps();
+        } catch (e) {
+          toast(e.message, 'error');
+          btn.disabled = false;
+        }
+      };
+    });
+
+    // --- backup ---
+    const backupBtn = $('#ops-backup-now');
+    if (backupBtn) backupBtn.onclick = async () => {
+      const pw = await askPassword({
+        title: 'Create an encrypted backup',
+        explain: 'This copies the whole database to an encrypted file. Confirm your password.',
+        confirmLabel: 'Create backup',
+      });
+      if (!pw) return;
+      try {
+        const r = await api('/api/admin/ops/backups', { method: 'POST', body: stepUpBody(pw) });
+        toast(r.message || 'Backup created.', 'good', 6000);
+        viewAdminOps();
+      } catch (e) { toast(e.message, 'error', 7000); }
+    };
+    $$('#ops-backups-table [data-verify]').forEach(btn => {
+      btn.onclick = async () => {
+        btn.disabled = true;
+        try {
+          const r = await api(`/api/admin/ops/backups/${btn.dataset.verify}/verify`, { method: 'POST', body: {} });
+          toast(`Verified: ${r.tables} tables, ${r.users} people, ${r.ledger} ledger entries, hash matches.`, 'good', 8000);
+          viewAdminOps();
+        } catch (e) {
+          toast(e.message || 'Verification failed - do not rely on that file.', 'error', 9000);
+          btn.disabled = false;
+        }
+      };
+    });
+
+    // --- retention ---
+    const dry = $('#ops-retention-dry');
+    if (dry) dry.onclick = async () => {
+      try {
+        const r = await api('/api/admin/ops/retention/purge', { method: 'POST', body: { dryRun: true } });
+        toast(`Dry run: ${r.deleted || 0} row(s) would be deleted. Nothing was changed.`, 'good', 6000);
+        viewAdminOps();
+      } catch (e) { toast(e.message, 'error'); }
+    };
+    const purgeBtn = $('#ops-retention-purge');
+    if (purgeBtn) purgeBtn.onclick = async () => {
+      const pw = await askPassword({
+        title: 'Delete operational records',
+        explain: 'Sessions, used tokens, delivered mail and stale drafts past the window. Business data and the audit log are not touched. Confirm your password.',
+        confirmLabel: 'Delete',
+      });
+      if (!pw) return;
+      try {
+        const r = await api('/api/admin/ops/retention/purge', { method: 'POST', body: stepUpBody(pw) });
+        toast(`Deleted ${r.deleted} row(s).`, 'good', 6000);
+        viewAdminOps();
+      } catch (e) { toast(e.message, 'error', 7000); }
+    };
+
+    // --- erasure ---
+    const erase = $('#ops-erase');
+    if (erase) erase.onclick = async () => {
+      const id = Number($('#erase-id').value);
+      const email = $('#erase-email').value.trim();
+      if (!id || !email) { $('#ops-erase-msg').innerHTML = '<div class="alert alert-error">Enter the person id and their email.</div>'; return; }
+      const pw = await askPassword({
+        title: `Erase person #${id}`,
+        explain: 'This cannot be undone. Their identity is removed and the account is blocked. Confirm your password.',
+        confirmLabel: 'Erase',
+      });
+      if (!pw) return;
+      try {
+        const r = await api('/api/admin/ops/erasure', { method: 'POST', body: stepUpBody(pw, { userId: id, confirmEmail: email }) });
+        $('#ops-erase-msg').innerHTML = `<div class="alert alert-good" role="status">${esc(r.message)}</div>`;
+        toast('Person erased.', 'good');
+      } catch (e) {
+        $('#ops-erase-msg').innerHTML = `<div class="alert alert-error" role="alert">${esc(e.message)}</div>`;
+      }
+    };
+  } catch (e) {
+    v.innerHTML = `<h1>Operations</h1><div class="alert alert-error">${esc(e.message)}</div>`;
+  }
+}
+
 async function viewAdminUsers() {
   if (state.user.role !== 'admin') { location.hash = '#/home'; return; }
   const seq = ++viewSeq;
@@ -4494,7 +4806,10 @@ async function viewAdminUsers() {
     v.innerHTML = `
       <div class="spread">
         <div><h1>Users &amp; roles</h1><p class="page-sub">Role-based access down to business unit - enforced on the server. Every change is written to the audit log.</p></div>
-        <button class="btn btn-primary" id="add-user">+ Add user</button>
+        <div style="display:flex;gap:8px">
+          <a class="btn btn-sm" href="#/admin/ops">Operations</a>
+          <button class="btn btn-primary" id="add-user">+ Add user</button>
+        </div>
       </div>
       <div class="card">
         <div class="table-wrap"><table class="data">
@@ -4515,13 +4830,13 @@ async function viewAdminUsers() {
 
       <div class="card" style="margin-top:14px">
         <div class="spread" style="margin-bottom:6px">
-          <h2 style="margin:0">Invite someone — no email is sent</h2>
+          <h2 style="margin:0">Invite someone</h2>
           <span class="badge badge-info">links expire in 7 days · work once</span>
         </div>
-        <p class="small muted">This deployment has no mail server, so nothing is sent automatically:
-          create a one-time invite link, copy it, and deliver it yourself (WhatsApp, Slack, email).
-          On first open the person sets their own name and password. The link stops working after
-          7 days or as soon as it is used — whichever comes first.</p>
+        <p class="small muted">Create a one-time invite link, copy it, and deliver it yourself through a channel you trust.
+          On first open the person sets their own name and password. The link stops working after 7 days or as
+          soon as it is used — whichever comes first. The link is shown once and stored only as a hash; it is
+          deliberately not emailed, because the person who can read this screen should be the one who hands it over.</p>
         <div class="form-row">
           <div class="field"><label for="inv-email">Email</label>
             <input id="inv-email" type="email" placeholder="name@company.com" autocomplete="off"></div>
@@ -4685,11 +5000,36 @@ function userModal(data, u) {
     <div class="field"><label for="u-pw">${isNew ? 'Password (leave blank to generate a one-time password)' : 'Reset password (leave blank to keep current)'}</label>
       <input id="u-pw" type="text" autocomplete="new-password" placeholder="${isNew ? 'auto-generated' : 'unchanged'}">
       <div class="field-hint">10+ characters, upper &amp; lower, number, symbol. Resetting signs the user out everywhere.</div></div>
+    ${isNew ? '' : `<div style="margin:2px 0 10px">
+      <button class="btn btn-sm" id="u-temp">Generate a temporary password instead</button>
+      <span class="small muted" style="margin-left:8px">Random, shown once, must be changed at next sign-in, signs them out everywhere.</span>
+    </div>`}
     <div id="u-msg"></div>
     <div class="modal-actions">
       <button class="btn" id="u-cancel">Cancel</button>
       <button class="btn btn-primary" id="u-save">${isNew ? 'Create user' : 'Save changes'}</button>
     </div>`);
+  const tempBtn = $('#u-temp', m);
+  if (tempBtn) tempBtn.onclick = async () => {
+    const pw = await askPassword({
+      title: `Issue a temporary password for ${u.name}`,
+      explain: 'Their current password stops working and every device is signed out. Confirm your own password to continue.',
+      confirmLabel: 'Issue',
+    });
+    if (!pw) return;
+    try {
+      const r = await api(`/api/admin/users/${u.id}/temp-password`, { method: 'POST', body: { confirmPassword: pw } });
+      closeModal();
+      openModal(`<h2 id="modal-title">Temporary password for ${esc(u.name)}</h2>
+        <div class="alert alert-warn">Shown once. Give it to them in person or over a channel you trust — not by email.</div>
+        <p class="mono" style="font-size:18px;background:var(--surface-2);padding:12px;border-radius:8px;user-select:all" id="temp-pw">${esc(r.temporaryPassword)}</p>
+        <p class="small muted">${esc(r.message)}</p>
+        <div class="modal-actions"><button class="btn btn-primary" onclick="document.getElementById('modal-backdrop').hidden=true">Done</button></div>`);
+      viewAdminUsers();
+    } catch (e) {
+      $('#u-msg', m).innerHTML = `<div class="field-error">${esc(e.message)}</div>`;
+    }
+  };
   $('#u-role', m).onchange = () => {
     $('#u-unit-field', m).hidden = $('#u-role', m).value !== 'department';
   };
@@ -4977,8 +5317,8 @@ async function viewAdminSecurity() {
             <tbody>${fx.rates.map(r => `
               <tr>
                 <td><strong>${esc(r.currency)}</strong></td>
-                <td><input data-ccy="${esc(r.currency)}" data-kind="rate" type="number" step="0.01" value="${r.rate_to_base}" style="width:130px;min-height:34px"></td>
-                <td><input data-ccy="${esc(r.currency)}" data-kind="asOf" type="date" value="${esc(r.as_of)}" style="width:150px;min-height:34px"></td>
+                <td><input data-ccy="${esc(r.currency)}" data-kind="rate" type="number" step="0.01" value="${r.rate_to_base}" aria-label="Rate to ${esc(fx.base)} for ${esc(r.currency)}" style="width:130px;min-height:34px"></td>
+                <td><input data-ccy="${esc(r.currency)}" data-kind="asOf" type="date" value="${esc(r.as_of)}" aria-label="Rate date for ${esc(r.currency)}" style="width:150px;min-height:34px"></td>
                 <td><button class="btn btn-sm" data-fx="${esc(r.currency)}">Update</button></td>
               </tr>`).join('')}</tbody>
           </table></div>

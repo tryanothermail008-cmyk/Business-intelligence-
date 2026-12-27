@@ -1,0 +1,21 @@
+# Decision Layer behind Caddy (Apache-2.0): automatic TLS, HTTP/2, HSTS.
+# Replace the host; Caddy obtains and renews the certificate itself.
+decisions.example.com {
+	encode zstd gzip
+	reverse_proxy 127.0.0.1:4100 {
+		health_uri /api/ready
+		health_interval 30s
+	}
+
+	header {
+		Strict-Transport-Security "max-age=31536000; includeSubDomains"
+		X-Content-Type-Options "nosniff"
+		Referrer-Policy "strict-origin-when-cross-origin"
+		-Server
+	}
+
+	log {
+		output file /var/log/caddy/decision-layer.log
+		format json
+	}
+}

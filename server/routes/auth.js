@@ -7,6 +7,7 @@ const {
   login, verifyMfa, createSession, setSessionCookie, revokeSession, revokeAllSessions,
   clientIp, checkPasswordPolicy, startMfaEnrol, confirmMfa, disableMfa,
   changePassword, requestPasswordReset, resetPassword, publicUser,
+  listSessions, revokeUserSession, generateRecoveryCodes, recoveryCodesRemaining,
   SESSION_COOKIE, IDLE_TIMEOUT_S,
 } = require('../auth');
 const { audit } = require('../audit');
@@ -94,7 +95,7 @@ router.get('/me', (req, res) => {
     } : null,
     sessions: sessions.map(s => ({
       id: s.id, createdAt: s.created_at, lastSeen: s.last_seen, ip: s.ip,
-      current: s.last_seen === req.session?.expiresAt ? false : undefined,
+      current: !!(req.session && s.id === req.session.id),
       agent: (s.user_agent || '').slice(0, 120),
     })),
   });
@@ -108,9 +109,15 @@ router.post('/password/change', requireAuth, (req, res) => {
   res.json({ ok: true, message: 'Password updated. Other sessions were signed out.' });
 });
 
-router.post('/password/forgot', authLimiter, (req, res) => {
-  const r = requestPasswordReset(req, (req.body || {}).email);
-  res.json(r);
+router.post('/password/forgot', authLimiter, async (req, res) => {
+  try {
+    const r = await requestPasswordReset(req, (req.body || {}).email);
+    res.json(r);
+  } catch (e) {
+    // Never reveal internal detail on an unauthenticated endpoint.
+    console.error('[auth] password reset request failed:', e.message);
+    res.status(500).json({ error: 'Could not process that right now. Try again shortly.' });
+  }
 });
 
 router.post('/password/reset', authLimiter, (req, res) => {
@@ -172,6 +179,44 @@ router.post('/sessions/revoke-others', requireAuth, (req, res) => {
     entityType: 'user', entityId: req.user.id, ip: null, detail: {},
   });
   res.json({ ok: true, message: 'All other sessions were signed out.' });
+});
+
+/* ---------------- session inventory (your own devices) ---------------- */
+
+router.get('/sessions', requireAuth, (req, res) => {
+  res.json({
+    sessions: listSessions(req.user.id).map(s => ({ ...s, current: s.id === req.session.id })),
+    note: 'Signing out a device takes effect immediately: the session token stops working on the next request.',
+  });
+});
+
+router.post('/sessions/:id/revoke', requireAuth, (req, res) => {
+  const id = Number(req.params.id);
+  if (!Number.isFinite(id)) return res.status(400).json({ error: 'Bad session id.' });
+  const r = revokeUserSession(req.user.id, id);
+  if (!r.revoked) return res.status(404).json({ error: 'That session is not yours, or it is already gone.' });
+  audit({
+    companyId: req.user.companyId, userId: req.user.id, action: 'security.sessions.revoked_one',
+    entityType: 'session', entityId: id, ip: null, detail: {},
+  });
+  res.json({ ok: true, message: id === req.session.id ? 'You signed this device out.' : 'That device was signed out.' });
+});
+
+/* ---------------- MFA recovery codes ---------------- */
+
+router.post('/mfa/recovery-codes', requireAuth, (req, res) => {
+  if (!req.user.mfaEnabled) {
+    return res.status(400).json({ error: 'Turn two-factor authentication on first; recovery codes only make sense with it.' });
+  }
+  const r = generateRecoveryCodes(req.user);
+  res.json({ ok: true, ...r, remaining: recoveryCodesRemaining(req.user.id) });
+});
+
+router.get('/mfa/recovery-codes', requireAuth, (req, res) => {
+  res.json({
+    remaining: recoveryCodesRemaining(req.user.id),
+    note: 'Codes are stored hashed: nobody, including an Admin, can read them back. Issue a new set if you run out.',
+  });
 });
 
 /* ---------------- sign-up: create the company, its first Admin, one safe step ---------------- */

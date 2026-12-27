@@ -118,14 +118,26 @@ promoted explicitly from a READY deployment.
 | `node scripts/step8-tests.js` — Master Build Prompt Step 8 proof (Ask: server figures, citations, role scope, no guessing) | **53 / 53** |
 | `node scripts/step9-tests.js` — Master Build Prompt Step 9 proof (connectors that really deliver rows, runs and failure reasons, redirect/SSRF and push-limit guards, language on the account, honest regional hosting) | **120 / 120** |
 | `node scripts/persistence-tests.js` — nothing is lost after a refresh, a sign-out, a mapping session or a server restart | **50 / 50** |
-| `npm run audit` — per-feature MVP probe across steps 1–9 | **49 built · 0 missing · 0 errors** |
+| `npm run audit` — per-feature MVP probe across steps 1–9 + operations | **54 built · 0 missing · 0 errors** |
+| `npm run test:prod` — configuration guard, reset-by-email, mail states, jobs, retention, erasure, encrypted backups, MFA policy, metrics | **108 / 108** |
+| `npm run test:a11y` — axe-core over 9 screens | **16 / 16, 0 serious** |
+| `npm run load-test` — 20 concurrent sessions | **331 req/s, p95 114 ms, 0 errors** |
 | `node scripts/restore-test.js` — backup restore + chain verification | **PASSED** |
 | `npm run build` — syntax gate on server + client | **clean** |
 
-> **Production readiness:** not ready for real customer data yet. The application
-> logic is well covered (1 137 automated checks); storage, background jobs,
-> email, backups and monitoring are not. The full, honest checklist — including
-> what this app must not claim — is in **[docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md)**.
+> **Where this stands:** the application hardening work is done and proved —
+> configuration that refuses an unsafe production boot, real email with a
+> password reset that never returns the token, scheduled jobs that cannot
+> silently disappear, retention that executes, erasure that keeps the audit
+> trail, encrypted verifiable backups, enforced MFA, step-up authentication,
+> metrics/health/error reporting, an accessibility audit and a load test
+> (**1 300+ automated checks**). Two things still stand between this and a
+> signed contract, and neither can be done in this repository alone: **storage
+> (Postgres, for more than one node)** and **SSO/SCIM** (an identity provider to
+> test against). Both are scoped in
+> **[docs/ENTERPRISE.md](docs/ENTERPRISE.md)**; the deployment shapes are in
+> **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**; the programme tracker is
+> **[TODO.md](TODO.md)**.
 
 All figures shown anywhere in the app are computed by server code from stored
 rows. Nothing is invented; where data is insufficient the UI shows an honest

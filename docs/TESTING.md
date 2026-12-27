@@ -405,6 +405,30 @@ Not automated (see [ROADMAP.md](ROADMAP.md) for automation ideas):
 
 ---
 
+## 6b. Running the whole battery (order matters)
+
+Several suites assume a **fresh seed**, because they assert on counts and on
+"untouched sample data". Running them one after another against the same
+database produces false failures (for example `scenario-tests` E3/E12 after the
+demo cases have been edited by another suite). The reproducible order:
+
+```bash
+npm run build
+rm -f data/decisionlayer.db* && npm run seed          # fresh world
+node --experimental-sqlite server/index.js &          # :4100
+npm run test:step1 … test:step9                       # 72 81 96 100 63 59 78 53 120
+node scripts/ui-smoke.js                              # 185
+# restart the server before each of these (the login limiter counts 60/15min)
+node scripts/scenario-tests.js                        # 100
+node --experimental-sqlite scripts/verify-security.js # 80
+npm run restore-test                                  # PASSED
+npm run audit                                         # 54 built / 0 missing
+npm run test:persistence                              # 50 (own port 4321)
+npm run test:prod                                     # 108 (own ports 4331/4332/4399)
+npm run test:a11y                                     # 16
+npm run load-test                                     # numbers
+```
+
 ## 7. Interpreting failures
 
 | Symptom | Likely cause |
@@ -499,3 +523,80 @@ and starts it again.
 "other device" case is simulated by an empty `localStorage`), and nothing here
 can make ephemeral serverless storage durable — group E proves you can always
 take a copy out, which is a different (and honest) claim.
+
+---
+
+## 2m. `npm run test:prod` — production readiness (TODO.md Phases 0–6)
+
+**What:** the claims in [`docs/PRODUCTION-READINESS.md`](PRODUCTION-READINESS.md)
+and `TODO.md`, turned into executed checks. The suite starts **its own server**
+on port 4331 with its own data directory, plus a local HTTP mail gateway and
+error sink on port 4399, so every result comes from code doing real work — no
+mocks of the parts that matter.
+
+**8 groups / 108 checks:**
+
+| # | Group | Proves |
+|---|---|---|
+| C | Configuration fails closed | a full production environment validates clean; a placeholder key, `/tmp` data dir, `COOKIE_SECURE` off, the published demo password, `MAIL_TRANSPORT=outbox` and a short `CRON_SECRET` are each **refused**; the same env is only warnings in development; and a real `NODE_ENV=production` boot **exits non-zero** naming each item |
+| O | Observability | `/api/health` answers unauthenticated; `X-Request-Id` is issued and echoed; `/api/ready` names its checks and separates "can serve" from "would run a company on this"; `/api/metrics` is 401 anonymously and Prometheus text with the token (counters + histogram); a malformed request gets a 500 with a request id, reaches the error webhook, and the webhook body carries ids rather than personal data; the access log is one JSON object per line |
+| R | Password reset (the P0 fix) | the response contains **no token** and no fake email; the link is delivered through the transport; the outbox row is `sent`/`http` with a **redacted** body; the link works once, then 400; the old password fails and the new one works; re-issuing invalidates the previous link; an unknown address gets the identical reply **and no mail** |
+| M | Mail accounting | redaction removes tokens; a gateway that refuses a recipient leaves status `failed` with the reason and **no** `sent_at`; the retry job counts the attempt |
+| J | Jobs | 401 without a credential, 401 with a wrong bearer, 200 with `CRON_SECRET`; catalogue of 5+ jobs with descriptions; analyst 403; unknown job 404; runs recorded with trigger/status/duration/finished_at; **a second claim on a running job does not duplicate it** |
+| P | Retention & erasure | plan lists 8+ operational tables and says business data is not touched by the timer; purge without the password → `step_up_required`; dry run deletes 0; a confirmed purge deletes aged rows, they are gone, the purge is audited and **cases survive**; erasure needs the exact address, then anonymises the identity, blocks sign-in and keeps the audit record |
+| B | Backups | refused without the password; created encrypted with the `DLBAK1` magic and no SQLite header; manifest written; verification decrypts, matches SHA-256 and reads real rows; a wrong key and a tampered byte both fail; a verified backup **restores** into a database with the same people; the documented `restore-backup.js --verify` works, and refuses a damaged file |
+| S | Identity hardening | database download needs the password header; temporary password issued by an Admin signs in but blocks everything until changed; a changed password cannot be set straight back; audit exports as NDJSON with hashes; a second server started with `MFA_REQUIRED_ROLES=admin` **blocks the product** until TOTP is enrolled, while still allowing enrolment; TOTP enrol/verify; 10 recovery codes, one works once; session list marks the current device and revokes another |
+
+**Not covered:** anything requiring a real mail provider (the gateway is local),
+SSO (no IdP), Postgres (no server), and a real browser.
+
+---
+
+## 2n. `npm run test:a11y` — accessibility (axe-core in jsdom)
+
+Nine screens (sign-in, home, cases, findings, data, profile, Admin → users,
+Admin → Operations, Admin → security, settings) are rendered with the real
+frontend against the real API and audited with **axe-core 4** (MPL-2.0).
+
+**16 checks:** no **serious or critical** violations on any screen, plus explicit
+structure checks (language declared, exactly one `<h1>`, images have `alt`,
+buttons keyboard-reachable, skip link present). Minor/moderate findings are
+printed but do not fail the run.
+
+This audit found and fixed a real defect: the FX-rate inputs on Admin → Security
+were unlabelled (axe `label`, critical).
+
+**Not covered:** `color-contrast` and anything needing layout or paint is
+disabled in jsdom and must be checked in a browser (Playwright cannot be
+installed in this environment), so contrast is **unverified**.
+
+## 2o. `npm run load-test` — throughput and latency
+
+20 concurrent signed-in sessions, 8 seconds, mixed read endpoints.
+
+**Measured on this machine (single Node process, one SQLite file):**
+
+```
+requests   2669 in 8.1s  (331 req/s)
+latency    p50 53.4 ms · p95 114.5 ms · p99 159.4 ms · max 507.4 ms
+errors     0.00%
+PASS: p95 < 2000 ms and error rate < 2%
+```
+
+Indicative, not a capacity plan: it says the product is not accidentally slow on
+one node, and says nothing about a multi-instance deployment.
+
+## 2p. `node scripts/restore-backup.js --verify <file>` — the restore drill
+
+Decrypts an encrypted backup, compares the SHA-256 against its manifest, opens
+the copy as SQLite and counts companies/users/cases/ledger/audit rows. A damaged
+file exits 1 with `RESTORE REFUSED`. Proved inside `test:prod` (group B) and by
+hand:
+
+```
+key:        app-key/hkdf/backup-v1
+decrypted:  ok (AES-256-GCM authentication tag verified)
+sha256:     matches the manifest (975b6e2a8e29f1f4…)
+contents:   39 tables · 2 companies · 13 users · 3 cases · 38 ledger rows · 201 audit rows
+VERIFIED — the file is intact, decryptable and complete. Nothing was overwritten.
+```

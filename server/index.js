@@ -11,13 +11,19 @@ const cookieParser = require('cookie-parser');
 
 const { getDb } = require('./db');
 const { loadSession } = require('./auth');
+const { buildConfig, assertStartup, publicView } = require('./config');
+const obs = require('./observability');
 
 const app = express();
 const PORT = parseInt(process.env.PORT || '4100', 10);
+const CFG = buildConfig();
 
 // Behind the preview proxy: trust first hop so req.secure + cookies work on HTTPS
-app.set('trust proxy', 1);
+app.set('trust proxy', CFG.session.trustProxy);
 app.disable('x-powered-by');
+
+app.use(obs.requestId);
+app.use(obs.accessLog);
 
 app.use(helmet({
   contentSecurityPolicy: {
@@ -59,13 +65,80 @@ app.use((req, res, next) => {
   next();
 });
 
-// Public health probe for uptime checks: no auth, no secrets, no data.
+/* ---------------- operational endpoints ----------------
+ * /api/health is a liveness probe: is this process answering? No auth, no
+ * data, no secrets, cheap enough for a 30-second uptime check.
+ * /api/ready is a readiness probe: can this instance actually serve a
+ * customer? It looks at the database, the schema and the configuration, and
+ * answers 503 when the answer is no - which is what a load balancer should see.
+ */
 app.get('/api/health', (req, res) => {
-  let seeded = false;
+  res.json({ ok: true, app: 'decision-layer', phase: 6, node: process.version, uptimeSeconds: Math.round(process.uptime()) });
+});
+
+app.get('/api/ready', (req, res) => {
+  const checks = [];
+  let dbOk = false;
+  let tables = 0;
   try {
-    seeded = !!getDb().prepare('SELECT id FROM companies WHERE slug = ?').get('aurora-demo');
-  } catch (e) { /* db not ready */ }
-  res.json({ ok: true, app: 'decision-layer', phase: 6, seeded, node: process.version });
+    const db = getDb();
+    tables = db.prepare("SELECT COUNT(*) AS n FROM sqlite_master WHERE type='table'").get().n;
+    db.prepare('SELECT COUNT(*) AS n FROM companies').get();
+    dbOk = tables >= 30;
+  } catch (e) {
+    checks.push({ check: 'database', ok: false, error: e.message });
+  }
+  if (dbOk) checks.push({ check: 'database answers and the schema is applied', ok: true, tables });
+  const view = publicView(CFG);
+  checks.push({ check: 'configuration', ok: view.errors.length === 0, errors: view.errors.map(e => e.code) });
+  checks.push({ check: 'storage is durable or explicitly accepted', ok: view.storage.durable });
+  checks.push({ check: 'mail transport delivers', ok: view.mail.delivers, transport: view.mail.transport });
+  // Two different questions, deliberately separated:
+  //   ok       - can this instance serve traffic? (the load balancer's question)
+  //   prodReady- would we run a company on this configuration? (ours)
+  // A demo on /tmp answers yes to the first and no to the second, which is
+  // exactly what the Admin screen shows.
+  const prodReady = dbOk && view.errors.length === 0;
+  res.status(dbOk ? 200 : 503).json({
+    ok: dbOk,
+    prodReady,
+    app: 'decision-layer',
+    env: CFG.env,
+    checks,
+    configErrors: view.errors,
+    warnings: view.warnings.map(w => w.code),
+    degraded: !view.storage.durable || !view.mail.delivers,
+    at: new Date().toISOString(),
+  });
+});
+
+// Prometheus text exposition. Bearer METRICS_TOKEN for scrapers; otherwise an
+// Admin session. Never public: the numbers describe the whole installation.
+app.get('/api/metrics', (req, res) => {
+  const crypto = require('crypto');
+  const header = String(req.headers.authorization || '');
+  const bearer = header.startsWith('Bearer ') ? header.slice(7).trim() : '';
+  const expected = CFG.observability.metricsToken;
+  let allowed = false;
+  if (bearer && expected) {
+    const a = Buffer.from(bearer), b = Buffer.from(expected);
+    allowed = a.length === b.length && crypto.timingSafeEqual(a, b);
+  }
+  if (!allowed && req.user && req.user.role === 'admin') allowed = true;
+  if (!allowed) {
+    return res.status(401).json({ error: 'Metrics need "Authorization: Bearer <METRICS_TOKEN>" or an Admin session.' });
+  }
+  const extra = {};
+  try {
+    const db = getDb();
+    extra.decision_layer_sessions_active = db.prepare('SELECT COUNT(*) AS n FROM sessions WHERE revoked = 0 AND expires_at > ?').get(new Date().toISOString()).n;
+    extra.decision_layer_outbox_failed = db.prepare("SELECT COUNT(*) AS n FROM email_outbox WHERE status = 'failed'").get().n;
+    extra.decision_layer_jobs_failed_24h = db.prepare("SELECT COUNT(*) AS n FROM job_runs WHERE status = 'failed' AND started_at >= ?").get(new Date(Date.now() - 864e5).toISOString()).n;
+    extra.decision_layer_storage_durable = publicView(CFG).storage.durable ? 1 : 0;
+    extra.decision_layer_mail_delivers = publicView(CFG).mail.delivers ? 1 : 0;
+  } catch (e) { /* metrics must not be the thing that breaks */ }
+  res.setHeader('Content-Type', 'text/plain; version=0.0.4; charset=utf-8');
+  res.send(obs.renderPrometheus(extra));
 });
 
 app.use('/api/auth', require('./routes/auth'));
@@ -94,6 +167,8 @@ app.use('/api/screening', require('./routes/screening'));
   const draftsRoute = require('./routes/drafts');
   app.use('/api/drafts', draftsRoute.router);
 }
+// Scheduled jobs: invoked by a platform cron with CRON_SECRET, or by an Admin.
+app.use('/api/jobs', require('./routes/jobs'));
 app.use('/api/cases', require('./routes/cases'));
 app.use('/api', require('./routes/public')); // no-auth sample preview (before authed /api routes)
 app.use('/api', require('./routes/misc'));
@@ -111,18 +186,23 @@ app.use((req, res) => {
 });
 
 // eslint-disable-next-line no-unused-vars
-app.use((err, req, res, next) => {
-  console.error('[error]', err.message);
-  if (res.headersSent) return;
-  res.status(500).json({ error: 'Something went wrong on our side. Your data was not changed.' });
-});
+app.use(obs.errorHandler);
 
 function start() {
+  // Refuse to boot into an unsafe production configuration. In development the
+  // same findings are printed as warnings so `npm start` still just works.
+  const verdict = assertStartup(CFG);
+  for (const w of verdict.warnings) obs.logLine('warn', 'config', { code: w.code, detail: w.message });
   getDb(); // run migrations
   const { startScheduler } = require('./scheduler');
-  startScheduler(); // Phase 4: due scheduled digests (runs while this process lives)
+  // The in-process timer is a convenience for long-lived hosts; the durable
+  // path is /api/jobs/* driven by cron. Both call the same idempotent code.
+  if (CFG.jobs.enabled) startScheduler();
   const server = app.listen(PORT, '0.0.0.0', () => {
-    console.log(`Decision Layer (Phase 6) listening on http://0.0.0.0:${PORT}`);
+    obs.logLine('info', 'listening', {
+      port: PORT, env: CFG.env, storageDurable: !CFG.storage.ephemeral,
+      mail: CFG.mail.transport, jobs: CFG.jobs.enabled, cronSecretSet: CFG.jobs.cronSecret.length >= 32,
+    });
   });
   server.keepAliveTimeout = 61000;
   server.headersTimeout = 65000;

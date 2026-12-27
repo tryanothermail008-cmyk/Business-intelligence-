@@ -605,11 +605,23 @@ async function main() {
     `got ${$$('.attention-list a[href^="#/cases/"]', window.document).length}`);
   check('+ New case offered to admin', text('#view').includes('+ New case'));
 
+  console.log('12b. Admin -> Operations (readiness, jobs, backups, retention)');
+  window.location.hash = '#/admin/ops';
+  await waitFor(() => $('#ops-readiness'), 12000, 'operations screen');
+  check('operations screen shows the readiness table', !!$('#ops-readiness'));
+  check('...the job table with a Run now button', $$('#ops-jobs-table [data-job]', window.document).length >= 5);
+  check('...the backup panel with a create button', !!$('#ops-backup-now'));
+  check('...the retention plan', $$('#ops-retention-table tbody tr', window.document).length >= 8);
+  check('...and the erasure form', !!$('#ops-erase'));
+  check('the screen never shows a secret value',
+    !/APP_ENCRYPTION_KEY=|CRON_SECRET=[a-f0-9]{8}|Bearer\s+[A-Za-z0-9]{20}/.test(text('#view')));
+
   console.log('12c. Admin invite flow (UI: token shown once, then revocable)');
   window.location.hash = '#/admin/users';
   await waitFor(() => $('#inv-create'), 9000, 'invite form');
-  check('invite form present with the honest no-email note',
-    text('#view').includes('no email is sent') && text('#view').includes('7 days'));
+  check('invite form present with the honest hand-over note',
+    text('#view').includes('deliver it yourself') && text('#view').includes('7 days')
+      && text('#view').includes('stored only as a hash'));
   $('#inv-email').value = `smoke-invite-${Date.now()}@aurora-demo.com`;
   $('#inv-role').value = 'analyst';
   $('#inv-create').dispatchEvent(new window.MouseEvent('click', { bubbles: true }));

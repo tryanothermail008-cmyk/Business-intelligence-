@@ -15,6 +15,17 @@ const ROLE_LABELS = {
   department: 'Department user',
 };
 
+// MFA policy is read once per process: MFA_REQUIRED_ROLES=admin,executive
+let MFA_POLICY = null;
+function mfaRequiredRoles() {
+  if (!MFA_POLICY) {
+    try { MFA_POLICY = require('./config').buildConfig().security.mfaRequiredRoles || []; }
+    catch (e) { MFA_POLICY = []; }
+  }
+  return MFA_POLICY;
+}
+function resetMfaPolicy() { MFA_POLICY = null; }
+
 function requireAuth(req, res, next) {
   if (!req.user) {
     const end = res.locals && res.locals.sessionEnd;
@@ -25,6 +36,15 @@ function requireAuth(req, res, next) {
   const inAuth = String(req.baseUrl || '').startsWith('/api/auth');
   if (req.user.mustChangePassword && !inAuth) {
     return res.status(403).json({ error: 'password_change_required', message: 'Set a new password to continue.' });
+  }
+  // Enforced second factor: a role listed in MFA_REQUIRED_ROLES cannot use the
+  // product until it has enrolled. Enrolment itself lives under /api/auth, so
+  // the wall does not lock the person out of the screen that fixes it.
+  if (!inAuth && mfaRequiredRoles().includes(req.user.role) && !req.user.mfaEnabled) {
+    return res.status(403).json({
+      error: 'mfa_enrollment_required',
+      message: 'Your role requires two-factor authentication. Turn it on to continue.',
+    });
   }
   next();
 }
@@ -284,7 +304,7 @@ function saveCaseAccess(companyId, override) {
   `).run(companyId, JSON.stringify(override));
 }
 
-module.exports = {
+module.exports = { mfaRequiredRoles, resetMfaPolicy,
   CASE_TABS, CASE_ACCESS_DEFAULT, LEVEL_OPS, caseAccessLevel, saveCaseAccess,
   ROLES, ROLE_LABELS, requireAuth, requireRole, unitScope, canSeeDataset,
   maskRow, maskRows, seesUnmasked, isSensitiveField,

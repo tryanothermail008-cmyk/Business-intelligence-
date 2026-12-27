@@ -3,20 +3,20 @@
  * Phase 4: scheduled digests.
  *
  * buildDigest() computes a stakeholder summary from real state (findings,
- * actions, alerts, ledger). runSchedule() writes the digest to email_outbox.
+ * actions, alerts, ledger). runSchedule() hands the digest to the mail
+ * transport (server/mailer.js): delivered when a transport is configured,
+ * stored as 'logged' when it is not. Nothing is ever called "sent" unless a
+ * transport accepted it.
  *
- * Honest delivery model: no SMTP is configured in this deployment, so every
- * message is stored with status 'logged' (like the password-reset demo mode)
- * and shown in the outbox UI - we never claim an email was "sent".
- *
- * startScheduler() ticks once a minute while the server process runs (local /
- * long-lived). On serverless hosts the timer only lives while an instance is
- * warm, so the UI also offers "Run now" for deterministic delivery.
+ * startScheduler() is a convenience for long-lived hosts. The durable path is
+ * the `scheduler` job in server/jobs.js, called by cron - the timer only lives
+ * while a process lives, which on a serverless host is not long.
  */
 const { getDb, nowIso } = require('./db');
 const { getFindingsSummary } = require('./detect');
 const { evaluateAll } = require('./alerts');
 const { fmtMoney, round2 } = require('./metrics');
+const mailer = require('./mailer');
 
 const BASE = process.env.BASE_CURRENCY || 'NGN';
 let timer = null;
@@ -80,27 +80,54 @@ function buildDigest(companyId) {
   return lines.join('\n');
 }
 
-/** Write the digest to the outbox and stamp schedule timing. */
-function runSchedule(schedule, { manual = false } = {}) {
+/**
+ * Send the digest to every recipient and stamp the schedule timing.
+ * One message per address, so one bad address cannot hide the others.
+ */
+async function runSchedule(schedule, { manual = false } = {}) {
   const db = getDb();
   const subject = `Decision Layer digest: ${schedule.name} (${schedule.cadence})`;
   const body = buildDigest(schedule.company_id);
   const ts = nowIso();
-  const status = 'logged'; // no SMTP configured - stored for review, never claimed sent
-  const info = db.prepare(`
-    INSERT INTO email_outbox (company_id, schedule_id, recipients, subject, body, status, created_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?)
-  `).run(schedule.company_id, schedule.id, schedule.recipients, subject, body, status, ts);
+  const addresses = String(schedule.recipients || '').split(',').map(a => a.trim()).filter(Boolean);
+
+  const sends = [];
+  for (const to of addresses) {
+    // eslint-disable-next-line no-await-in-loop
+    const sent = await mailer.sendMail({
+      companyId: schedule.company_id,
+      scheduleId: schedule.id,
+      to,
+      subject,
+      text: body,
+      kind: 'digest',
+    });
+    sends.push({ to, id: sent.id, status: sent.status, delivered: !!sent.delivered, error: sent.error || null });
+  }
+
   db.prepare('UPDATE schedules SET last_run_at = ?, next_run_at = ? WHERE id = ?')
     .run(ts, nextRun(schedule.cadence), schedule.id);
+
+  const first = sends[0] || {};
+  const delivered = sends.filter(x => x.status === 'sent').length;
   return {
-    outboxId: Number(info.lastInsertRowid), status, subject, ranAt: ts, manual,
-    note: 'No SMTP is configured in this deployment, so the message was written to the outbox for review instead of being emailed.',
+    outboxId: first.id || null,
+    outboxIds: sends.map(x => x.id).filter(Boolean),
+    status: sends.length === 0 ? 'skipped' : (delivered === sends.length ? 'sent' : 'logged'),
+    sends,
+    subject,
+    ranAt: ts,
+    manual,
+    note: delivered === sends.length && sends.length
+      ? `Delivered to ${delivered} recipient(s) through ${mailer.cfg().mail.transport}.`
+      : (sends.length
+        ? `Stored in the outbox: ${delivered} of ${sends.length} delivered. Nothing is claimed as sent unless a transport accepted it.`
+        : 'No recipients on this schedule, so nothing was generated.'),
   };
 }
 
-/** Due schedules across all companies (used by the timer and tests). */
-function tick(now = new Date()) {
+/** Due schedules across all companies (used by the timer, jobs and tests). */
+async function tick(now = new Date()) {
   const db = getDb();
   const due = db.prepare(`
     SELECT * FROM schedules
@@ -108,7 +135,7 @@ function tick(now = new Date()) {
   `).all(now.toISOString());
   const results = [];
   for (const s of due) {
-    try { results.push(runSchedule(s)); }
+    try { results.push(await runSchedule(s)); }
     catch (e) { console.error('[scheduler]', s.id, e.message); }
   }
   return results;
@@ -116,10 +143,10 @@ function tick(now = new Date()) {
 
 function startScheduler() {
   if (timer) return;
-  timer = setInterval(() => { try { tick(); } catch (e) { console.error('[scheduler]', e.message); } }, 60000);
+  timer = setInterval(() => { tick().catch((e) => console.error('[scheduler]', e.message)); }, 60000);
   if (timer.unref) timer.unref();
   // Catch up once at boot (harmless when nothing is due).
-  try { tick(); } catch (e) { console.error('[scheduler]', e.message); }
+  tick().catch((e) => console.error('[scheduler]', e.message));
 }
 
 function stopScheduler() {

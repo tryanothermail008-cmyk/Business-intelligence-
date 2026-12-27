@@ -10,8 +10,19 @@ const router = express.Router();
 router.use(requireAuth);
 
 const CADENCES = ['daily', 'weekly', 'monthly'];
-const DELIVERY_NOTE = 'No SMTP is configured in this deployment: generated emails are written to the outbox '
-  + 'for review (status "logged"), never claimed as sent. Use Run now to generate one on demand.';
+
+/** What is actually true about delivery right now, not what was true at build time. */
+function deliveryInfo() {
+  const cfg = require('../config').buildConfig();
+  return {
+    smtpConfigured: cfg.mail.delivers,
+    transport: cfg.mail.transport,
+    deliveryNote: cfg.mail.delivers
+      ? `Messages are delivered through ${cfg.mail.transport}. A message is marked "sent" only when the transport accepted it; refusals are kept with their reason.`
+      : 'No mail transport is configured in this deployment: generated emails are written to the outbox '
+        + 'for review (status "logged"), never claimed as sent. Use Run now to generate one on demand.',
+  };
+}
 
 function listFor(companyId) {
   const db = getDb();
@@ -25,8 +36,7 @@ function listFor(companyId) {
   return {
     schedules,
     outbox,
-    smtpConfigured: false,
-    deliveryNote: DELIVERY_NOTE,
+    ...deliveryInfo(),
   };
 }
 
@@ -94,12 +104,12 @@ router.delete('/:id', requireRole('admin'), (req, res) => {
   res.json({ ok: true, ...listFor(req.user.companyId) });
 });
 
-router.post('/:id/run', requireRole('admin'), (req, res) => {
+router.post('/:id/run', requireRole('admin'), async (req, res) => {
   const db = getDb();
   const s = db.prepare('SELECT * FROM schedules WHERE id = ? AND company_id = ?')
     .get(Number(req.params.id), req.user.companyId);
   if (!s) return res.status(404).json({ error: 'Schedule not found.' });
-  const result = runSchedule(s, { manual: true });
+  const result = await runSchedule(s, { manual: true });
   audit({
     companyId: req.user.companyId, userId: req.user.id, action: 'schedule.ran',
     entityType: 'schedule', entityId: s.id, detail: { outboxId: result.outboxId }, ip: req.ip,

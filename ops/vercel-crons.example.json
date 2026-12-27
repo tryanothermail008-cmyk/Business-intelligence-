@@ -1,0 +1,15 @@
+{
+  "_comment": [
+    "Paste the crons array into vercel.json on a plan that allows sub-daily crons.",
+    "It is NOT in vercel.json today on purpose: the Hobby plan only runs crons once",
+    "per day, and the demo deployment keeps its database in /tmp, so a nightly job",
+    "would be theatre. On a self-hosted node use ops/crontab.example instead."
+  ],
+  "crons": [
+    { "path": "/api/jobs/scheduler/run", "schedule": "*/5 * * * *" },
+    { "path": "/api/jobs/mail-retry/run", "schedule": "15 * * * *" },
+    { "path": "/api/jobs/retention/run", "schedule": "0 2 * * *" },
+    { "path": "/api/jobs/backup/run", "schedule": "0 3 * * *" },
+    { "path": "/api/jobs/housekeeping/run", "schedule": "30 3 * * *" }
+  ]
+}

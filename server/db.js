@@ -421,8 +421,10 @@ CREATE TABLE IF NOT EXISTS schedules (
 );
 CREATE INDEX IF NOT EXISTS idx_schedules_company ON schedules(company_id, enabled, next_run_at);
 
--- Phase 4: outbound email outbox. With no SMTP configured every message is
--- stored here with status 'logged' (honest demo mode - never claims "sent").
+-- Phase 4: outbound email outbox, now with honest delivery states. A message
+-- is 'queued' until a transport accepts it ('sent') or refuses ('failed', with
+-- the reason). With MAIL_TRANSPORT=outbox (development) it stays 'logged' -
+-- stored for review, never claimed as sent.
 CREATE TABLE IF NOT EXISTS email_outbox (
   id INTEGER PRIMARY KEY AUTOINCREMENT,
   company_id INTEGER NOT NULL REFERENCES companies(id),
@@ -430,10 +432,17 @@ CREATE TABLE IF NOT EXISTS email_outbox (
   recipients TEXT NOT NULL,
   subject TEXT NOT NULL,
   body TEXT NOT NULL,
-  status TEXT NOT NULL DEFAULT 'logged' CHECK (status IN ('logged','sent')),
-  created_at TEXT NOT NULL
+  status TEXT NOT NULL DEFAULT 'queued'
+    CHECK (status IN ('queued','logged','sent','failed')),
+  transport TEXT,
+  kind TEXT,
+  attempts INTEGER NOT NULL DEFAULT 0,
+  error TEXT,
+  created_at TEXT NOT NULL,
+  sent_at TEXT
 );
 CREATE INDEX IF NOT EXISTS idx_outbox_company ON email_outbox(company_id, created_at);
+CREATE INDEX IF NOT EXISTS idx_outbox_status ON email_outbox(status, attempts);
 
 -- Screening: one row per reported financial metric (entity / period / metric /
 -- source). Multiple sources for the same figure are kept side by side so the
@@ -626,6 +635,126 @@ CREATE INDEX IF NOT EXISTS idx_datasets_company ON datasets(company_id, status);
     CREATE INDEX IF NOT EXISTS idx_connector_runs ON connector_runs(connector_id);
     `);
   } catch (e) { /* already there */ }
+
+  // ---------------------------------------------------------------------
+  // Production hardening (Phases 1-6 of TODO.md).
+  // ---------------------------------------------------------------------
+
+  // Background jobs: one row per attempt, with the claim that stops two
+  // schedulers (platform cron + a human pressing "run now") doing the same
+  // work twice. A job is identified by name, not by a container.
+  try {
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS job_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      job TEXT NOT NULL,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      status TEXT NOT NULL CHECK (status IN ('running','ok','skipped','failed')),
+      trigger TEXT NOT NULL,
+      actor TEXT,
+      duration_ms INTEGER,
+      detail TEXT,
+      error TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_job_runs_job ON job_runs(job, started_at);
+    CREATE INDEX IF NOT EXISTS idx_job_runs_status ON job_runs(status, started_at);
+    `);
+  } catch (e) { /* already there */ }
+
+  // Recovery codes for MFA (hashed, single use) - an enterprise expectation,
+  // and the difference between "I lost my phone" and "I lost my account".
+  try {
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS mfa_recovery_codes (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      code_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL,
+      used_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_recovery_user ON mfa_recovery_codes(user_id);
+    `);
+  } catch (e) { /* already there */ }
+
+  // Password history: the last two hashes per person, so a reset cannot land
+  // straight back on the password that was just replaced.
+  try {
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS password_history (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      password_hash TEXT NOT NULL,
+      created_at TEXT NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_password_history_user ON password_history(user_id);
+    `);
+  } catch (e) { /* already there */ }
+
+  // Audit forwarding to a SIEM: what has been delivered, to where, and when.
+  try {
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS audit_forwards (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id INTEGER NOT NULL REFERENCES companies(id),
+      url TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      last_id INTEGER NOT NULL DEFAULT 0,
+      last_at TEXT,
+      last_status TEXT,
+      created_at TEXT NOT NULL
+    );
+    `);
+  } catch (e) { /* already there */ }
+
+  // The outbox now records delivery honestly: queued / sent / failed, with
+  // the transport that handled it and the error if one came back. The original
+  // CHECK constraint only allowed ('logged','sent'), so the table is rebuilt
+  // once, preserving every row.
+  const outboxCols = db.prepare('PRAGMA table_info(email_outbox)').all().map(c => c.name);
+  if (outboxCols.length && !outboxCols.includes('attempts')) {
+    db.exec('PRAGMA foreign_keys = OFF');
+    db.exec(`
+    ALTER TABLE email_outbox RENAME TO email_outbox_old;
+    CREATE TABLE email_outbox (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id INTEGER NOT NULL REFERENCES companies(id),
+      schedule_id INTEGER REFERENCES schedules(id) ON DELETE SET NULL,
+      recipients TEXT NOT NULL,
+      subject TEXT NOT NULL,
+      body TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'queued'
+        CHECK (status IN ('queued','logged','sent','failed')),
+      transport TEXT,
+      kind TEXT,
+      attempts INTEGER NOT NULL DEFAULT 0,
+      error TEXT,
+      created_at TEXT NOT NULL,
+      sent_at TEXT
+    );
+    INSERT INTO email_outbox
+      (id, company_id, schedule_id, recipients, subject, body, status, created_at)
+      SELECT id, company_id, schedule_id, recipients, subject, body,
+             CASE WHEN status = 'sent' THEN 'sent' ELSE 'logged' END, created_at
+      FROM email_outbox_old;
+    DROP TABLE email_outbox_old;
+    CREATE INDEX IF NOT EXISTS idx_outbox_company ON email_outbox(company_id, created_at);
+    CREATE INDEX IF NOT EXISTS idx_outbox_status ON email_outbox(status, attempts);
+    `);
+    db.exec('PRAGMA foreign_keys = ON');
+  }
+
+  // Backups learn where they went, what they hash to, and whether they are
+  // encrypted - a backup you cannot verify is a rumour.
+  addColumn('ALTER TABLE backup_log ADD COLUMN sha256 TEXT');
+  addColumn('ALTER TABLE backup_log ADD COLUMN encrypted INTEGER NOT NULL DEFAULT 0');
+  addColumn('ALTER TABLE backup_log ADD COLUMN location TEXT');
+  addColumn('ALTER TABLE backup_log ADD COLUMN verified_at TEXT');
+
+  // Users: when they last proved a second factor, and whether a reset is
+  // pending because an Admin issued a temporary password.
+  addColumn('ALTER TABLE users ADD COLUMN mfa_enrolled_at TEXT');
+  addColumn('ALTER TABLE users ADD COLUMN erased_at TEXT');
 }
 
 function nowIso() { return new Date().toISOString(); }

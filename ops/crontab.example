@@ -1,0 +1,20 @@
+# Decision Layer — scheduled jobs for a single-node deployment.
+# Install in the service user's crontab (`crontab -u decisionlayer -e`) or as
+# /etc/cron.d/decision-layer. CRON_SECRET must match the environment file.
+#
+# Why a timer and not the in-process scheduler: a timer survives restarts and is
+# visible to an operator. Every run lands in job_runs and on Admin -> Operations.
+SHELL=/bin/sh
+CRON_SECRET=replace-with-the-same-32-byte-secret-as-the-app
+BASE=https://decisions.example.com
+
+# every 5 minutes: due digests
+*/5 * * * *  curl -fsS -m 55 -X POST -H "Authorization: Bearer $CRON_SECRET" $BASE/api/jobs/scheduler/run >/dev/null
+# hourly: retry refused messages
+15 * * * *   curl -fsS -m 55 -X POST -H "Authorization: Bearer $CRON_SECRET" $BASE/api/jobs/mail-retry/run >/dev/null
+# nightly: retention (operational records only)
+0 2 * * *    curl -fsS -m 300 -X POST -H "Authorization: Bearer $CRON_SECRET" $BASE/api/jobs/retention/run >/dev/null
+# nightly: encrypted backup (needs BACKUP_JOB_ENABLED=true)
+0 3 * * *    curl -fsS -m 600 -X POST -H "Authorization: Bearer $CRON_SECRET" $BASE/api/jobs/backup/run >/dev/null
+# nightly: close abandoned claims, prune old job rows
+30 3 * * *   curl -fsS -m 120 -X POST -H "Authorization: Bearer $CRON_SECRET" $BASE/api/jobs/housekeeping/run >/dev/null

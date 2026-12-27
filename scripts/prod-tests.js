@@ -238,6 +238,32 @@ async function main() {
   check('...and says what is wrong, item by item', /Refusing to start/.test(badBoot.log()) && /APP_KEY/.test(badBoot.log()) && /MAIL_NOT_CONFIGURED/.test(badBoot.log()));
   if (exitCode === 'still-running') badBoot.stop();
 
+  // The guard must not be so strict that it blocks a correct deployment:
+  // a full production environment must actually serve, and say so.
+  const checkDir = path.join(os.homedir(), '.dl-prodcheck');
+  fs.rmSync(checkDir, { recursive: true, force: true });
+  const goodBoot = startServer({
+    ...baseEnv(),
+    NODE_ENV: 'production',
+    DATA_DIR: path.join(checkDir, 'data'),
+    BACKUP_DIR: path.join(checkDir, 'backups'),
+    COOKIE_SECURE: 'true',
+    SEED_PASSWORD: 'NotTheDemoPassword!1',
+    PUBLIC_BASE_URL: 'https://decisions.example.com',
+    JOBS_ENABLED: 'true',
+  }, 4333);
+  await goodBoot.ready;
+  const prodReadyRes = await fetch('http://localhost:4333/api/ready');
+  const prodReadyBody = await prodReadyRes.json();
+  check('a correct production configuration DOES start and report ready',
+    prodReadyRes.status === 200 && prodReadyBody.prodReady === true && prodReadyBody.configErrors.length === 0,
+    JSON.stringify(prodReadyBody).slice(0, 200));
+  check('...with only optional warnings, not blocking errors',
+    prodReadyBody.warnings.every((c) => ['NO_ERROR_SINK', 'NO_METRICS_TOKEN', 'MFA_SOFT', 'NO_PUBLIC_URL'].includes(c)),
+    prodReadyBody.warnings.join(','));
+  await goodBoot.stop();
+  fs.rmSync(checkDir, { recursive: true, force: true });
+
   /* ============================================================
    * Start the server under test
    * ============================================================ */

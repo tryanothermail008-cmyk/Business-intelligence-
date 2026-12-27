@@ -424,7 +424,7 @@ node --experimental-sqlite scripts/verify-security.js # 80
 npm run restore-test                                  # PASSED
 npm run audit                                         # 54 built / 0 missing
 npm run test:persistence                              # 50 (own port 4321)
-npm run test:prod                                     # 108 (own ports 4331/4332/4399)
+npm run test:prod                                     # 110 (own ports 4331/4332/4333/4399)
 npm run test:a11y                                     # 16
 npm run load-test                                     # numbers
 ```
@@ -531,10 +531,10 @@ take a copy out, which is a different (and honest) claim.
 **What:** the claims in [`docs/PRODUCTION-READINESS.md`](PRODUCTION-READINESS.md)
 and `TODO.md`, turned into executed checks. The suite starts **its own server**
 on port 4331 with its own data directory, plus a local HTTP mail gateway and
-error sink on port 4399, so every result comes from code doing real work — no
+error sink on port 4399 (and two extra short-lived servers for the refused and the accepted production boots), so every result comes from code doing real work — no
 mocks of the parts that matter.
 
-**8 groups / 108 checks:**
+**8 groups / 110 checks:**
 
 | # | Group | Proves |
 |---|---|---|

@@ -8,7 +8,7 @@ logic — storage, background work, email, backups, monitoring and the paperwork
 > is **[TODO.md](../TODO.md)**. P0-2 (background work), P0-3 (email +
 > password reset), P0-4 (encrypted, verifiable backups), P0-5 (retention
 > executes + erasure), P0-6 (observability) and P1-1/P1-5/P1-6 (enforced MFA,
-> load numbers, accessibility audit) are **done** — `npm run test:prod` (108
+> load numbers, accessibility audit) are **done** — `npm run test:prod` (110
 > checks) is the evidence. Still open, and unfixable from inside this repo:
 > **P0-1 Postgres**, **SSO/SCIM**, a **pen test** and a **real-browser matrix**.
 > The assessment below is kept as written, because deleting the list that

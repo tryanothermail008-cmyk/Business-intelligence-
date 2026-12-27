@@ -119,7 +119,7 @@ promoted explicitly from a READY deployment.
 | `node scripts/step9-tests.js` — Master Build Prompt Step 9 proof (connectors that really deliver rows, runs and failure reasons, redirect/SSRF and push-limit guards, language on the account, honest regional hosting) | **120 / 120** |
 | `node scripts/persistence-tests.js` — nothing is lost after a refresh, a sign-out, a mapping session or a server restart | **50 / 50** |
 | `npm run audit` — per-feature MVP probe across steps 1–9 + operations | **54 built · 0 missing · 0 errors** |
-| `npm run test:prod` — configuration guard, reset-by-email, mail states, jobs, retention, erasure, encrypted backups, MFA policy, metrics | **108 / 108** |
+| `npm run test:prod` — configuration guard (refused *and* correct boots), reset-by-email, mail states, jobs, retention, erasure, encrypted backups, MFA policy, metrics | **110 / 110** |
 | `npm run test:a11y` — axe-core over 9 screens | **16 / 16, 0 serious** |
 | `npm run load-test` — 20 concurrent sessions | **331 req/s, p95 114 ms, 0 errors** |
 | `node scripts/restore-test.js` — backup restore + chain verification | **PASSED** |

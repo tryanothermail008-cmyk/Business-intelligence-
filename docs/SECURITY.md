@@ -229,7 +229,7 @@ caveat, stated on screen, not a promise.
 
 ## 10b. Production hardening (TODO.md Phases 0–6)
 
-Everything in this section is proved by `npm run test:prod` (108 checks) and is
+Everything in this section is proved by `npm run test:prod` (110 checks) and is
 true of the deployed build, not a plan.
 
 ### 10b.1 Configuration that fails closed

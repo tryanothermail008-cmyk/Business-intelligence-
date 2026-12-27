@@ -9,7 +9,7 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done & proved · `[!
 **How to check this file rather than trust it:**
 
 ```bash
-npm run test:prod       # 108 checks: every [x] in Phases 0-6
+npm run test:prod       # 110 checks: every [x] in Phases 0-6
 npm run test:a11y       # 16 checks: Phase 8.2
 npm run load-test       # Phase 8.1 numbers
 npm run build           # syntax gate

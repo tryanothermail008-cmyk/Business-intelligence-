@@ -616,6 +616,41 @@ router.post('/backups', (req, res) => {
   }
 });
 
+/**
+ * Download the whole database as a file. On a host whose storage is ephemeral
+ * (the Vercel demo keeps SQLite in /tmp) this is the difference between "my
+ * work is gone" and "my work is in a file on my laptop". Admin only, audited,
+ * and the copy is made with VACUUM INTO so it is consistent while in use.
+ */
+router.get('/export', (req, res) => {
+  const fsx = require('fs');
+  const pathx = require('path');
+  const os = require('os');
+  let tmp = null;
+  try {
+    const db = getDb();
+    const stamp = new Date().toISOString().replace(/[:.]/g, '-');
+    const filename = `decision-layer-export-${stamp}.db`;
+    tmp = pathx.join(os.tmpdir(), `dl-export-${process.pid}-${Date.now()}.db`);
+    db.exec(`VACUUM INTO '${tmp.replace(/'/g, "''")}'`);
+    const size = fsx.statSync(tmp).size;
+    audit({
+      companyId: req.user.companyId, userId: req.user.id, action: 'admin.database.exported',
+      entityType: 'database', entityId: filename, ip: req.ip, detail: { sizeBytes: size },
+    });
+    res.setHeader('Content-Type', 'application/vnd.sqlite3');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"`);
+    res.setHeader('Content-Length', String(size));
+    const stream = fsx.createReadStream(tmp);
+    stream.on('close', () => { try { fsx.unlinkSync(tmp); } catch (e) { /* best effort */ } });
+    stream.on('error', () => { try { fsx.unlinkSync(tmp); } catch (e) { /* best effort */ } });
+    stream.pipe(res);
+  } catch (e) {
+    if (tmp) { try { fsx.unlinkSync(tmp); } catch (e2) { /* best effort */ } }
+    res.status(500).json({ error: 'Export failed: ' + e.message });
+  }
+});
+
 router.get('/backups', (req, res) => {
   const db = getDb();
   const rows = db.prepare('SELECT * FROM backup_log WHERE company_id = ? ORDER BY id DESC LIMIT 20')

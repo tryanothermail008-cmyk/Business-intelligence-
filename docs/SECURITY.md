@@ -209,6 +209,19 @@ else; the value lives on the user row, so it is scoped to the account and
 survives a sign-out. The change is audited (`user.language_changed`) with the
 code only — no translated text is copied into the audit log.
 
+**Drafts.** `user_drafts` holds small JSON blobs keyed by (user, key). Reads
+and writes are scoped to the signed-in user **and** their company, keys must
+match `^[a-z0-9][a-z0-9._-]{0,39}$` (no path climbing), payloads are capped at
+32 KB, and the contents are never written to the audit log — a half-written
+case description is not evidence, and copying it into the tamper-evident chain
+would spread it further. Deleting a draft is silent by design.
+
+**Database export.** `GET /api/admin/export` is Admin-only (analyst 403,
+signed-out 401), streams a `VACUUM INTO` copy of the entire database as an
+attachment, deletes the temporary file once the download finishes, and audits
+`admin.database.exported` with the file name and size. The file contains every
+record, including password hashes — it is the database, and the UI says so.
+
 **Regional hosting.** One deployment serves one region and states it; there is
 no residency guarantee, no per-tenant region and no failover. On the Vercel
 demo the SQLite file lives in `/tmp` and is **not durable** — that is a demo
@@ -232,6 +245,10 @@ caveat, stated on screen, not a promise.
 - Connector syncs are started by a person — there is no scheduler, so "nightly"
   means "the billing system calls us", not "we run at 02:00".
 - No per-company region choice and no multi-region failover (see §10).
+- A downloaded export is unprotected at rest — once it leaves the server it is
+  the operator's file to encrypt, store and delete.
+- Drafts are not versioned: two tabs on the same account both write the same
+  key, and the last save wins.
 - Leaked-password check is a curated **offline subset**, not the full HIBP
   corpus — deliberate trade-off: offline operation and zero password egress
   beat completeness (the app must not phone home with a typed password).

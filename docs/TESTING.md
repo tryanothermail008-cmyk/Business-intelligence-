@@ -473,3 +473,28 @@ result on this build:
 None of this makes the deployed demo a durable database; it proves the schema,
 the seed, the upgrade path and the backup path are real, and states the one
 thing that is not.
+
+---
+
+## 2l. `node scripts/persistence-tests.js` — "nothing is lost"
+
+**What:** the promise that a refresh, a sign-out or a restarted process does not
+throw away somebody's work. The suite signs in and out over the real API, drives
+the real case-wizard in jsdom with **empty device storage**, then spawns its own
+copy of the server on a private port and data directory, kills it with SIGKILL
+and starts it again.
+
+**5 groups / 41 checks:**
+
+| # | Group | Proves |
+|---|---|---|
+| A | Sign out and back in | a case and a comment written before signing out are both there afterwards; the case count is identical; the session really ends on logout (401 for the API while signed out) and the saved language comes back with the account |
+| B | Refresh | a page loaded with the existing cookie is signed in — a refresh is not a logout |
+| C | Drafts on the account | a draft round-trips through `/api/drafts/case-wizard` with its fields and timestamp; **another user cannot read it**, a signed-out visitor gets 401; a draft name that is not a plain name (spaces, path climbing) is refused; an oversized draft gets 413; the real case: the wizard opens on a device with **nothing in local storage** and restores the draft from the account, saying where it came from; typing saves it again within a second; deleting removes it |
+| D | Process restart | a private instance is seeded, a case + connector + language saved, then the process is **SIGKILLed** and restarted: sign-in works, every case row is still there, the case and connector are readable, the language stuck, and the connector's token still resolves |
+| E | Taking the data out | `GET /api/admin/export` returns a real SQLite file (`SQLite format 3`) that opens and holds the same rows, the export is audited, and analysts / signed-out callers get 403 / 401 |
+
+**Not covered:** no real browser (jsdom), no test of a second *machine* (the
+"other device" case is simulated by an empty `localStorage`), and nothing here
+can make ephemeral serverless storage durable — group E proves you can always
+take a copy out, which is a different (and honest) claim.

@@ -598,6 +598,19 @@ CREATE INDEX IF NOT EXISTS idx_datasets_company ON datasets(company_id, status);
       last_status TEXT,
       last_rows INTEGER
     );
+    -- Work in progress, kept on the account so a refresh, a sign-out or a
+    -- different device does not throw away what somebody was typing.
+    CREATE TABLE IF NOT EXISTS user_drafts (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id INTEGER NOT NULL REFERENCES companies(id),
+      user_id INTEGER NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      key TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      updated_at TEXT NOT NULL,
+      UNIQUE(user_id, key)
+    );
+    CREATE INDEX IF NOT EXISTS idx_drafts_user ON user_drafts(user_id);
+
     CREATE TABLE IF NOT EXISTS connector_runs (
       id INTEGER PRIMARY KEY AUTOINCREMENT,
       company_id INTEGER NOT NULL REFERENCES companies(id),

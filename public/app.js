@@ -4862,6 +4862,8 @@ async function viewAdminSecurity() {
           <h3>Backups</h3>
           <p class="small muted">Create an encrypted-volume snapshot of the database now.</p>
           <button class="btn btn-sm" id="do-backup">Create backup</button>
+          <a class="btn btn-sm" id="export-db" href="/api/admin/export" download>Download a copy of everything</a>
+          <p class="small muted" style="margin-top:8px">The download is the whole database in one file (SQLite), made while the app keeps running. If this deployment ever loses its storage — the demo keeps it in temporary space — that file is your copy. It contains every record, so treat it like the database itself.</p>
           <div style="margin-top:10px">
             ${backups.backups.length ? `<ul class="small mono" style="padding-left:18px">${backups.backups.slice(0, 5).map(b =>
               `<li>${esc(b.filename)} · ${(b.sizeBytes / 1024).toFixed(0)} KB · ${fmtDateTime(b.createdAt)}</li>`).join('')}</ul>`
@@ -4876,6 +4878,15 @@ async function viewAdminSecurity() {
           <p class="small"><strong>${esc(reg.hosting.platform)}</strong> · database: <code class="small">${esc(reg.hosting.databasePath)}</code>
             ${reg.hosting.durable ? '' : '<span class="badge badge-warn">not durable</span>'}</p>
           <p class="small muted">${esc(reg.hosting.note)}</p>
+          ${reg.hosting.durable ? '' : `
+          <div class="card" style="border-color:var(--warn);margin:10px 0">
+            <strong>On this deployment your records are temporary.</strong>
+            <p class="small" style="margin:6px 0 0">Everything works — cases, uploads, connectors, comments — but the
+              instance that holds them is recycled, and then it re-seeds itself with the sample data.
+              Nothing you typed is "lost" by the app; it is held in storage that is not kept.
+              Download a copy before you finish, or run this on a host with a real disk (see the options below).</p>
+            <p class="small" style="margin:8px 0 0"><a class="btn btn-sm" href="/api/admin/export" download>Download a copy of everything</a></p>
+          </div>`}
           <div class="table-wrap"><table class="data">
             <thead><tr><th>Option</th><th>What it means</th><th>What it costs you</th></tr></thead>
             <tbody>${reg.options.map(o => `<tr>

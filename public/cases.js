@@ -271,17 +271,76 @@ async function list() {
 /* ============================================================
    NEW CASE — 4 steps, saved as a draft (on this device until created)
    ============================================================ */
-const DRAFT_KEY = 'dl-case-draft';
-function loadDraft() { try { return JSON.parse(localStorage.getItem(DRAFT_KEY) || '{}'); } catch (e) { return {}; } }
-function saveDraft(d) { try { localStorage.setItem(DRAFT_KEY, JSON.stringify(d)); } catch (e) {} }
-function clearDraft() { try { localStorage.removeItem(DRAFT_KEY); } catch (e) {} }
+/**
+ * The wizard draft lives in TWO places, on purpose:
+ *   - the account (`/api/drafts/case-wizard`), so a refresh, a sign-out, a
+ *     different browser or a different machine all find it again;
+ *   - this device's storage, so it still works if the network drops mid-sentence.
+ * The account copy wins when it is newer; the device copy is never enough on
+ * its own, and the key is per USER so a colleague on the same laptop cannot
+ * open somebody else's half-written case.
+ */
+const DRAFT_NAME = 'case-wizard';
+function accountDraftKey() {
+  const u = (window.__DL && window.__DL.state && window.__DL.state.user) || {};
+  return `dl-case-draft:${u.id || 'anon'}`;
+}
+function loadDeviceDraft() {
+  try { return JSON.parse(localStorage.getItem(accountDraftKey()) || '{}'); } catch (e) { return {}; }
+}
+function saveDeviceDraft(d) {
+  try { localStorage.setItem(accountDraftKey(), JSON.stringify(d)); } catch (e) { /* private mode */ }
+}
+function clearDeviceDraft() {
+  try { localStorage.removeItem(accountDraftKey()); } catch (e) { /* private mode */ }
+}
+
+/** Newest of the two copies. Never throws: a draft is a convenience, not a gate. */
+async function loadDraft() {
+  const local = loadDeviceDraft();
+  let server = {};
+  try {
+    const r = await api(`/api/drafts/${DRAFT_NAME}`);
+    if (r && r.payload) server = { ...r.payload, savedAt: r.updatedAt };
+  } catch (e) { /* offline: the device copy is still there */ }
+  const newer = (a, b) => new Date(a || 0) > new Date(b || 0);
+  if (server.savedAt && (!local.savedAt || newer(server.savedAt, local.savedAt))) {
+    saveDeviceDraft(server);
+    return { ...server, __restored: 'account' };
+  }
+  if (local.savedAt) return { ...local, __restored: 'device' };
+  return local;
+}
+
+let draftSaveTimer = null;
+function saveDraft(d) {
+  d.savedAt = new Date().toISOString();
+  saveDeviceDraft(d);
+  if (draftSaveTimer) clearTimeout(draftSaveTimer);
+  draftSaveTimer = setTimeout(() => {
+    api(`/api/drafts/${DRAFT_NAME}`, { method: 'PUT', body: { payload: d } })
+      .catch(() => { /* device copy already holds it */ });
+  }, 400);
+}
+
+function clearDraft() {
+  if (draftSaveTimer) clearTimeout(draftSaveTimer);
+  clearDeviceDraft();
+  api(`/api/drafts/${DRAFT_NAME}`, { method: 'DELETE' }).catch(() => { /* next save overwrites */ });
+}
 
 async function wizard() {
   const seq = nextSeq();
   setActiveNav('cases');
   const v = document.querySelector('#view');
   let step = 1;
-  let draft = loadDraft();
+  let draft = await loadDraft();
+  if (draft.__restored && draft.savedAt) {
+    const when = new Date(draft.savedAt).toLocaleString();
+    toast(draft.__restored === 'account'
+      ? `Picked up where you left off — your draft from ${when} came back from your account.`
+      : `Picked up where you left off — draft from ${when} on this device.`, 'ok', 6000);
+  }
   if (!draft.name && !draft.summary) draft = { name: '', summary: '', sector: '', ownerUserId: '', dueDate: '', team: [], checks: true };
   let teamOptions = [];
 
@@ -301,7 +360,9 @@ async function wizard() {
       <div class="row" style="gap:10px">
         ${step > 1 ? '<button class="btn" id="wiz-back">Back</button>' : ''}
         <button class="btn btn-primary" id="wiz-next">${step === 4 ? 'Create case (draft)' : 'Continue'}</button>
-        <span class="small muted" id="wiz-draft-note">Draft saved ${new Date().toLocaleTimeString()}</span>
+        <span class="small muted" id="wiz-draft-note">${draft.savedAt
+          ? `Draft saved ${esc(new Date(draft.savedAt).toLocaleString())} — kept on your account, so a refresh or a sign-out will not lose it.`
+          : 'Your draft is kept on your account as you type.'}</span>
       </div>`;
     wire();
   };

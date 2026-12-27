@@ -122,6 +122,8 @@ const PROBES = [
     d => d && d.user && d.user.language],
   ['Step 9', 'Regional hosting: where it runs, what is not offered', 'admin', 'GET', '/api/admin/region',
     d => d && d.hosting && Array.isArray(d.notOffered)],
+  ['Step 9', 'Work in progress kept on the account (drafts)', 'admin', 'GET', '/api/drafts',
+    d => d && Array.isArray(d.drafts)],
 ];
 
 function label(status, data, count, expectStatus) {

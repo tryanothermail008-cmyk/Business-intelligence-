@@ -122,7 +122,7 @@ docs/                 documentation set
   `.tab-strip`, `.attention`, `.empty-state`, `.skeleton`,
   table→cards at ≤760px, bottom nav ≤760px).
 
-## 5. Database (33 tables)
+## 5. Database (34 tables)
 
 | Area | Tables |
 |---|---|
@@ -133,6 +133,7 @@ docs/                 documentation set
 | Case layer (Phase 6) | `cases`, `case_members`, `case_events`, `case_comments`, `case_handoffs` |
 | Operations | `audit_log` (hash chain), `email_outbox`, `schedules`, `alert_rules`, `settings`, `backup_log` |
 | Connectors (Step 9) | `connectors` (kind pull/inbound, `token_hash` + `token_hint`, encrypted `auth_header`), `connector_runs` (status, rows, dataset, reason) |
+| Work in progress | `user_drafts` (UNIQUE(user_id, key), 32 KB payload cap) — the case wizard's draft lives here so a refresh, sign-out or another device finds it |
 
 Key invariants:
 

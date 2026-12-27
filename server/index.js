@@ -88,6 +88,12 @@ app.use('/api/screening', require('./routes/screening'));
   app.use('/api/connectors', connectorsRoute.router);
   app.use('/api/connector-in', connectorsRoute.inbound);
 }
+
+// Work in progress, on the account: survives a refresh, a sign-out, another tab.
+{
+  const draftsRoute = require('./routes/drafts');
+  app.use('/api/drafts', draftsRoute.router);
+}
 app.use('/api/cases', require('./routes/cases'));
 app.use('/api', require('./routes/public')); // no-auth sample preview (before authed /api routes)
 app.use('/api', require('./routes/misc'));

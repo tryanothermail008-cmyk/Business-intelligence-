@@ -415,3 +415,26 @@ per-company region choice, a data-residency guarantee, failover between
 regions — and the three real options with their costs, including the one that
 is "not built" (moving SQLite to a hosted database is a rewrite of `db.js`, not
 a setting). It is a statement of fact, not a region picker.
+
+## 20. Nothing is lost (drafts, exports, and what "temporary" means)
+
+**Work in progress is kept on the account.** The new-case wizard saves as you
+type to `user_drafts` (`case-wizard`), scoped to you and your company: a refresh,
+a sign-out, a second tab or another machine all pick it up, and a colleague on
+the same laptop cannot open it. The device copy in `localStorage` stays only as
+an offline fallback; whichever copy is newer wins, and the wizard tells you when
+it restored something ("your draft from 14:32 came back from your account").
+Creating the case clears both copies. Drafts are capped at 32 KB, keys must be
+plain names, and the contents are deliberately **not** copied into the audit log.
+
+**Everything can be taken out.** Admin → Security has *Download a copy of
+everything*: a consistent snapshot of the whole database in one SQLite file,
+made while the app keeps running (`VACUUM INTO`), admin-only and audited. It is
+the answer to "what if this deployment loses its storage".
+
+**And the honest part.** On the Vercel demo the database lives in the instance's
+temporary space; when the instance is recycled it re-seeds itself. When that is
+true, Admin → Security says so in a warning card next to the download button, and
+`GET /api/admin/region` returns `durable: false`. Nothing you typed is lost by
+the app — the app keeps it; the storage does not keep it. Run the same build with
+`DATA_DIR` pointing at a real disk and the question disappears.

@@ -176,10 +176,21 @@ key change produces a readable failure ("the stored credential could not be
 read") instead of a silent 401 from the remote side.
 
 **What a connector may reach.** http/https only; `169.254.169.254` and
-`metadata.google.internal` are refused at creation. Responses are capped at
-5 MB (both `Content-Length` and the actual body) and 8 seconds. A sync can only
-create an `uploaded` dataset — never an import, never a decision, never an
-approval.
+`metadata.google.internal` are refused at creation. **Redirects are followed by
+hand** (max 3 hops), and every hop is re-checked against the same rule — a
+source cannot pass validation and then 302 us into the metadata service.
+Responses are capped at 5 MB (both `Content-Length` and the actual body) and
+8 seconds. A sync can only create an `uploaded` dataset — never an import,
+never a decision, never an approval.
+
+**Push limits.** An inbound push is capped at **60 per token and 300 per source
+address per 10 minutes** (sliding window, in process). Over the limit the
+response is `429` with `Retry-After`, nothing is stored, and the rejection is
+audited as `connector.push_rejected` with `reason: rate_limited`. A body larger
+than 5 MB gets `413` with a plain sentence and is audited `reason: too_large` —
+previously that surfaced as a generic 500. The counter is per process, so on a
+multi-instance deployment each instance keeps its own count; that is stated
+here rather than implied to be exact.
 
 **Who can do what.** Create/rotate/pause/delete: Admin only. List and Sync:
 Admin and Analyst (the same wall as Data & uploads). Executive and Department
@@ -214,8 +225,10 @@ caveat, stated on screen, not a promise.
 - No SSO/WebAuthn, no per-company encryption keys, no WAF rules beyond
   platform defaults.
 - Independent pen test outstanding (see §8).
-- Connector tokens have no expiry and no per-token rate limit (rotation is
-  manual); a leaked push token keeps working until someone pauses or rotates it.
+- Connector tokens have **no expiry** (rotation is manual); a leaked push token
+  keeps working until someone pauses or rotates it. It is rate-limited
+  (60/10 min) and every push is audited, but a low-and-slow leak is not
+  detectable from the app alone.
 - Connector syncs are started by a person — there is no scheduler, so "nightly"
   means "the billing system calls us", not "we run at 02:00".
 - No per-company region choice and no multi-region failover (see §10).

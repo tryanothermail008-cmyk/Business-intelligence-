@@ -23,6 +23,16 @@ const { encryptField, decryptField, sha256 } = require('./crypto');
 
 const MAX_FETCH_BYTES = 5 * 1024 * 1024;
 const FETCH_TIMEOUT_MS = 8000;
+const MAX_REDIRECTS = 3;
+/**
+ * Inbound push limit: 60 pushes per token AND per source address in any
+ * 10-minute window. In-process only - on a multi-instance deployment each
+ * instance keeps its own count, which is stated rather than hidden.
+ */
+const PUSH_LIMIT = 60;        // per token
+const PUSH_IP_LIMIT = 300;    // per source address, across all tokens
+const PUSH_WINDOW_MS = 10 * 60 * 1000;
+const pushHits = new Map();
 
 const CATALOG = [
   {
@@ -152,7 +162,18 @@ async function runPull(connector, user) {
     const timer = setTimeout(() => ctrl.abort(), FETCH_TIMEOUT_MS);
     let res;
     try {
-      res = await fetch(connector.url, { headers, signal: ctrl.signal, redirect: 'follow' });
+      // Redirects are followed BY HAND: a URL that passes checkUrl must not be
+      // able to 302 us into the cloud metadata service or another blocked host.
+      let target = connector.url;
+      for (let hop = 0; hop <= MAX_REDIRECTS; hop++) {
+        res = await fetch(target, { headers, signal: ctrl.signal, redirect: 'manual' });
+        const loc = res.headers.get('location');
+        if (res.status < 300 || res.status >= 400 || !loc) break;
+        const next = checkUrl(new URL(loc, target).toString());
+        if (next.error) throw new Error(`The source redirected to an address we refuse (${next.error.replace(/ - .*$/, '')}).`);
+        target = next.url;
+        if (hop === MAX_REDIRECTS) throw new Error('The source redirected too many times.');
+      }
     } finally { clearTimeout(timer); }
     if (!res.ok) throw new Error(`${hostOf(connector.url) || 'the source'} answered ${res.status}.`);
     const len = Number(res.headers.get('content-length') || 0);
@@ -191,6 +212,34 @@ async function runPull(connector, user) {
   return { ok: true, runId, datasetId: saved.datasetId, rows: saved.rows, started };
 }
 
+/**
+ * Sliding-window limiter for the push endpoint, keyed by token hash and by the
+ * caller's address. Returns { ok } or { ok:false, retryAfter }.
+ */
+function checkPushLimit(tokenHash, ip) {
+  const now = Date.now();
+  // A token gets its own budget; the address budget is deliberately higher so
+  // one busy egress address (a proxy, a scheduler host) cannot starve every
+  // other connector it happens to share an IP with.
+  const buckets = [
+    { key: `t:${tokenHash}`, limit: PUSH_LIMIT },
+    { key: `i:${ip || 'unknown'}`, limit: PUSH_IP_LIMIT },
+  ];
+  for (const b of buckets) {
+    const hits = (pushHits.get(b.key) || []).filter((t) => now - t < PUSH_WINDOW_MS);
+    pushHits.set(b.key, hits);
+    if (hits.length >= b.limit) {
+      return { ok: false, retryAfter: Math.ceil((PUSH_WINDOW_MS - (now - hits[0])) / 1000), scope: b.key.startsWith('t:') ? 'token' : 'address' };
+    }
+  }
+  for (const b of buckets) pushHits.get(b.key).push(now);
+  // Keep the map from growing forever on a long-lived process.
+  if (pushHits.size > 5000) {
+    for (const [k, v] of pushHits) if (!v.length) pushHits.delete(k);
+  }
+  return { ok: true };
+}
+
 /** Accept a pushed CSV on a token URL (no session: the token is the credential). */
 function runInbound(connector, buffer) {
   const saved = saveDataset({
@@ -220,6 +269,6 @@ function findByToken(token) {
 
 module.exports = {
   CATALOG, catalog, checkUrl, hostOf, tokenFor, listFor,
-  saveDataset, recordRun, runPull, runInbound, findByToken,
-  MAX_FETCH_BYTES, FETCH_TIMEOUT_MS,
+  saveDataset, recordRun, runPull, runInbound, findByToken, checkPushLimit,
+  MAX_FETCH_BYTES, FETCH_TIMEOUT_MS, MAX_REDIRECTS, PUSH_LIMIT, PUSH_IP_LIMIT, PUSH_WINDOW_MS,
 };

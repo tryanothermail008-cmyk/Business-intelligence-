@@ -82,6 +82,18 @@ function fakeBillingSystem() {
       res.writeHead(401); return res.end('no');
     }
     if (req.url === '/missing') { res.writeHead(404); return res.end('not found'); }
+    if (req.url === '/redirect-to-metadata') {
+      res.writeHead(302, { location: 'http://169.254.169.254/latest/meta-data/' });
+      return res.end();
+    }
+    if (req.url === '/redirect-chain') {
+      res.writeHead(302, { location: '/redirect-chain' });
+      return res.end();
+    }
+    if (req.url === '/redirect-ok') {
+      res.writeHead(302, { location: '/export.csv' });
+      return res.end();
+    }
     if (req.url === '/hang') { return; } // never answers -> the client must give up
     if (req.url === '/huge') {
       res.writeHead(200, { 'content-type': 'text/csv' });
@@ -203,6 +215,40 @@ async function main() {
       dbRows("SELECT detail FROM audit_log WHERE action = 'connector.push_rejected'")
         .some(r => /empty_body/.test(r.detail || '')));
 
+    // An oversized push is refused with a real reason, not a generic 500.
+    const bigPushConn = await admin.call('POST', '/api/connectors', { name: 'Big push target', kind: 'inbound' });
+    const bigBody = 'invoice_no,customer,amount\n' + 'INV-1,Buyer,1000\n'.repeat(400000); // ~7 MB
+    const bigPush = await anon.call('POST', bigPushConn.data.inboundUrl, bigBody, 'text/csv');
+    check('a push bigger than 5 MB is refused with 413 and a reason',
+      bigPush.status === 413 && /larger than 5 MB/i.test(bigPush.data.error || ''),
+      `${bigPush.status} ${String(bigPush.data.error).slice(0, 60)}`);
+    check('the oversized push is audited as rejected for size',
+      dbRows("SELECT detail FROM audit_log WHERE action = 'connector.push_rejected'")
+        .some(r => /too_large/.test(r.detail || '')));
+
+    // A leaked token cannot be hammered: 60 pushes / 10 min per token and address.
+    let lastPush = null;
+    let pushes = 0;
+    for (let i = 0; i < 62; i++) {
+      lastPush = await anon.call('POST', bigPushConn.data.inboundUrl, billing.csv, 'text/csv');
+      pushes++;
+      if (lastPush.status === 429) break;
+    }
+    check('repeated pushes eventually hit the rate limit', lastPush.status === 429,
+      `after ${pushes} pushes: ${lastPush.status}`);
+    check('the limit says how long to wait and how many are allowed',
+      !!lastPush.data && /Too many pushes/i.test(lastPush.data.error || '')
+        && /60 per 10 minutes/i.test(lastPush.data.error || '')
+        && /Try again in \d+ seconds/i.test(lastPush.data.error || ''),
+      String(lastPush.data && lastPush.data.error).slice(0, 110));
+    check('the limit is per token, so a different connector still works',
+      (await anon.call('POST', made.data.inboundUrl, billing.csv, 'text/csv')).status === 201);
+    check('a rate-limited push stores nothing',
+      dbGet('SELECT COUNT(*) AS n FROM connector_runs WHERE connector_id = ?', bigPushConn.data.id).n <= 60);
+    check('the rate-limit rejection is audited with its reason',
+      dbRows("SELECT detail FROM audit_log WHERE action = 'connector.push_rejected'")
+        .some(r => /rate_limited/.test(r.detail || '')));
+
     // -------------------------------------------------- C. pull from a URL
     console.log('\nC. A pull connector really fetches, with the header it was given, and fails loudly');
     const pull = await admin.call('POST', '/api/connectors', {
@@ -253,6 +299,21 @@ async function main() {
     const hugeRun = await admin.call('POST', `/api/connectors/${huge.data.id}/run`, {});
     check('an oversized file is refused rather than filling the disk',
       hugeRun.data.ok === false && /large|size|MB/i.test(hugeRun.data.error || ''), String(hugeRun.data.error));
+
+    const redirMeta = await admin.call('POST', '/api/connectors', { name: 'Redirect to metadata', kind: 'pull', url: url('/redirect-to-metadata') });
+    const redirMetaRun = await admin.call('POST', `/api/connectors/${redirMeta.data.id}/run`, {});
+    check('a source that redirects to the metadata service is refused, not followed',
+      redirMetaRun.data.ok === false && /refuse|metadata/i.test(redirMetaRun.data.error || ''),
+      String(redirMetaRun.data.error));
+    const redirChain = await admin.call('POST', '/api/connectors', { name: 'Redirect loop', kind: 'pull', url: url('/redirect-chain') });
+    const redirChainRun = await admin.call('POST', `/api/connectors/${redirChain.data.id}/run`, {});
+    check('an endless redirect loop stops with a reason instead of spinning',
+      redirChainRun.data.ok === false && /redirected too many times/i.test(redirChainRun.data.error || ''),
+      String(redirChainRun.data.error));
+    const redirOk = await admin.call('POST', '/api/connectors', { name: 'Redirect to the file', kind: 'pull', url: url('/redirect-ok') });
+    const redirOkRun = await admin.call('POST', `/api/connectors/${redirOk.data.id}/run`, {});
+    check('an ordinary redirect to the file still works', redirOkRun.data.ok === true && redirOkRun.data.rows === 3,
+      JSON.stringify(redirOkRun.data).slice(0, 120));
 
     const hang = await admin.call('POST', '/api/connectors', { name: 'Never answers', kind: 'pull', url: url('/hang') });
     const t0 = Date.now();
@@ -441,6 +502,7 @@ async function main() {
       /until you clean, map and import/i.test(viewHtml));
     check('the screen lists what is not supported', /no app store, no OAuth/i.test(viewHtml));
     check('the screen shows the token hint, not the token', /token ends …/.test(viewHtml));
+    check('the screen states the push limit rather than hiding it', /60 pushes per 10 minutes/.test(viewHtml));
     check('the screen has no error text', !/alert-error|Something went wrong/.test(viewHtml), page2.errors.join(' | '));
     const connHref = W2.document.querySelector('a[href="#/connectors"]');
     check('Connectors is reachable from the menu', !!connHref);

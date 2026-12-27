@@ -13,7 +13,8 @@ const { requireAuth, requireRole } = require('../rbac');
 const { audit } = require('../audit');
 const { encryptField, sha256 } = require('../crypto');
 const {
-  catalog, checkUrl, hostOf, tokenFor, listFor, runPull, runInbound, findByToken, MAX_FETCH_BYTES,
+  catalog, checkUrl, hostOf, tokenFor, listFor, runPull, runInbound, findByToken,
+  checkPushLimit, MAX_FETCH_BYTES, PUSH_LIMIT, PUSH_IP_LIMIT,
 } = require('../connectors');
 
 const router = express.Router();
@@ -21,35 +22,71 @@ const router = express.Router();
 /* ---------------- the inbound (push) endpoint: token only ---------------- */
 
 const inbound = express.Router();
-inbound.post('/:token',
-  express.raw({ type: '*/*', limit: (MAX_FETCH_BYTES / (1024 * 1024)) + 'mb' }),
-  (req, res) => {
-    const connector = findByToken(req.params.token);
-    if (!connector) {
-      // No company to attribute this to - an unknown token must not be able to
-      // write anything, including an audit row against somebody else's tenant.
-      return res.status(401).json({ error: 'Unknown or switched-off connector token.' });
-    }
-    if (!Buffer.isBuffer(req.body) || !req.body.length) {
-      audit({
-        companyId: connector.company_id, userId: connector.created_by || null,
-        action: 'connector.push_rejected', entityType: 'connector', entityId: connector.id, ip: req.ip,
-        detail: { reason: 'empty_body' },
+const rawBody = express.raw({ type: '*/*', limit: (MAX_FETCH_BYTES / (1024 * 1024)) + 'mb' });
+
+/**
+ * express.raw throws on an oversized body; without catching it here the sender
+ * sees a generic 500 and never learns why the push failed.
+ */
+function readPushedCsv(req, res, next) {
+  rawBody(req, res, (err) => {
+    if (!err) return next();
+    if (err.type === 'entity.too.large') {
+      const connector = findByToken(req.params.token);
+      if (connector) {
+        audit({
+          companyId: connector.company_id, userId: connector.created_by || null,
+          action: 'connector.push_rejected', entityType: 'connector', entityId: connector.id, ip: req.ip,
+          detail: { reason: 'too_large' },
+        });
+      }
+      return res.status(413).json({
+        error: `That push is larger than ${MAX_FETCH_BYTES / (1024 * 1024)} MB. Nothing was stored - split it, or use a pull connector on the source's own export.`,
       });
-      return res.status(400).json({ error: 'Send the CSV in the request body.' });
     }
-    const out = runInbound(connector, req.body);
+    return next(err);
+  });
+}
+
+inbound.post('/:token', readPushedCsv, (req, res) => {
+  const connector = findByToken(req.params.token);
+  if (!connector) {
+    // No company to attribute this to - an unknown token must not be able to
+    // write anything, including an audit row against somebody else's tenant.
+    return res.status(401).json({ error: 'Unknown or switched-off connector token.' });
+  }
+  const limited = checkPushLimit(connector.token_hash, req.ip);
+  if (!limited.ok) {
     audit({
       companyId: connector.company_id, userId: connector.created_by || null,
-      action: out.ok ? 'connector.pushed' : 'connector.push_rejected',
-      entityType: 'connector', entityId: connector.id, ip: req.ip,
-      detail: { rows: out.rows || 0, datasetId: out.datasetId || null, error: out.error || null },
+      action: 'connector.push_rejected', entityType: 'connector', entityId: connector.id, ip: req.ip,
+      detail: { reason: 'rate_limited', retryAfter: limited.retryAfter },
     });
-    if (!out.ok) return res.status(400).json({ error: out.error });
-    res.status(201).json({
-      ok: true, datasetId: out.datasetId, rows: out.rows,
-      message: `${out.rows} row(s) received. Open Data to clean, map and import them - nothing is used in dashboards until you do.`,
+    res.set('Retry-After', String(limited.retryAfter));
+    return res.status(429).json({
+      error: `Too many pushes: the limit is ${PUSH_LIMIT} per 10 minutes for a token (and ${PUSH_IP_LIMIT} per address). Nothing was stored. Try again in ${limited.retryAfter} seconds.`,
     });
+  }
+  if (!Buffer.isBuffer(req.body) || !req.body.length) {
+    audit({
+      companyId: connector.company_id, userId: connector.created_by || null,
+      action: 'connector.push_rejected', entityType: 'connector', entityId: connector.id, ip: req.ip,
+      detail: { reason: 'empty_body' },
+    });
+    return res.status(400).json({ error: 'Send the CSV in the request body.' });
+  }
+  const out = runInbound(connector, req.body);
+  audit({
+    companyId: connector.company_id, userId: connector.created_by || null,
+    action: out.ok ? 'connector.pushed' : 'connector.push_rejected',
+    entityType: 'connector', entityId: connector.id, ip: req.ip,
+    detail: { rows: out.rows || 0, datasetId: out.datasetId || null, error: out.error || null },
+  });
+  if (!out.ok) return res.status(400).json({ error: out.error });
+  res.status(201).json({
+    ok: true, datasetId: out.datasetId, rows: out.rows,
+    message: `${out.rows} row(s) received. Open Data to clean, map and import them - nothing is used in dashboards until you do.`,
+  });
   });
 
 /* ---------------- the authenticated API ---------------- */

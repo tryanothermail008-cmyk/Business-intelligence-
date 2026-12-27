@@ -4064,7 +4064,8 @@ async function viewConnectors() {
             <input id="conn-name" placeholder="e.g. Billing nightly export" maxlength="80"></div>
           <div class="field" id="conn-url-field"><label for="conn-url">CSV URL</label>
             <input id="conn-url" placeholder="https://billing.example.com/exports/invoices.csv">
-            <p class="small muted" style="margin:6px 0 0">Must be http or https. Local addresses and cloud metadata endpoints are refused.</p></div>
+            <p class="small muted" style="margin:6px 0 0">Must be http or https — and redirects are re-checked, so a source cannot bounce us to a blocked address. 8-second timeout, 5 MB cap.</p></div>
+          <p class="small muted" style="margin:0 0 10px">Push connectors accept up to 60 pushes per 10 minutes per token (300 per address across all connectors).</p>
           <div class="field"><label for="conn-auth">Auth header (optional)</label>
             <input id="conn-auth" placeholder="Bearer … or Basic …" autocomplete="off">
             <p class="small muted" style="margin:6px 0 0">Stored encrypted, never shown again.</p></div>
@@ -4152,7 +4153,8 @@ async function viewConnectors() {
           connectorTokenNotice = `<div class="card" id="conn-token" style="border-color:var(--ok)"><strong>Token — shown once.</strong>
             <p class="small">POST the CSV to:<br><code class="small" style="word-break:break-all">${esc(url)}</code></p>
             <p class="small muted">Example: <code class="small">curl -X POST --data-binary @invoices.csv -H 'content-type: text/csv' "${esc(url)}"</code></p>
-            <p class="small muted">If you lose it, rotate the token — the old one stops working immediately.</p></div>`;
+            <p class="small muted">If you lose it, rotate the token — the old one stops working immediately.</p>
+            <p class="small muted">The token is limited to 60 pushes per 10 minutes (and 300 per address across all connectors). Over that, a push is refused with a reason and nothing is stored.</p></div>`;
         } else {
           toast('Connector created.', 'ok');
         }

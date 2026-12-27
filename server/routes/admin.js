@@ -608,8 +608,8 @@ router.post('/backups', (req, res) => {
       entityType: 'backup', entityId: filename, ip: null, detail: { sizeBytes: size },
     });
     res.json({
-      ok: true, filename, sizeBytes: size,
-      message: `Backup written to backups/${filename}. Restore is tested with: npm run restore-test`,
+      ok: true, filename, sizeBytes: size, directory: backupDir,
+      message: `Backup written to ${backupDir}/${filename}. Restore is tested with: npm run restore-test`,
     });
   } catch (e) {
     res.status(500).json({ error: 'Backup failed: ' + e.message });

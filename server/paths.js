@@ -14,8 +14,12 @@ const path = require('path');
 const IS_VERCEL = !!process.env.VERCEL;
 const DATA_DIR = process.env.DATA_DIR
   || (IS_VERCEL ? '/tmp/decisionlayer' : path.join(__dirname, '..', 'data'));
+// A backup must sit with the data it belongs to. If DATA_DIR was moved (a
+// mounted volume, /tmp on Vercel), the backups follow it instead of landing in
+// the application directory - which on most hosts is read-only, so the copy
+// would fail exactly when it is needed.
 const BACKUP_DIR = process.env.BACKUP_DIR
-  || (IS_VERCEL ? path.join(DATA_DIR, 'backups') : path.join(__dirname, '..', 'backups'));
+  || (IS_VERCEL || process.env.DATA_DIR ? path.join(DATA_DIR, 'backups') : path.join(__dirname, '..', 'backups'));
 const SAMPLES_DIR = path.join(DATA_DIR, 'samples');
 
 function ensureDirs() {

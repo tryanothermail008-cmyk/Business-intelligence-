@@ -452,3 +452,24 @@ system (the fake one is a local Node server), no scheduled/cron sync (a run is
 started by a person pressing Sync or by the source pushing), and no
 multi-region deployment — the hosting section documents that it does not exist
 rather than pretending it was tested.
+
+---
+
+## 2k. Database readiness check (manual, repeatable)
+
+There is no automated suite for "is the database complete", because the honest
+answer depends on which database you mean. This is the recipe used, and its
+result on this build:
+
+| Check | Command | Result |
+|---|---|---|
+| Every table exists | `SELECT name FROM sqlite_master WHERE type='table'` | **33 tables**, 29 indexes, 3 triggers |
+| Seeded business data | row counts per table | **1 506 rows** — 2 companies, 13 users, 3 cases, 217 findings, 9 actions, 18 ledger entries, 274 invoices, 178 payments, 25 contracts, 7 datasets, 576 raw rows |
+| Empty by design, self-healing | `alert_rules` before/after first `/api/alerts` | **0 → 5** on first visit; `sessions`, `login_attempts`, `invite_tokens`, `schedules`, `email_outbox`, `backup_log`, `connectors`, `connector_runs` fill on use |
+| Upgrading an existing database | build a Step 8 database, run the current `db.js` against it | `users.language` and `connectors`/`connector_runs` added; **all rows kept**; `POST /api/admin/audit/verify` → *"Verified 38 entries. The chain is intact"*; the app boots, logs in and serves dashboards against it |
+| Backups | `POST /api/admin/backups` | written **inside `DATA_DIR`** with the real path in the message; `npm run restore-test` → RESTORE TEST PASSED |
+| Production durability | `GET /api/admin/region` | **`durable: false`** — the Vercel demo keeps SQLite in `/tmp` per instance and re-seeds on cold start |
+
+None of this makes the deployed demo a durable database; it proves the schema,
+the seed, the upgrade path and the backup path are real, and states the one
+thing that is not.

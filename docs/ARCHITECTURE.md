@@ -122,7 +122,7 @@ docs/                 documentation set
   `.tab-strip`, `.attention`, `.empty-state`, `.skeleton`,
   table→cards at ≤760px, bottom nav ≤760px).
 
-## 5. Database (30 tables)
+## 5. Database (33 tables)
 
 | Area | Tables |
 |---|---|
@@ -132,6 +132,7 @@ docs/                 documentation set
 | Detection & decisions | `findings`, `actions`, `ledger` (hash chain), `detection_runs` |
 | Case layer (Phase 6) | `cases`, `case_members`, `case_events`, `case_comments`, `case_handoffs` |
 | Operations | `audit_log` (hash chain), `email_outbox`, `schedules`, `alert_rules`, `settings`, `backup_log` |
+| Connectors (Step 9) | `connectors` (kind pull/inbound, `token_hash` + `token_hint`, encrypted `auth_header`), `connector_runs` (status, rows, dataset, reason) |
 
 Key invariants:
 
@@ -146,6 +147,24 @@ Key invariants:
   sample_mode, security knobs.
 - **`email_outbox.status`** CHECK ∈ (logged, sent) — the app only ever writes
   `logged`.
+- **`connectors.token_hash`** is the only copy of a push token (`sha256`); the
+  clear token is shown once at creation/rotation and never stored.
+  `connector_runs.connector_id` cascades on delete.
+
+### Storage paths and migrations
+
+- `DATA_DIR` decides where the SQLite file, the app key and the sample CSVs
+  live; `BACKUP_DIR` **follows it** unless set explicitly, so a backup always
+  sits with the data it came from (an application directory is often read-only).
+- `migrate()` runs on every `getDb()`: `CREATE TABLE IF NOT EXISTS`, then
+  additive `ALTER TABLE … ADD COLUMN` calls that ignore "duplicate column". It
+  is idempotent and safe to run against an existing database — proved by
+  building a Step 8 database, running the current `db.js` against it, and
+  finding `users.language` + `connectors` added with all rows and both hash
+  chains intact (13 users, 217 findings, 18 ledger entries, 40 audit entries).
+- On Vercel the file lives in `/tmp/decisionlayer` and each cold instance
+  re-seeds itself (`api/index.js`). **That is not durable storage** — see §10
+  of `docs/SECURITY.md` and the region panel in Admin → Security.
 
 ## 6. Auth & session model
 

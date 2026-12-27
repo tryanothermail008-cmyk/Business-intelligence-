@@ -119,7 +119,7 @@ function createSession(req, user, mfaPending) {
 
 const SESSION_ROW_SQL = `
   SELECT s.*, u.email, u.name, u.role, u.business_unit, u.company_id, u.status AS user_status,
-         u.mfa_enabled, u.must_change_password, c.name AS company_name, c.base_currency,
+         u.mfa_enabled, u.must_change_password, u.language, c.name AS company_name, c.base_currency,
          c.is_sample AS company_is_sample
   FROM sessions s
   JOIN users u ON u.id = s.user_id
@@ -242,6 +242,7 @@ function loadSession(req, res, next) {
       companyName: row.company_name, baseCurrency: row.base_currency,
       companyIsSample: !!row.company_is_sample,
       switchedFrom: row.switched_from || null,
+      language: row.language || 'en',
     };
   }
   next();
@@ -504,6 +505,8 @@ function publicUser(u, company) {
     companyIsSample: company ? !!company.is_sample : !!u.company_is_sample,
     mfaEnabled: !!u.mfa_enabled,
     mustChangePassword: !!u.must_change_password,
+    // Step 9: the chosen language follows the account, not the device.
+    language: u.language || 'en',
   };
 }
 

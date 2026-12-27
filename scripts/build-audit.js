@@ -115,8 +115,13 @@ const PROBES = [
   ['Step 8', 'Ask (citations, server figures)', 'admin', 'GET', '/api/chat/suggestions', d => d, 404],
 
   // ---- Step 9: connectors, languages, hosting
-  ['Step 9', 'Connectors (billing / ERP)', 'admin', 'GET', '/api/connectors', d => d, 404],
-  ['Step 9', 'Multi-language (English + French)', 'admin', 'GET', '/api/glossary', d => d && (d.terms || d.glossary)],
+  ['Step 9', 'Connectors (billing / ERP): list + runs', 'admin', 'GET', '/api/connectors', d => d && Array.isArray(d.connectors), 404],
+  ['Step 9', 'Connector catalogue (pull / push), with limits', 'admin', 'GET', '/api/connectors/catalog',
+    d => d && Array.isArray(d.catalog) && (d.catalog || []).length > 0],
+  ['Step 9', 'Language on the account (English + French)', 'admin', 'GET', '/api/auth/me',
+    d => d && d.user && d.user.language],
+  ['Step 9', 'Regional hosting: where it runs, what is not offered', 'admin', 'GET', '/api/admin/region',
+    d => d && d.hosting && Array.isArray(d.notOffered)],
 ];
 
 function label(status, data, count, expectStatus) {

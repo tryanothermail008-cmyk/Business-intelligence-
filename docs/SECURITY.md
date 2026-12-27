@@ -158,7 +158,52 @@ Severity guide, contact order and standing rules (sample mode stays frozen
 during incidents; exports off unless evidential; never delete audit rows)
 are in the plan file.
 
-## 10. Known security gaps (honest list)
+## 10. Connectors, language and hosting (Step 9)
+
+**Connector tokens.** A push connector's URL carries a `dlc_` token
+(24 random bytes, hex). Only `sha256(token)` is stored plus the last 6
+characters as a hint; the token is displayed exactly once, at creation or
+rotation. Pausing a connector makes its token fail immediately (401) and
+rotation invalidates the old one. An unknown token is refused with 401 and is
+**not** audited — there is no company to attribute it to, and a stranger's
+request must never write a row into a tenant's audit chain.
+
+**Connector credentials.** A pull connector's `Authorization` header is
+encrypted with `encryptField` (app key derived from `APP_ENCRYPTION_KEY`), is
+never selected by `listFor()` and never appears in an API response — the UI is
+only told `hasCredential: true`. It is decrypted only inside `runPull`, and a
+key change produces a readable failure ("the stored credential could not be
+read") instead of a silent 401 from the remote side.
+
+**What a connector may reach.** http/https only; `169.254.169.254` and
+`metadata.google.internal` are refused at creation. Responses are capped at
+5 MB (both `Content-Length` and the actual body) and 8 seconds. A sync can only
+create an `uploaded` dataset — never an import, never a decision, never an
+approval.
+
+**Who can do what.** Create/rotate/pause/delete: Admin only. List and Sync:
+Admin and Analyst (the same wall as Data & uploads). Executive and Department
+users get 403 on the whole area, and company scoping is enforced in every
+query (`company_id = req.user.companyId`), so another tenant gets 404 rather
+than somebody else's connector.
+
+**Audit.** `connector.created`, `connector.ran`, `connector.run_failed`,
+`connector.pushed`, `connector.push_rejected`, `connector.updated`,
+`connector.deleted`, `connector.token_rotated` — detail holds host, row counts,
+dataset ids and the failure reason, **never a token or a credential** (proved by
+`step9-tests.js` group I).
+
+**Language.** `PATCH /api/auth/preferences` accepts `en` or `fr` and nothing
+else; the value lives on the user row, so it is scoped to the account and
+survives a sign-out. The change is audited (`user.language_changed`) with the
+code only — no translated text is copied into the audit log.
+
+**Regional hosting.** One deployment serves one region and states it; there is
+no residency guarantee, no per-tenant region and no failover. On the Vercel
+demo the SQLite file lives in `/tmp` and is **not durable** — that is a demo
+caveat, stated on screen, not a promise.
+
+## 11. Known security gaps (honest list)
 
 - No SMTP → email notifications are outbox-only (no delivery, no phishing
   surface either — but no real alerting).
@@ -169,6 +214,11 @@ are in the plan file.
 - No SSO/WebAuthn, no per-company encryption keys, no WAF rules beyond
   platform defaults.
 - Independent pen test outstanding (see §8).
+- Connector tokens have no expiry and no per-token rate limit (rotation is
+  manual); a leaked push token keeps working until someone pauses or rotates it.
+- Connector syncs are started by a person — there is no scheduler, so "nightly"
+  means "the billing system calls us", not "we run at 02:00".
+- No per-company region choice and no multi-region failover (see §10).
 - Leaked-password check is a curated **offline subset**, not the full HIBP
   corpus — deliberate trade-off: offline operation and zero password egress
   beat completeness (the app must not phone home with a typed password).

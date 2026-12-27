@@ -422,3 +422,33 @@ Not automated (see [ROADMAP.md](ROADMAP.md) for automation ideas):
 There is no GitHub Actions workflow yet; suites run manually (roadmap item).
 Suggested future pipeline: `build → verify-security → scenario-tests →
 ui-smoke → restore-test` on a seeded ephemeral DB, serial inside one job.
+
+---
+
+## 2j. `node scripts/step9-tests.js` — Master Build Prompt Step 9 proof
+
+**What:** connectors to billing/ERP exports, language on the account, and the
+regional-hosting statement. The suite stands up a throwaway HTTP server that
+pretends to be a billing system's CSV export (it can answer, 404, hang, serve a
+7 MB file, demand a bearer token or return nothing), drives the real connector
+API against it, then opens the real Connectors and Settings screens in jsdom.
+
+**9 groups / 109 checks:**
+
+| # | Group | Proves |
+|---|---|---|
+| A | What a connector honestly is | exactly two connector kinds exist (pull, push); the manual upload is shown as the comparison point; every entry states its limits; the catalogue names what is **not** supported (no vendor app store, no OAuth, no two-way sync) |
+| B | Push delivers rows | an admin creates a push connector; the token is shown once and only its `sha256` is stored; a caller **with no session** can post a CSV; the rows become a dataset + raw rows (`status = uploaded`, not imported); the push is audited with its row count; an unknown token gets 401 and creates no dataset; an empty push is refused and audited with `empty_body` |
+| C | Pull delivers rows, and fails loudly | the file is fetched with the stored bearer header (the fake system records it), rows land as a dataset, the run is recorded with rows + dataset, and the connector remembers `last_run_at/last_status/last_rows`; a 404, an empty file, a 7 MB file and a source that never answers each produce a **failed** run with a reason a human can act on, nothing imported, and an audit entry; the timeout fires near the 8 s limit |
+| D | Safety rails | metadata endpoint (`169.254.169.254`) and non-http schemes are refused at creation; a nameless connector is refused; analyst can list and sync but cannot create or delete; executive and department users get 403 on the list; signed-out gets 401; pausing kills the token immediately; rotation kills the old token and the new one works; another company cannot see or run these connectors |
+| E | Delivered rows wait for a human | a second sync makes a second dataset; **no findings appear** from syncing alone; the new dataset shows on the Data screen as an upload ready to clean and map |
+| F | Language | `languages()` offers en + fr; both dictionaries have the same 116 keys, no blanks; all 90 `T()` keys the app asks for exist in both; the Settings screen really switches the menu, phone bar and sign-out to French and sets `<html lang>`; no menu label ever shows a raw key; the choice is saved to the **account** (`users.language`), survives a fresh sign-in, and an unknown language is refused without overwriting the current choice; the change is audited |
+| G | Regional hosting | `/api/admin/region` names the platform and region, says `durable: false`, states one-deployment-one-region, and lists what is **not offered** (per-company region, residency guarantee, failover); every option carries a trade-off, the managed-database option is labelled "not built", and the payload says none of it is a switch on the screen; an analyst gets 403 |
+| H | The Connectors screen | real jsdom render: connectors and run history appear, the "not in dashboards until imported" note and the "not supported" list are on screen, the token **hint** shows instead of the token, the menu links to it, and the screen raises no script errors |
+| I | Audit trail | all seven connector actions are in the audit log, and no audit entry contains a token or a credential |
+
+**Not covered:** no real browser (layout/CSS unproven), no real billing or ERP
+system (the fake one is a local Node server), no scheduled/cron sync (a run is
+started by a person pressing Sync or by the source pushing), and no
+multi-region deployment — the hosting section documents that it does not exist
+rather than pretending it was tested.

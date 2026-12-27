@@ -81,6 +81,13 @@ app.use('/api/forecast', require('./routes/forecast'));
 app.use('/api/alerts', require('./routes/alerts'));
 app.use('/api/schedules', require('./routes/schedules'));
 app.use('/api/screening', require('./routes/screening'));
+// Step 9 connectors. The inbound router sits OUTSIDE the session wall on
+// purpose: its per-connector token is the credential (hashed at rest).
+{
+  const connectorsRoute = require('./routes/connectors');
+  app.use('/api/connectors', connectorsRoute.router);
+  app.use('/api/connector-in', connectorsRoute.inbound);
+}
 app.use('/api/cases', require('./routes/cases'));
 app.use('/api', require('./routes/public')); // no-auth sample preview (before authed /api routes)
 app.use('/api', require('./routes/misc'));

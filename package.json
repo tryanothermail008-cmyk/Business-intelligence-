@@ -21,7 +21,8 @@
     "test:step6": "node --experimental-sqlite scripts/step6-tests.js",
     "test:step7": "node --experimental-sqlite scripts/step7-tests.js",
     "test:step8": "node --experimental-sqlite scripts/step8-tests.js",
-    "audit": "node scripts/build-audit.js"
+    "audit": "node scripts/build-audit.js",
+    "test:step9": "node --experimental-sqlite scripts/step9-tests.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

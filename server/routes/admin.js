@@ -521,6 +521,71 @@ router.put('/security', (req, res) => {
   res.json({ ok: true, message: 'Settings saved.' });
 });
 
+/* ---------------- where this deployment actually runs (Step 9) ---------------- */
+
+router.get('/region', (req, res) => {
+  const { IS_VERCEL, DATA_DIR } = require('../paths');
+  const region = process.env.VERCEL_REGION || process.env.REGION || 'local';
+  res.json({
+    hosting: {
+      platform: IS_VERCEL ? 'Vercel (serverless function)' : 'a single server (node)',
+      region,
+      regionLabel: REGION_LABELS[region] || region,
+      databasePath: IS_VERCEL ? "inside the function's /tmp (ephemeral)" : DATA_DIR,
+      durable: false,
+      note: IS_VERCEL
+        ? 'This demo runs as one serverless function with an SQLite file in /tmp: data survives while the instance is warm, and the instance is recycled. That is fine for a demo and NOT how a customer deployment should run.'
+        : 'One node process with an SQLite file on disk. That is a real deployment, not a cluster.',
+    },
+    options: [
+      {
+        key: 'same-region',
+        title: 'Keep the region you are in',
+        effect: `Everything stays in ${REGION_LABELS[region] || region}. Nothing to do.`,
+        tradeOff: 'Latency for users far from this region; no second copy if the region has an outage.',
+      },
+      {
+        key: 'move-region',
+        title: 'Redeploy into another region',
+        effect: 'Set the project\'s function region (e.g. eu-west-1 for Europe, af-south-1 for Southern Africa) and redeploy. The code does not change.',
+        tradeOff: 'A redeploy, and a fresh database if the file lives in /tmp - the data has to be exported and re-imported.',
+      },
+      {
+        key: 'managed-db',
+        title: 'Move the database to a managed service in a chosen region',
+        effect: 'Replace the SQLite file with a hosted database in the region you need; the app talks to it over the network.',
+        tradeOff: 'Not built here. db.js is written around a synchronous SQLite driver, so this is a real piece of work, not a setting.',
+      },
+    ],
+    notOffered: [
+      'Per-company region choice: one deployment serves one region.',
+      'A data-residency guarantee: this demo persistence is ephemeral.',
+      'Automatic failover between regions.',
+    ],
+    honesty: 'These are the options as they are, including the ones that are not built. None of them is a switch you can flip on this screen.',
+  });
+});
+
+const REGION_LABELS = {
+  local: 'this machine',
+  iad1: 'Washington, D.C., USA (iad1)',
+  sfo1: 'San Francisco, USA (sfo1)',
+  cle1: 'Cleveland, USA (cle1)',
+  pdx1: 'Portland, USA (pdx1)',
+  lhr1: 'London, UK (lhr1)',
+  cdg1: 'Paris, France (cdg1)',
+  fra1: 'Frankfurt, Germany (fra1)',
+  arn1: 'Stockholm, Sweden (arn1)',
+  dub1: 'Dubai, UAE (dub1)',
+  bom1: 'Mumbai, India (bom1)',
+  sin1: 'Singapore (sin1)',
+  hnd1: 'Tokyo, Japan (hnd1)',
+  syd1: 'Sydney, Australia (syd1)',
+  gru1: 'São Paulo, Brazil (gru1)',
+  af1: 'Southern Africa (af1)',
+  jnb1: 'Johannesburg, South Africa (jnb1)',
+};
+
 /* ---------------- backups ---------------- */
 
 router.post('/backups', (req, res) => {

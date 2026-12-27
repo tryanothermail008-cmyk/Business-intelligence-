@@ -374,3 +374,44 @@ Glossary labels (exact) used throughout:
   money-cell / bar / activity / empty-state components, print rules.
 - **Honesty**: no client-side arithmetic, no decorative metrics, empty
   states instead of invented numbers, SAMPLE labelling untouched.
+
+## 19. Connectors, language and regional hosting (Master Build Prompt Step 9)
+
+### Connectors (`#/connectors` — Admin and Analyst)
+A connector moves a billing or ERP **export** into the same pipeline a manual
+upload uses. Two kinds, nothing else:
+
+- **Pull** — a URL that returns CSV. Optional `Authorization` header (bearer or
+  basic), stored encrypted and never returned by the API. Sync is pressed by a
+  person; the schedule belongs to the source system. 8-second timeout, 5 MB
+  cap, http/https only, cloud-metadata addresses refused.
+- **Push** — a private address with a per-connector token (`dlc_…`). The token
+  is shown once, its `sha256` is stored, and it can be rotated. Pausing the
+  connector kills the token immediately. Callers need no session: the token
+  *is* the credential.
+
+Both create a dataset with raw rows in `uploaded` status — **cleaning, field
+mapping and import remain manual**, so a sync can never change a dashboard
+figure on its own. Every run is recorded (status, rows, dataset, reason);
+failures read like "127.0.0.1:4599 answered 404", "the source did not answer
+within 8 seconds", "that file is larger than 5 MB". Seven audit actions cover
+the lifecycle. The screen states what is **not** supported in the same place
+it states what is: no vendor app store, no OAuth consent flow, no two-way
+sync, no streaming — a connector is a file transfer with a human in front of it.
+
+### Language on the account
+`users.language` (`en` or `fr`), set in Settings, applied to the menu, the
+phone bar, the More sheet and sign-out, and stored per person rather than per
+browser. A third language is refused rather than silently falling back to
+English. Long reports and findings are still English and the Settings screen
+says so — a translated label over an English paragraph is honest; a machine
+translation of a financial sentence would not be.
+
+### Regional hosting, stated
+`GET /api/admin/region` (Admin → Security) prints where this deployment runs,
+in which region, where the database file lives, and **that it is not durable**
+on the Vercel demo (`/tmp` per instance). It lists what is not offered — a
+per-company region choice, a data-residency guarantee, failover between
+regions — and the three real options with their costs, including the one that
+is "not built" (moving SQLite to a hosted database is a rewrite of `db.js`, not
+a setting). It is a statement of fact, not a region picker.

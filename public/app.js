@@ -522,6 +522,11 @@ function forcePasswordChange() {
 /* ---------------- app shell ---------------- */
 function enterApp(user, me = null) {
   state.user = user;
+  // The account's language wins over whatever this device had before.
+  if (window.__I18N && user.language) {
+    try { window.__I18N.setLang(user.language); } catch (e) { /* keep device default */ }
+  }
+  applyI18nChrome();
   setAppChrome(true);
   $('#auth-root').hidden = true;
   $('#auth-root').innerHTML = '';
@@ -538,6 +543,10 @@ function enterApp(user, me = null) {
   $('#nav-data-li').hidden = !canData;
   $('#nav-screening').hidden = !canData;
   $('#more-admin').hidden = user.role !== 'admin';
+  const connLi = $('#nav-connectors-li');
+  if (connLi) connLi.hidden = !canData;
+  const connMore = $('#more-connectors');
+  if (connMore) connMore.hidden = !canData;
   $('#menu-switch-user').hidden = !(user.role === 'admin' && user.companyIsSample);
   renderViewingBanner(me && me.viewingAs);
   // Change the hash (which triggers route via hashchange) or route directly -
@@ -698,6 +707,7 @@ const routes = [
   [/^#\/ask$/, viewAsk],
   [/^#\/forecast$/, viewForecast],
   [/^#\/alerts$/, viewAlerts],
+  [/^#\/connectors$/, viewConnectors],
   [/^#\/profile$/, viewProfile],
   [/^#\/admin\/users$/, viewAdminUsers],
   [/^#\/admin\/metrics$/, viewAdminMetrics],
@@ -705,6 +715,50 @@ const routes = [
   [/^#\/admin\/security$/, viewAdminSecurity],
   [/^#\/admin$/, () => { location.hash = '#/admin/users'; }],
 ];
+
+/**
+ * Step 9: translate the app chrome (menu, phone bar, More sheet, sign-out).
+ * Only what is actually in the dictionary changes - anything else stays in
+ * English rather than showing a raw key, and the Settings screen says so.
+ */
+const NAV_I18N = {
+  home: 'nav.home', cases: 'nav.cases', findings: 'nav.findings', actions: 'nav.actions',
+  reports: 'nav.reports', ask: 'nav.ask', forecast: 'nav.forecast', alerts: 'nav.alerts',
+  data: 'nav.data', screening: 'nav.screening', connectors: 'nav.connectors',
+  settings: 'nav.settings', admin: 'nav.admin', profile: 'nav.profile',
+  portfolio: 'nav.cases',
+};
+const HREF_I18N = {
+  '#/findings': 'nav.findings', '#/data': 'nav.data', '#/screening': 'nav.screening',
+  '#/dashboards/executive': 'nav.group.dashboards', '#/portfolio': 'nav.reports',
+  '#/ask': 'nav.ask', '#/forecast': 'nav.forecast', '#/alerts': 'nav.alerts',
+  '#/connectors': 'nav.connectors', '#/settings': 'nav.settings',
+  '#/profile': 'nav.profile', '#/admin/users': 'nav.admin',
+};
+
+function applyI18nChrome() {
+  if (!window.__I18N) return;
+  const T = (k) => window.__I18N.t(k);
+  document.documentElement.lang = window.__I18N.lang || 'en';
+  $$('.nav-list a[data-nav]').forEach(a => {
+    const key = NAV_I18N[a.dataset.nav];
+    const span = a.querySelector('span:last-child') || a.querySelector('span');
+    if (key && span) span.textContent = T(key);
+  });
+  $$('.bottom-nav [data-bnav]').forEach(a => {
+    const key = NAV_I18N[a.dataset.bnav];
+    const small = a.querySelector('small');
+    if (key && small) small.textContent = T(key);
+  });
+  const moreBtn = $('#more-sheet-btn');
+  if (moreBtn && moreBtn.querySelector('small')) moreBtn.querySelector('small').textContent = T('nav.more');
+  $$('#more-sheet a').forEach(a => {
+    const key = HREF_I18N[a.getAttribute('href')];
+    if (key) a.textContent = T(key);
+  });
+  const lo = $('#more-logout');
+  if (lo) lo.textContent = T('common.signout');
+}
 
 function setActiveNav(key) {
   $$('.nav-list a, .foot-link').forEach(a => {
@@ -722,6 +776,7 @@ function setActiveNav(key) {
 function route() {
   if (!state.user) return routeUnauth(location.hash || '#/');
   const hash = location.hash || '#/home';
+  if (!hash.startsWith('#/connectors')) connectorTokenNotice = null;
   $('#sidebar').classList.remove('open');
   for (const [re, fn] of routes) {
     const m = hash.match(re);
@@ -3928,6 +3983,225 @@ function renderForecast(fc) {
 /* ============================================================
    PHASE 4: ALERTS + SCHEDULED EMAILS
    ============================================================ */
+/* ---------------- connectors (Step 9) ----------------
+ * Honest framing: a connector moves a file from a billing/ERP system into the
+ * same upload pipeline a manual CSV uses. It does not map fields, does not
+ * push anything back, and does not claim a native Xero/SAP integration.
+ *
+ * A token is shown once, so it survives the re-render that follows creation -
+ * and is dropped as soon as you navigate away from the Connectors screen.
+ */
+let connectorTokenNotice = null;
+
+async function viewConnectors() {
+  const seq = ++viewSeq;
+  setActiveNav('connectors');
+  const v = $('#view');
+  const u = state.user || {};
+  const isAdmin = u.role === 'admin';
+  const canSync = ['admin', 'analyst'].includes(u.role);
+  v.innerHTML = `<h1>Connectors</h1><p class="page-sub">Loading…</p>`;
+  let cat = { catalog: {}, notSupported: [] };
+  let list = { connectors: [], runs: [] };
+  try {
+    [cat, list] = await Promise.all([
+      api('/api/connectors/catalog'),
+      api('/api/connectors'),
+    ]);
+  } catch (e) {
+    if (seq !== viewSeq) return;
+    v.innerHTML = `<h1>Connectors</h1><div class="card"><p>${esc(e.message)}</p></div>`;
+    return;
+  }
+  if (seq !== viewSeq) return;
+  const cons = list.connectors || [];
+  const runs = list.runs || [];
+
+  const statusChip = (c) => {
+    if (!c.enabled) return '<span class="chip chip-warn">Paused</span>';
+    if (c.last_status === 'ok') return '<span class="chip chip-ok">Last sync worked</span>';
+    if (c.last_status === 'failed') return '<span class="chip chip-bad">Last sync failed</span>';
+    return '<span class="chip">Never run</span>';
+  };
+  const host = (u2) => { try { return new URL(u2).host; } catch (e) { return '—'; } };
+
+  v.innerHTML = `
+    <h1>Connectors</h1>
+    <p class="page-sub">Get billing and ERP exports into the same pipeline as a manual upload — on a schedule you set in your own system, or on demand. Every run is recorded, and a failure says why.</p>
+
+    <div class="card section">
+      <h2>What a connector does — and what it does not</h2>
+      <div class="grid grid-2">
+        <div>
+          <p class="small"><strong>It does:</strong></p>
+          <ul class="small muted" style="margin:0 0 0 18px">
+            <li>fetch a CSV export from a URL you give us (with an optional header), or</li>
+            <li>receive a CSV your system pushes to a private address and token,</li>
+            <li>file it as a new dataset, exactly like an upload — same cleaning, same field mapping, same import step,</li>
+            <li>record every run: when, how many rows, and the reason if it failed.</li>
+          </ul>
+        </div>
+        <div>
+          <p class="small"><strong>It does not:</strong></p>
+          <ul class="small muted" style="margin:0 0 0 18px">
+            ${(cat.notSupported || []).map(x => `<li>${esc(x)}</li>`).join('')}
+          </ul>
+        </div>
+      </div>
+    </div>
+
+    ${isAdmin ? `
+    <div class="card section">
+      <h2>Add a connector</h2>
+      <div class="grid grid-2">
+        <div>
+          <div class="field"><label for="conn-kind">Type</label>
+            <select id="conn-kind">
+              <option value="pull">Pull a CSV from a URL (billing / ERP export)</option>
+              <option value="inbound">Receive a push (my system posts the CSV)</option>
+            </select></div>
+          <div class="field"><label for="conn-name">Name</label>
+            <input id="conn-name" placeholder="e.g. Billing nightly export" maxlength="80"></div>
+          <div class="field" id="conn-url-field"><label for="conn-url">CSV URL</label>
+            <input id="conn-url" placeholder="https://billing.example.com/exports/invoices.csv">
+            <p class="small muted" style="margin:6px 0 0">Must be http or https. Local addresses and cloud metadata endpoints are refused.</p></div>
+          <div class="field"><label for="conn-auth">Auth header (optional)</label>
+            <input id="conn-auth" placeholder="Bearer … or Basic …" autocomplete="off">
+            <p class="small muted" style="margin:6px 0 0">Stored encrypted, never shown again.</p></div>
+          <p class="small muted">Name it after the system it comes from (e.g. “Xero invoices”, “SAP AR export”) — we do not claim a native integration with any of them; it is a file transfer.</p>
+          <button class="btn btn-primary" id="conn-create">Create connector</button>
+          <div id="conn-create-out" class="small" style="margin-top:10px">${connectorTokenNotice || ''}</div>
+        </div>
+        <div>
+          <p class="small"><strong>Which fits?</strong></p>
+          ${Object.values(cat.catalog || {}).map(c => `
+            <p class="small" style="margin:0 0 10px"><strong>${esc(c.name)}</strong><br>
+            <span class="muted">${esc(c.how)}</span><br>
+            <em class="muted">Good for: ${esc(c.goodFor)}</em></p>`).join('')}
+        </div>
+      </div>
+    </div>` : ''}
+
+    <div class="card section">
+      <h2>Your connectors (${cons.length})</h2>
+      ${cons.length === 0 ? '<p class="muted">None yet. A connector only appears here once it is created — nothing is pre-connected.</p>' : `
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>Name</th><th>Type</th><th>Target</th><th>State</th><th>Last run</th><th>Rows</th><th></th></tr></thead>
+        <tbody>
+          ${cons.map(c => `<tr>
+            <td><strong>${esc(c.name)}</strong>${c.kind === 'inbound' && c.token_hint ? `<br><span class="small muted">token ends …${esc(c.token_hint)}</span>` : ''}
+              ${c.hasCredential ? '<br><span class="small muted">auth header stored</span>' : ''}</td>
+            <td>${c.kind === 'pull' ? 'Pull from URL' : 'Push to us'}</td>
+            <td class="small">${c.kind === 'pull' ? esc(host(c.url)) : 'Private address + token'}</td>
+            <td>${statusChip(c)}</td>
+            <td class="small">${c.last_run_at ? esc(new Date(c.last_run_at).toLocaleString()) : '—'}</td>
+            <td class="small">${c.last_rows == null ? '—' : esc(String(c.last_rows))}</td>
+            <td class="row-actions">
+              ${canSync && c.kind === 'pull' && c.enabled ? `<button class="btn btn-sm" data-sync="${c.id}">Sync now</button>` : ''}
+              ${isAdmin ? `<button class="btn btn-sm" data-toggle="${c.id}">${c.enabled ? 'Pause' : 'Resume'}</button>
+              ${c.kind === 'inbound' ? `<button class="btn btn-sm" data-rotate="${c.id}">New token</button>` : ''}
+              <button class="btn btn-sm" data-del="${c.id}">Delete</button>` : ''}
+            </td></tr>`).join('')}
+        </tbody></table></div>`}
+      <div id="conn-action-out" class="small" style="margin-top:10px"></div>
+    </div>
+
+    <div class="card section">
+      <h2>Runs (${runs.length})</h2>
+      ${runs.length === 0 ? '<p class="muted">No runs yet. Press Sync now, or have your billing system push to its address.</p>' : `
+      <div class="table-wrap"><table class="table">
+        <thead><tr><th>When</th><th>Connector</th><th>Result</th><th>Rows</th><th>Detail</th><th>Dataset</th></tr></thead>
+        <tbody>
+          ${runs.slice(0, 40).map(r => `<tr>
+            <td class="small">${esc(new Date(r.started_at).toLocaleString())}</td>
+            <td class="small">${esc(r.connector_name || '—')}</td>
+            <td>${r.status === 'ok' ? '<span class="chip chip-ok">Worked</span>' : '<span class="chip chip-bad">Failed</span>'}</td>
+            <td class="small">${r.rows == null ? '—' : esc(String(r.rows))}</td>
+            <td class="small">${esc(r.message || '—')}</td>
+            <td class="small">${r.dataset_id ? `<a href="#/data">#${r.dataset_id}</a>` : '—'}</td>
+          </tr>`).join('')}
+        </tbody></table></div>
+      <p class="small muted" style="margin-top:8px">A run that worked only means the file arrived. The rows are not in any dashboard until you clean, map and import the dataset under Data &amp; uploads.</p>`}
+    </div>
+  `;
+
+  const out = $('#conn-action-out');
+  const refresh = () => { if (location.hash.startsWith('#/connectors')) route(); };
+
+  if (isAdmin) {
+    const kindSel = $('#conn-kind');
+    const syncFields = () => {
+      const isPull = kindSel.value === 'pull';
+      $('#conn-url-field').hidden = !isPull;
+      $('#conn-auth').parentElement.hidden = !isPull;
+    };
+    if (kindSel) { kindSel.onchange = syncFields; syncFields(); }
+    $('#conn-create').onclick = async () => {
+      const name = $('#conn-name').value.trim();
+      if (!name) return toast('Give the connector a name.', 'bad');
+      const body = { name, kind: kindSel.value };
+      if (kindSel.value === 'pull') {
+        body.url = $('#conn-url').value.trim();
+        const h = $('#conn-auth').value.trim();
+        if (h) body.credential = h;
+      }
+      try {
+        const r = await api('/api/connectors', { method: 'POST', body });
+        if (r.connector && r.connector.kind === 'inbound' && r.token) {
+          const url = location.origin + r.inboundUrl;
+          connectorTokenNotice = `<div class="card" id="conn-token" style="border-color:var(--ok)"><strong>Token — shown once.</strong>
+            <p class="small">POST the CSV to:<br><code class="small" style="word-break:break-all">${esc(url)}</code></p>
+            <p class="small muted">Example: <code class="small">curl -X POST --data-binary @invoices.csv -H 'content-type: text/csv' "${esc(url)}"</code></p>
+            <p class="small muted">If you lose it, rotate the token — the old one stops working immediately.</p></div>`;
+        } else {
+          toast('Connector created.', 'ok');
+        }
+      } catch (e) { toast(e.message, 'bad'); return; }
+      route();
+    };
+  }
+
+  v.querySelectorAll('[data-sync]').forEach(b => {
+    b.onclick = async () => {
+      b.disabled = true; b.textContent = 'Syncing…';
+      try {
+        const r = await api(`/api/connectors/${b.dataset.sync}/run`, { method: 'POST' });
+        toast(r.message || 'Synced.', r.ok ? 'ok' : 'bad');
+      } catch (e) { toast(e.message, 'bad'); }
+      refresh();
+    };
+  });
+  v.querySelectorAll('[data-toggle]').forEach(b => {
+    b.onclick = async () => {
+      const c = cons.find(x => String(x.id) === b.dataset.toggle);
+      try { await api(`/api/connectors/${b.dataset.toggle}`, { method: 'PUT', body: { enabled: !c.enabled } }); }
+      catch (e) { return toast(e.message, 'bad'); }
+      refresh();
+    };
+  });
+  v.querySelectorAll('[data-rotate]').forEach(b => {
+    b.onclick = async () => {
+      if (!confirm('The current token stops working immediately. Continue?')) return;
+      try {
+        const r = await api(`/api/connectors/${b.dataset.rotate}/rotate`, { method: 'POST' });
+        const url = location.origin + r.inboundUrl;
+        connectorTokenNotice = `<div class="card" id="conn-token" style="border-color:var(--ok)"><strong>New token — shown once.</strong>
+          <p class="small" style="word-break:break-all"><code class="small">${esc(url)}</code></p></div>`;
+        toast('Token rotated.', 'ok');
+        route();
+      } catch (e) { toast(e.message, 'bad'); }
+    };
+  });
+  v.querySelectorAll('[data-del]').forEach(b => {
+    b.onclick = async () => {
+      if (!confirm('Delete this connector? Datasets it already created stay.')) return;
+      try { await api(`/api/connectors/${b.dataset.del}`, { method: 'DELETE' }); }
+      catch (e) { return toast(e.message, 'bad'); }
+      refresh();
+    };
+  });
+}
+
 async function viewAlerts() {
   const seq = ++viewSeq;
   setActiveNav('alerts');
@@ -4497,9 +4771,10 @@ async function viewAdminSecurity() {
   const v = $('#view');
   v.innerHTML = `<h1>Security &amp; settings</h1><div class="skeleton" style="height:240px"></div>`;
   try {
-    const [sec, fx, backups, sess] = await Promise.all([
+    const [sec, fx, backups, sess, reg] = await Promise.all([
       api('/api/admin/security'), api('/api/admin/fx'), api('/api/admin/backups'),
       api('/api/admin/security/sessions').catch(() => null),
+      api('/api/admin/region').catch(() => null),
     ]);
     if (seq !== viewSeq) return;
     v.innerHTML = `
@@ -4591,6 +4866,23 @@ async function viewAdminSecurity() {
               : '<span class="small muted">No backups yet.</span>'}
           </div>
         </div>
+
+        ${reg ? `
+        <div class="card" id="region-card" style="grid-column:1/-1">
+          <div class="card-title"><h3 style="margin:0">Where this deployment runs</h3>
+            <span class="badge badge-neutral">${esc(reg.hosting.regionLabel)}</span></div>
+          <p class="small"><strong>${esc(reg.hosting.platform)}</strong> · database: <code class="small">${esc(reg.hosting.databasePath)}</code>
+            ${reg.hosting.durable ? '' : '<span class="badge badge-warn">not durable</span>'}</p>
+          <p class="small muted">${esc(reg.hosting.note)}</p>
+          <div class="table-wrap"><table class="data">
+            <thead><tr><th>Option</th><th>What it means</th><th>What it costs you</th></tr></thead>
+            <tbody>${reg.options.map(o => `<tr>
+              <td><strong>${esc(o.title)}</strong></td><td class="small">${esc(o.effect)}</td><td class="small muted">${esc(o.tradeOff)}</td>
+            </tr>`).join('')}</tbody></table></div>
+          <p class="small" style="margin-top:10px"><strong>Not offered:</strong></p>
+          <ul class="small muted" style="margin:0 0 0 18px">${reg.notOffered.map(x => `<li>${esc(x)}</li>`).join('')}</ul>
+          <p class="small muted" style="margin-top:8px">${esc(reg.honesty)}</p>
+        </div>` : ''}
 
         <div class="card" style="grid-column:1/-1">
           <div class="card-title"><h3 style="margin:0">FX rates <span class="badge badge-sample">sample reference data</span></h3>
@@ -4724,7 +5016,13 @@ function viewSettings() {
         <label class="issue-check" style="margin-top:8px"><input type="checkbox" id="notif-email"> Email digests (sample mode logs emails, never sends them)</label>
         <p class="small muted">Stored on this device in sample mode.</p></div>
       <div class="card"><h2>Language and currency</h2>
-        <p class="small muted">English (UK) · Nigerian naira (NGN). More languages are on the way — every figure already shows its currency.</p></div>
+        <div class="field" style="margin:0 0 10px"><label for="set-lang">Language</label>
+          <select id="set-lang">
+            <option value="en" ${(u.language || 'en') === 'en' ? 'selected' : ''}>English</option>
+            <option value="fr" ${(u.language || 'en') === 'fr' ? 'selected' : ''}>Français (French)</option>
+          </select></div>
+        <p class="small muted" id="lang-note">The menu, buttons and the sign-in screens are translated. Long reports and findings are still English — the screen that matters (a figure and where it came from) is translated, the paragraphs around it are not yet. Your choice is saved to your account, so it follows you to another device.</p>
+        <p class="small muted">Currency: ${esc(u.baseCurrency || 'NGN')} — set per company, every figure shows it.</p></div>
       <div class="card"><h2>Privacy and data</h2>
         <p class="small muted">Only the data the app needs is collected. Sample mode never uses real customer data. Ask your Admin to delete data on request — retention settings live under Admin → Security.</p>
         <a class="btn btn-sm" href="#/admin/security">Security &amp; retention (Admin)</a></div>
@@ -4746,6 +5044,21 @@ function viewSettings() {
     document.documentElement.setAttribute('data-theme', e.target.value);
     try { localStorage.setItem('dl-theme', e.target.value); } catch (err) { /* private mode */ }
   };
+  // Language: saved to the account (PATCH /api/auth/preferences) and applied to
+  // the chrome immediately. Body text stays English — the note says so.
+  const langSel = $('#set-lang');
+  if (langSel) {
+    langSel.onchange = async (e) => {
+      const lang = e.target.value;
+      window.__I18N.setLang(lang);
+      try {
+        await api('/api/auth/preferences', { method: 'PATCH', body: { language: lang } });
+        state.user.language = lang;
+        toast(lang === 'fr' ? 'Langue enregistrée.' : 'Language saved.', 'ok');
+      } catch (err) { toast(err.message, 'bad'); }
+      applyI18nChrome();
+    };
+  }
   $('#set-help').onclick = openHelp;
   try {
     const prefs = JSON.parse(localStorage.getItem('dl-notif') || '{"inapp":true,"email":false}');

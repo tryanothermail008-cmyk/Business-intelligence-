@@ -143,6 +143,26 @@ router.post('/mfa/disable', requireAuth, (req, res) => {
   res.json({ ...r, message: 'Two-factor authentication turned off.' });
 });
 
+/**
+ * Step 9: language preference. Stored on the account so it follows the person
+ * to another device. Only the two languages that actually exist are accepted -
+ * a third would silently fall back to English, which would be a lie.
+ */
+const LANGUAGES = ['en', 'fr'];
+router.patch('/preferences', requireAuth, (req, res) => {
+  const db = getDb();
+  const lang = String((req.body || {}).language || '').toLowerCase();
+  if (!LANGUAGES.includes(lang)) {
+    return res.status(400).json({ error: `Choose one of: ${LANGUAGES.join(', ')}.` });
+  }
+  db.prepare('UPDATE users SET language = ? WHERE id = ?').run(lang, req.user.id);
+  audit({
+    companyId: req.user.companyId, userId: req.user.id, action: 'user.language_changed',
+    entityType: 'user', entityId: req.user.id, ip: req.ip, detail: { language: lang },
+  });
+  res.json({ ok: true, language: lang, message: lang === 'fr' ? 'Langue enregistrée.' : 'Language saved.' });
+});
+
 router.post('/sessions/revoke-others', requireAuth, (req, res) => {
   const db = getDb();
   db.prepare('UPDATE sessions SET revoked = 1 WHERE user_id = ? AND id != ?')

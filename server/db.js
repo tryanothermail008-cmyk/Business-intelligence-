@@ -573,6 +573,46 @@ CREATE INDEX IF NOT EXISTS idx_datasets_company ON datasets(company_id, status);
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_findings_case ON findings(case_id)'); } catch (e) {}
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_actions_case ON actions(case_id)'); } catch (e) {}
   try { db.exec('CREATE INDEX IF NOT EXISTS idx_ledger_case ON ledger(case_id)'); } catch (e) {}
+
+  // Step 9: a person's chosen language travels with their account, not the device.
+  addColumn("ALTER TABLE users ADD COLUMN language TEXT NOT NULL DEFAULT 'en'");
+
+  // Step 9: connectors (billing / ERP) and every sync run they perform.
+  // A connector is a pipe, not a magic integration: it delivers a CSV into the
+  // same cleaning -> mapping -> import pipeline as a manual upload.
+  try {
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS connectors (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id INTEGER NOT NULL REFERENCES companies(id),
+      name TEXT NOT NULL,
+      kind TEXT NOT NULL CHECK (kind IN ('pull','inbound')),
+      url TEXT,
+      token_hash TEXT,
+      token_hint TEXT,
+      auth_header TEXT,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      last_run_at TEXT,
+      last_status TEXT,
+      last_rows INTEGER
+    );
+    CREATE TABLE IF NOT EXISTS connector_runs (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id INTEGER NOT NULL REFERENCES companies(id),
+      connector_id INTEGER NOT NULL REFERENCES connectors(id) ON DELETE CASCADE,
+      started_at TEXT NOT NULL,
+      finished_at TEXT,
+      status TEXT NOT NULL CHECK (status IN ('ok','failed')),
+      rows INTEGER NOT NULL DEFAULT 0,
+      dataset_id INTEGER,
+      triggered_by TEXT NOT NULL,
+      message TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_connector_runs ON connector_runs(connector_id);
+    `);
+  } catch (e) { /* already there */ }
 }
 
 function nowIso() { return new Date().toISOString(); }

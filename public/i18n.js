@@ -8,6 +8,27 @@
   const STRINGS = {
     en: {
       'app.name': 'Decision Layer',
+      'nav.home': 'Overview',
+      'nav.cases': 'Cases',
+      'nav.findings': 'Findings',
+      'nav.actions': 'Actions',
+      'nav.reports': 'Reports',
+      'nav.ask': 'Ask',
+      'nav.forecast': 'Forecast',
+      'nav.alerts': 'Alerts',
+      'nav.data': 'Data & uploads',
+      'nav.screening': 'Company screening',
+      'nav.connectors': 'Connectors',
+      'nav.settings': 'Settings',
+      'nav.admin': 'Admin',
+      'nav.profile': 'Profile & security',
+      'nav.more': 'More',
+      'nav.group.dashboards': 'Dashboards',
+      'nav.group.workspace': 'Workspace',
+      'nav.group.data': 'Data management',
+      'nav.group.admin': 'Administration',
+      'common.signout': 'Sign out',
+      'connectors.title': 'Connectors',
       'welcome.promise': 'Find the money your company is losing, decide what to do, and prove it came back.',
       'welcome.sub': 'Decision Layer sits on top of your existing data and reports — it does not replace them. It turns them into clear cases people can review, approve and close.',
       'welcome.signin': 'Sign in',
@@ -106,6 +127,27 @@
     },
     fr: {
       'app.name': 'Decision Layer',
+      'nav.home': 'Vue d’ensemble',
+      'nav.cases': 'Dossiers',
+      'nav.findings': 'Constats',
+      'nav.actions': 'Actions',
+      'nav.reports': 'Rapports',
+      'nav.ask': 'Demander',
+      'nav.forecast': 'Prévisions',
+      'nav.alerts': 'Alertes',
+      'nav.data': 'Données et imports',
+      'nav.screening': 'Analyse d’entreprise',
+      'nav.connectors': 'Connecteurs',
+      'nav.settings': 'Paramètres',
+      'nav.admin': 'Administration',
+      'nav.profile': 'Profil et sécurité',
+      'nav.more': 'Plus',
+      'nav.group.dashboards': 'Tableaux de bord',
+      'nav.group.workspace': 'Espace de travail',
+      'nav.group.data': 'Gestion des données',
+      'nav.group.admin': 'Administration',
+      'common.signout': 'Se déconnecter',
+      'connectors.title': 'Connecteurs',
       'welcome.promise': 'Trouvez l’argent que votre entreprise perd, décidez quoi faire, et prouvez qu’il est revenu.',
       'welcome.sub': 'Decision Layer se pose par-dessus vos données et rapports existants — il ne les remplace pas. Il les transforme en dossiers clairs que l’on peut examiner, approuver et clôturer.',
       'welcome.signin': 'Se connecter',
@@ -229,5 +271,7 @@
   if (typeof document !== 'undefined' && document.documentElement) {
     document.documentElement.lang = lang;
   }
-  window.__I18N = { t, setLang, onChange, languages, get lang() { return lang; } };
+  // `dict` is exposed so the proof suite can compare the two languages key by
+  // key - a missing translation must be a test failure, not a surprise in prod.
+  window.__I18N = { t, setLang, onChange, languages, dict: STRINGS, get lang() { return lang; } };
 })();

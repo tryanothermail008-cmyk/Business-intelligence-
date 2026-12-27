@@ -171,8 +171,9 @@ async function main() {
 
   // -------------------------------------------------- C. drafts
   console.log('\nC. A draft lives on the account, not the device');
+  await admin.call('DELETE', '/api/drafts/case-wizard'); // a second run starts clean
   const saved = await admin.call('PUT', '/api/drafts/case-wizard', {
-    payload: { name: 'Half-written case', summary: 'Typed, then the laptop closed.', step: 2 },
+    payload: { name: 'Half-written case', summary: 'Typed, then the laptop closed.' },
   });
   check('a draft can be stored on the account', saved.status === 200, JSON.stringify(saved.data).slice(0, 90));
   const fetched = await admin.call('GET', '/api/drafts/case-wizard');
@@ -220,6 +221,22 @@ async function main() {
     afterTyping.data.payload && afterTyping.data.payload.name === 'Half-written case, edited',
     JSON.stringify(afterTyping.data.payload && afterTyping.data.payload.name));
 
+  // the step is remembered too: a refresh on step 2 comes back on step 2
+  await admin.call('PUT', '/api/drafts/case-wizard', {
+    payload: { name: 'Half-way through', summary: 'Typed on step two.', step: 2 },
+  });
+  const resumed = await makePage(admin.cookies);
+  await sleep(800);
+  resumed.window.location.hash = '#/cases/new';
+  for (let i = 0; i < 40 && !resumed.doc.querySelector('#wiz-body'); i++) await sleep(100);
+  const stageText = (resumed.doc.querySelector('.stage-bar') || {}).textContent || '';
+  const ownerField = resumed.doc.querySelector('#w-owner');
+  check('coming back lands on the step the person was on', /●\s*Team|Team/.test(stageText) && !!ownerField,
+    stageText.replace(/\s+/g, ' ').slice(0, 80));
+  check('...with the team list loaded, not empty',
+    (resumed.doc.querySelectorAll('#w-team select[data-user]').length > 0));
+  await admin.call('DELETE', '/api/drafts/case-wizard');
+
   // creating the case clears the draft
   const wizNext = fresh.doc.querySelector('#wiz-next');
   const typed = { name: 'Half-written case, edited' };
@@ -228,6 +245,52 @@ async function main() {
   check('deleting the draft removes it', (await admin.call('GET', '/api/drafts/case-wizard')).data.payload === null);
   check('the delete is reported, not silent',
     (await admin.call('DELETE', '/api/drafts/case-wizard')).data.removed === 0);
+
+  // -------------------------------------------------- C2. mapping picks
+  console.log('\nC2. Column-mapping picks come back after a refresh');
+  const up = await fetch(`${BASE}/api/datasets/upload?filename=persistence-mapping.csv`, {
+    method: 'POST',
+    headers: {
+      'Content-Type': 'text/csv',
+      Cookie: Object.entries(admin.cookies).map(([k, v]) => `${k}=${v}`).join('; '),
+    },
+    body: 'invoice_number,customer,total_amount,currency,issue_date,due_date\nINV-1,A,1000,NGN,2026-01-01,2026-02-01\n',
+  });
+  const uploaded = await up.json();
+  check('a fresh upload arrives needing a mapping', !!uploaded.datasetId, JSON.stringify(uploaded).slice(0, 90));
+  const unconfirmed = uploaded.datasetId ? { id: uploaded.datasetId } : null;
+  if (unconfirmed) {
+    const draftKey = 'mapping-' + unconfirmed.id;
+    const picks = { mapping: { invoice_no: 'invoice_number', amount: 'total_amount' }, kind: 'invoices' };
+    const put = await admin.call('PUT', `/api/drafts/${draftKey}`, { payload: picks });
+    check('mapping picks can be kept on the account', put.status === 200, JSON.stringify(put.data).slice(0, 90));
+    const mapPage = await makePage(admin.cookies);
+    await sleep(800);
+    mapPage.window.location.hash = `#/data/${unconfirmed.id}`;
+    for (let i = 0; i < 50 && !mapPage.doc.querySelector('.tab'); i++) await sleep(120);
+    const mapTab = mapPage.doc.querySelector('.tab[data-tab="map"]');
+    check('the dataset screen has a mapping tab', !!mapTab);
+    if (mapTab) {
+      mapTab.click();
+      for (let i = 0; i < 50 && !mapPage.doc.querySelector('#map-invoice_no'); i++) await sleep(120);
+    }
+    await sleep(800);
+    const restoreNote = mapPage.doc.querySelector('#map-msg');
+    check('the mapping screen says it put the unsaved picks back',
+      !!restoreNote && /unsaved mapping back/i.test(restoreNote.textContent || ''),
+      (restoreNote && restoreNote.textContent || '').slice(0, 90));
+    check('...and the picks are actually selected in the form',
+      (mapPage.doc.querySelector('#map-invoice_no') || {}).value === 'invoice_number',
+      (mapPage.doc.querySelector('#map-invoice_no') || {}).value);
+    const discard = mapPage.doc.querySelector('#map-discard');
+    check('there is a way to throw the restored picks away', !!discard);
+    if (discard) {
+      discard.click();
+      await sleep(600);
+      check('discarding clears the stored picks',
+        (await admin.call('GET', `/api/drafts/${draftKey}`)).data.payload === null);
+    }
+  }
 
   // -------------------------------------------------- D. process restart
   console.log('\nD. The database survives killing the server and starting it again');

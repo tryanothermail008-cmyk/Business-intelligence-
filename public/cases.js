@@ -333,8 +333,8 @@ async function wizard() {
   const seq = nextSeq();
   setActiveNav('cases');
   const v = document.querySelector('#view');
-  let step = 1;
   let draft = await loadDraft();
+  let step = Number(draft.step) >= 1 && Number(draft.step) <= 4 ? Number(draft.step) : 1;
   if (draft.__restored && draft.savedAt) {
     const when = new Date(draft.savedAt).toLocaleString();
     toast(draft.__restored === 'account'
@@ -438,14 +438,21 @@ async function wizard() {
 
   const wire = () => {
     const back = document.querySelector('#wiz-back');
-    if (back) back.onclick = () => { collect(); step--; render(); };
+    if (back) back.onclick = () => { collect(); step--; draft.step = step; saveDraft(draft); render(); };
     wireUnits();
     document.querySelector('#wiz-next').onclick = async () => {
       collect();
       if (step === 1) {
         if ((draft.name || '').trim().length < 3) { toast('Give the case a short name first (3+ characters).', 'bad'); return; }
       }
-      if (step < 4) { step++; if (step === 2 && !teamOptions.length) await loadTeam(); render(); return; }
+      if (step < 4) {
+        step++;
+        draft.step = step;
+        saveDraft(draft);
+        if (step === 2 && !teamOptions.length) await loadTeam();
+        render();
+        return;
+      }
       // create
       try {
         const r = await api('/api/cases', { method: 'POST', body: {
@@ -462,6 +469,7 @@ async function wizard() {
   };
 
   const collect = () => {
+    draft.step = step; // refreshing on step 3 comes back to step 3
     const g = (s) => { const el = document.querySelector(s); return el ? el.value : undefined; };
     if (step === 1) {
       draft.name = g('#w-name') != null ? g('#w-name') : draft.name;
@@ -511,6 +519,8 @@ async function wizard() {
     } catch (e) { teamOptions = []; }
   };
 
+  // Coming back on step 2/3 needs the team list before the step can draw.
+  if (step >= 2 && !teamOptions.length) await loadTeam();
   render();
 }
 

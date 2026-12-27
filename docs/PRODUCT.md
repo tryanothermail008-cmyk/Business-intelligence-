@@ -424,7 +424,17 @@ a sign-out, a second tab or another machine all pick it up, and a colleague on
 the same laptop cannot open it. The device copy in `localStorage` stays only as
 an offline fallback; whichever copy is newer wins, and the wizard tells you when
 it restored something ("your draft from 14:32 came back from your account").
-Creating the case clears both copies. Drafts are capped at 32 KB, keys must be
+It also remembers **which step** you were on, so a refresh on "Choose the
+team" comes back to "Choose the team" with the team list loaded.
+Creating the case clears both copies.
+
+**Column mapping is saved as you pick.** Choosing fifteen columns by hand and
+losing it to a refresh is the same loss: every pick on the mapping tab is written
+to the account under `mapping-<dataset id>` as it is made, and coming back puts
+them in the form with a plain note — *"We put your unsaved mapping back. 2
+columns you had chosen were not saved yet — restored from 14:32"* — plus a
+**Discard** button that returns to the saved mapping. Saving the mapping clears
+the draft. Drafts are capped at 32 KB, keys must be
 plain names, and the contents are deliberately **not** copied into the audit log.
 
 **Everything can be taken out.** Admin → Security has *Download a copy of

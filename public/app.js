@@ -47,6 +47,29 @@ function fmtDateTime(iso) {
 function num(n) { return Number(n || 0).toLocaleString(); }
 
 /* ---------------- toasts ---------------- */
+/* ---- drafts on the account (shared by every screen that collects typing) ----
+ * A draft is a small object stored per person via /api/drafts/:key, so a
+ * refresh, a sign-out or another device finds it again. Screens keep their own
+ * in-memory copy; these helpers debounce the write and never throw.
+ */
+const draftTimers = {};
+async function draftGet(key) {
+  try {
+    const r = await api(`/api/drafts/${encodeURIComponent(key)}`);
+    return r && r.payload ? { ...r.payload, savedAt: r.updatedAt } : null;
+  } catch (e) { return null; }
+}
+function draftPut(key, payload, delay = 400) {
+  if (draftTimers[key]) clearTimeout(draftTimers[key]);
+  draftTimers[key] = setTimeout(() => {
+    api(`/api/drafts/${encodeURIComponent(key)}`, { method: 'PUT', body: { payload } }).catch(() => { /* offline */ });
+  }, delay);
+}
+function draftClear(key) {
+  if (draftTimers[key]) { clearTimeout(draftTimers[key]); delete draftTimers[key]; }
+  api(`/api/drafts/${encodeURIComponent(key)}`, { method: 'DELETE' }).catch(() => { /* offline */ });
+}
+
 function toast(message, kind = '', ms = 4200) {
   const wrap = $('#toasts');
   const t = document.createElement('div');
@@ -1854,9 +1877,57 @@ function renderMapTab(panel, data, id) {
     </div>`;
 
   if (!editable) return;
+  const draftKey = 'mapping-' + id;
+  const readPicks = () => {
+    const picks = {};
+    fields.forEach(f => {
+      const sel = $('#map-' + f.name);
+      if (sel && sel.value) picks[f.name] = sel.value;
+    });
+    return { kind: $('#ds-kind').value, mapping: picks };
+  };
+  const note = (html) => { const box = $('#map-msg'); if (box) box.innerHTML = html; };
+
+  // Picking 15 columns by hand and losing it to a refresh is exactly the kind
+  // of work this app must not throw away: write the picks as they are made and
+  // offer them back, clearly labelled as unsaved.
+  fields.forEach(f => {
+    const sel = $('#map-' + f.name);
+    if (sel) sel.onchange = () => draftPut(draftKey, readPicks());
+  });
+  if ($('#ds-kind')) $('#ds-kind').onchange = () => draftPut(draftKey, readPicks());
+
+  (async () => {
+    const saved = await draftGet(draftKey);
+    if (!saved || !saved.mapping) return;
+    const changed = Object.keys(saved.mapping).filter(k => (data.mapping || {})[k] !== saved.mapping[k]);
+    if (!changed.length) { draftClear(draftKey); return; }
+    fields.forEach(f => {
+      const sel = $('#map-' + f.name);
+      if (sel && saved.mapping[f.name]) sel.value = saved.mapping[f.name];
+    });
+    if (saved.kind && $('#ds-kind')) $('#ds-kind').value = saved.kind;
+    note(`<div class="card" style="border-color:var(--warn);margin-top:12px">
+      <strong>We put your unsaved mapping back.</strong>
+      <p class="small" style="margin:6px 0 0">${changed.length} column${changed.length === 1 ? '' : 's'} you had chosen
+      ${changed.length === 1 ? 'was' : 'were'} not saved yet — restored from ${esc(new Date(saved.savedAt).toLocaleString())}.
+      Press “Save mapping &amp; run checks” to keep ${changed.length === 1 ? 'it' : 'them'}.
+      <button class="btn btn-sm" id="map-discard" style="margin-left:8px">Discard and start from the saved mapping</button></p>
+    </div>`);
+    const discard = $('#map-discard');
+    if (discard) discard.onclick = () => {
+      fields.forEach(f => { const sel = $('#map-' + f.name); if (sel) sel.value = (data.mapping || {})[f.name] || ''; });
+      if ($('#ds-kind')) $('#ds-kind').value = data.dataset.kind;
+      draftClear(draftKey);
+      note('');
+      toast('Back to the saved mapping.', 'ok');
+    };
+  })();
+
   $('#auto-mapping').onclick = () => {
     const auto = data.autoSuggestion || {};
     fields.forEach(f => { const s = $('#map-' + f.name); if (s) s.value = auto[f.name] || ''; });
+    draftPut(draftKey, readPicks());
     toast('Auto-mapping applied from header names. Review before saving.', 'good');
   };
   $('#save-mapping').onclick = async () => {
@@ -1866,6 +1937,7 @@ function renderMapTab(panel, data, id) {
       await api(`/api/datasets/${id}/mapping`, {
         method: 'PUT', body: { kind: $('#ds-kind').value, mapping: mapping2 },
       });
+      draftClear(draftKey);
       toast('Mapping saved. Running quality checks…', 'good');
       state.currentDatasetTab = 'clean';
       const fresh = await api('/api/datasets/' + id);
@@ -6133,6 +6205,7 @@ window.__DL = {
   api, esc, num, money, state, setActiveNav, roleLabel, fmtDate, fmtDateTime,
   toast, openModal, closeModal, confirmDialog, nextSeq: () => ++viewSeq,
   getSeq: () => viewSeq, armTips, greeting,
+  draftGet, draftPut, draftClear,
 };
 
 boot();

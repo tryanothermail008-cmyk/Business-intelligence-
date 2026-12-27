@@ -484,13 +484,14 @@ the real case-wizard in jsdom with **empty device storage**, then spawns its own
 copy of the server on a private port and data directory, kills it with SIGKILL
 and starts it again.
 
-**5 groups / 41 checks:**
+**6 groups / 50 checks:**
 
 | # | Group | Proves |
 |---|---|---|
 | A | Sign out and back in | a case and a comment written before signing out are both there afterwards; the case count is identical; the session really ends on logout (401 for the API while signed out) and the saved language comes back with the account |
 | B | Refresh | a page loaded with the existing cookie is signed in — a refresh is not a logout |
 | C | Drafts on the account | a draft round-trips through `/api/drafts/case-wizard` with its fields and timestamp; **another user cannot read it**, a signed-out visitor gets 401; a draft name that is not a plain name (spaces, path climbing) is refused; an oversized draft gets 413; the real case: the wizard opens on a device with **nothing in local storage** and restores the draft from the account, saying where it came from; typing saves it again within a second; deleting removes it |
+| C2 | Column-mapping picks | a fresh upload needs a mapping; picks stored under `mapping-<id>` come back on the **mapping tab of a page with empty device storage**, the screen says they were unsaved, the values are really selected, and **Discard** clears them |
 | D | Process restart | a private instance is seeded, a case + connector + language saved, then the process is **SIGKILLed** and restarted: sign-in works, every case row is still there, the case and connector are readable, the language stuck, and the connector's token still resolves |
 | E | Taking the data out | `GET /api/admin/export` returns a real SQLite file (`SQLite format 3`) that opens and holds the same rows, the export is audited, and analysts / signed-out callers get 403 / 401 |
 

@@ -122,6 +122,11 @@ promoted explicitly from a READY deployment.
 | `node scripts/restore-test.js` — backup restore + chain verification | **PASSED** |
 | `npm run build` — syntax gate on server + client | **clean** |
 
+> **Production readiness:** not ready for real customer data yet. The application
+> logic is well covered (1 137 automated checks); storage, background jobs,
+> email, backups and monitoring are not. The full, honest checklist — including
+> what this app must not claim — is in **[docs/PRODUCTION-READINESS.md](docs/PRODUCTION-READINESS.md)**.
+
 All figures shown anywhere in the app are computed by server code from stored
 rows. Nothing is invented; where data is insufficient the UI shows an honest
 “—”. Sample-mode data is labelled `SAMPLE` everywhere.

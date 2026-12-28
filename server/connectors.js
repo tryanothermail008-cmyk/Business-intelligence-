@@ -60,7 +60,9 @@ const CATALOG = [
 
 /** The connector types actually supported, and what is deliberately not. */
 function catalog() {
+  const providers = require('./providers').list();
   return {
+    providers,
     catalog: CATALOG,
     notSupported: [
       'Native vendor apps (Xero, QuickBooks, Sage, SAP, Oracle) - no app store, no OAuth consent flow.',
@@ -98,10 +100,42 @@ function listFor(companyId) {
   // leaves the server, the UI only needs to know that one exists.
   const connectors = db.prepare(`
     SELECT id, name, kind, url, token_hint, enabled, created_at, created_by,
-           last_run_at, last_status, last_rows,
-           (auth_header IS NOT NULL) AS hasCredential
+           last_run_at, last_status, last_rows, provider, config_json,
+           oauth_expires_at, last_token_refresh_at, sync_minutes, next_sync_at, oauth_enc,
+           (auth_header IS NOT NULL) AS hasCredential,
+           (oauth_enc IS NOT NULL) AS hasProviderCredential
     FROM connectors WHERE company_id = ? ORDER BY id DESC
-  `).all(companyId).map(c => ({ ...c, hasCredential: !!c.hasCredential }));
+  `).all(companyId).map((c) => {
+    // config_json holds no secrets (validate() splits them out), but it is still
+    // summarised rather than echoed: the screen needs a target, not the config.
+    let cfg = {};
+    try { cfg = c.config_json ? JSON.parse(c.config_json) : {}; } catch (e) { cfg = {}; }
+    const out = {
+      ...c,
+      provider: c.provider || 'csv',
+      hasCredential: !!c.hasCredential,
+      hasProviderCredential: !!c.hasProviderCredential,
+      config: {
+        tenant_id: cfg.tenant_id || null,
+        realm_id: cfg.realm_id || null,
+        spreadsheet_id: cfg.spreadsheet_id || null,
+        range: cfg.range || null,
+        instance_url: cfg.instance_url || null,
+        entity: cfg.entity || null,
+        folder: cfg.folder || null,
+        pattern: cfg.pattern || null,
+        records_path: cfg.records_path || null,
+      },
+    };
+    delete out.config_json;
+    delete out.oauth_enc;
+    const prov = require('./providers');
+    const def = prov.PROVIDERS[out.provider];
+    out.providerLabel = def ? def.label : out.provider;
+    // What we can say about the credential without ever returning it.
+    out.credential = prov.credentialState(c);
+    return out;
+  });
   const runs = db.prepare(`
     SELECT r.*, c.name AS connector_name FROM connector_runs r
     JOIN connectors c ON c.id = r.connector_id
@@ -151,6 +185,13 @@ function recordRun({ companyId, connectorId, status, rows, datasetId, message, t
 /** Fetch a CSV from the connector's URL and hand it to the pipeline. */
 async function runPull(connector, user, triggeredBy = 'manual') {
   const started = nowIso();
+  // A connector is a CSV fetch by default; a provider adapter (Xero, QuickBooks,
+  // Google Sheets, Salesforce, any REST/JSON API, or a folder on this server)
+  // does its own fetching and hands back a CSV buffer to the same pipeline.
+  if ((connector.provider || 'csv') !== 'csv') {
+    const providers = require('./providers');
+    return providers.runProvider({ connector, user, triggeredBy, saveDataset, recordRun });
+  }
   let buffer;
   try {
     const headers = { Accept: 'text/csv, text/plain, */*' };
@@ -241,10 +282,25 @@ function checkPushLimit(tokenHash, ip) {
 }
 
 /** Accept a pushed CSV on a token URL (no session: the token is the credential). */
+/**
+ * What kind of file did the sender push? We sniff, because the extension the
+ * sender chose is not something we can trust, and an inbound connector used to
+ * accept CSV only.
+ */
+function sniffPushedFile(buffer) {
+  if (!buffer || buffer.length < 2) return '.csv';
+  if (buffer[0] === 0x50 && buffer[1] === 0x4b) return '.xlsx';           // PK zip
+  const head = buffer.subarray(0, 512).toString('utf8').trimStart();
+  if (head.startsWith('{') || head.startsWith('[')) return '.json';
+  if (buffer[0] === 0xd0 && buffer[1] === 0xcf) return '.xls';           // OLE2
+  return '.csv';
+}
+
 function runInbound(connector, buffer) {
+  const ext = sniffPushedFile(buffer);
   const saved = saveDataset({
     companyId: connector.company_id, userId: connector.created_by,
-    filename: (connector.name || 'inbound').replace(/[^\w.-]+/g, '-').slice(0, 40) + '-push.csv',
+    filename: (connector.name || 'inbound').replace(/[^\w.-]+/g, '-').slice(0, 40) + '-push' + ext,
     buffer,
   });
   if (saved.error) {

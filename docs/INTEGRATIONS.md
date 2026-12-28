@@ -12,6 +12,10 @@ If a line says **not supported**, it is not supported - and the reason is given.
 
 ## 1. What connects, how, and with what
 
+A connector reads from one of: a URL returning CSV, a JSON API (vendor-specific
+adapter or the generic one), a folder on the server, or a file pushed to us with
+a per-connector token. §2b is the per-provider reference.
+
 | Direction | System | How it works | Tested against | Notes |
 |---|---|---|---|---|
 | **In** | Microsoft Entra ID, Okta, Google Workspace, Auth0, Keycloak, OneLogin, JumpCloud, Zitadel, any OIDC provider | Authorization-code flow **with PKCE (S256)**, server-side state and nonce, ID token verified against the issuer's JWKS | A mock IdP with a real RSA-2048 key (`/idp` in the test peer) | Admin → Connections → Single sign-on |
@@ -67,6 +71,73 @@ If a line says **not supported**, it is not supported - and the reason is given.
   the tenant by domain.
 - The IdP's discovery document and JWKS are cached for an hour per process, and
   re-fetched when a key id does not match.
+
+---
+
+## 2b. Reading a vendor's API (provider adapters)
+
+A connector's `provider` decides *what* we read. `csv` (the default) fetches a
+file; the adapters below call **one documented endpoint per vendor** and turn the
+JSON into a dataset through the same pipeline as an upload. There is still no
+write-back and no browser consent flow (see "What is not built" below).
+
+| Provider | Endpoint we call | Credential | Scopes |
+|---|---|---|---|
+| `csv` | the URL you give us | optional `Authorization` header | — |
+| `folder` | newest file in `CONNECTOR_FOLDER_ROOT/<folder>` | none (filesystem) | — |
+| `googlesheets` | `GET /v4/spreadsheets/{id}/values/{range}` | API key, or OAuth access token | `spreadsheets.readonly` |
+| `xero` | `GET /api.xro/2.0/Invoices` (header `xero-tenant-id`) | refresh token + client id/secret | `accounting.transactions offline_access` |
+| `quickbooks` | `GET /v3/company/{realm}/query?query=select * from Invoice` | refresh token + client id/secret | `com.intuit.quickbooks.accounting` |
+| `salesforce` | `GET /services/data/v60.0/query?q=<SOQL>`, then `nextRecordsUrl` | refresh token + instance URL | `api refresh_token` |
+| `rest` | any `GET` returning JSON, with a dotted `records_path` | bearer token and/or API-key header | — |
+
+**How a credential is stored.** `validate()` splits what an Admin types into
+non-secret config (`config_json`: tenant id, realm, sheet id, range, SOQL,
+records path…) and secrets, which are encrypted with the app key into
+`oauth_enc`. An API response can say *that* a credential exists
+(`hasProviderCredential`) and when its token expires (`credential.expiresAt`);
+it can never return the value. The providers suite asserts this on the raw JSON.
+
+**How a token is refreshed.** On each pull, `ensureCreds()` uses the cached
+access token when it has more than 60 s left, and otherwise exchanges the
+refresh token at the vendor's token endpoint. The rotated refresh token the
+vendor returns is written back immediately; a vendor that does not rotate keeps
+the old one. A token that comes back with `expires_in: 0` is treated as dead
+(that is not "lifetime unknown"), so the next pull refreshes again. The client id
+is not a secret, so it lives in the config; the secret is encrypted.
+
+**The fences** (each has a test in `scripts/provider-tests.js`):
+
+- **Base URLs are pinned per vendor.** `https` only; `http` only for a loopback
+  address *and* `ALLOW_PROVIDER_BASE_OVERRIDE=true` (a vendor sandbox or the
+  test peer). Without the flag a submitted `base_url` is not even stored.
+- **No redirects.** A provider answering `302` is a failure, not a hop.
+- **5 MB and 20 s per request**, 20 pages maximum, 200 000 rows.
+- **The answer must be JSON** with records where the adapter expects them; a
+  `401` is reported with the vendor's own message and imports nothing.
+- **Folder connectors cannot escape** `CONNECTOR_FOLDER_ROOT` (`..` is refused),
+  and a file whose size+mtime has not changed since the last successful import
+  is skipped rather than imported twice.
+
+**What is not built** (say it this way to a buyer):
+
+- No three-legged OAuth consent screen — an Admin pastes a refresh token that a
+  vendor app already issued. This is the honest gap: a customer with no
+  developer console cannot self-serve a Xero connection yet.
+- No write-back, no two-way sync, no webhook *from* the vendor.
+- No SAP, NetSuite, Oracle Fusion, Dynamics or Stripe adapter. Those arrive via
+  `rest` (if they expose JSON) or a file push today.
+- No real-vendor rehearsal: the suite talks to peers shaped like the documented
+  responses, not to Xero's or Intuit's live sandbox. First contact with a real
+  tenant is a set-up task, and the "Test credential" button is what to press.
+- Read-only, one endpoint per vendor: a needed field that the endpoint does not
+  return means choosing a different endpoint in the code, not a setting.
+
+**Operating it.** Admin → Connections → choose the source → paste the credential
+→ *Test credential* (refreshes the token and stops, importing nothing) → *Sync
+now*. To rotate a secret later, *Replace credential* on the row: only the half
+that changed needs re-entering, and a new refresh token clears the cached access
+token so the next sync fetches a fresh one.
 
 ---
 
@@ -188,7 +259,8 @@ person cleaning and mapping it.
 
 | Claim a buyer might hear | Reality |
 |---|---|
-| "Native Xero / QuickBooks / SAP integration" | **No.** There is no OAuth consent flow and no vendor API client. A connector pulls a CSV that those systems can already export. |
+| "Native Xero / QuickBooks / Google Sheets / Salesforce integration" | **Partly.** Each has one documented, read-only endpoint (§2b) — real API calls, proved against shaped peers, never against a live tenant. No consent flow, no write-back. |
+| "SAP / NetSuite integration" | **No.** Reached through the generic `rest` adapter or a file push, if the system exposes JSON. |
 | "Two-way sync" | **No.** Nothing is ever written back to a source system. |
 | "Real-time" | **No.** A pull delivers a file; a webhook is near-real-time out, not in. |
 | "SAML" | **No.** OIDC only. |
@@ -208,7 +280,12 @@ idempotent for the receiver.
 
 ```bash
 npm run test:integration     # 68 checks, ports 4335 and 4398
+npm run test:providers       # 52 checks, ports 4336 and 4397
 ```
 
-The suite's peers live in `scripts/ext-tests.js`; each is a small, readable HTTP
-server. Reading it is the fastest way to see exactly what the app sends.
+The suites' peers live in `scripts/ext-tests.js` and `scripts/provider-tests.js`;
+each is a small, readable HTTP server. Reading them is the fastest way to see
+exactly what the app sends. The provider peer checks the Basic client credential
+on the token endpoint, refuses a revoked refresh token, answers with a token
+that has already expired, and shapes its bodies like Xero, Intuit, Google and
+Salesforce documents.

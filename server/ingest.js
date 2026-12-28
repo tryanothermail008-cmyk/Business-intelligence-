@@ -11,7 +11,7 @@ const xlsx = require('xlsx');
 
 const MAX_MB = parseInt(process.env.MAX_UPLOAD_MB || '25', 10);
 const MAX_ROWS = parseInt(process.env.MAX_ROWS_PER_FILE || '200000', 10);
-const ALLOWED_EXT = ['.csv', '.xlsx', '.xls'];
+const ALLOWED_EXT = ['.csv', '.xlsx', '.xls', '.json'];
 
 function extOf(filename) {
   const m = /\.([A-Za-z0-9]+)$/.exec(String(filename || ''));
@@ -21,7 +21,7 @@ function extOf(filename) {
 function validateUpload({ filename, sizeBytes }) {
   const ext = extOf(filename);
   if (!ALLOWED_EXT.includes(ext)) {
-    return { error: `Unsupported file type "${ext || 'unknown'}". Upload .csv, .xlsx or .xls files.` };
+    return { error: `Unsupported file type "${ext || 'unknown'}". Upload .csv, .xlsx, .xls or .json files.` };
   }
   if (sizeBytes > MAX_MB * 1024 * 1024) {
     return { error: `File is larger than ${MAX_MB} MB. Split it and upload in parts.` };
@@ -95,6 +95,36 @@ function parseUpload(filename, buffer) {
       return o;
     });
     if (rows.length > MAX_ROWS) return { error: `File has ${rows.length.toLocaleString()} rows; the limit is ${MAX_ROWS.toLocaleString()}.` };
+    return { headers, rows };
+  }
+
+  // JSON: an array of objects (or {data:[...]}/{records:[...]}/{rows:[...]}).
+  if (v.ext === '.json') {
+    let json;
+    try { json = JSON.parse(buffer.toString('utf8')); } catch (e) {
+      return { error: 'That file is not valid JSON. Send an array of objects, or an object with a data/records/rows array.' };
+    }
+    const list = Array.isArray(json)
+      ? json
+      : ['data', 'records', 'rows', 'items', 'values'].map((k) => json && json[k]).find((x) => Array.isArray(x));
+    if (!Array.isArray(list) || !list.length) {
+      return { error: 'No array of records found in the JSON. Expected a top-level array, or {data:[…]} / {records:[…]} / {rows:[…]}.'.replace('…', '...') };
+    }
+    if (list.some((r) => !r || typeof r !== 'object' || Array.isArray(r))) {
+      return { error: 'Every record in the JSON array has to be an object (a set of named fields).' };
+    }
+    const headers = [];
+    for (const rec of list) for (const k of Object.keys(rec)) if (!headers.includes(normalizeHeader(k))) headers.push(normalizeHeader(k));
+    if (headers.some((h) => !h)) return { error: 'One of the records has an empty field name. Name every field and try again.' };
+    if (list.length > MAX_ROWS) return { error: `File has ${list.length.toLocaleString()} rows; the limit is ${MAX_ROWS.toLocaleString()}.` };
+    const rows = list.map((rec) => {
+      const o = {};
+      for (const h of headers) {
+        const v2 = rec[h] !== undefined ? rec[h] : rec[Object.keys(rec).find((k) => normalizeHeader(k) === h)];
+        o[h] = v2 === null || v2 === undefined ? '' : (typeof v2 === 'object' ? JSON.stringify(v2) : String(v2));
+      }
+      return o;
+    });
     return { headers, rows };
   }
 

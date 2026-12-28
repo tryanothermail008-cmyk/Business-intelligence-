@@ -11,6 +11,7 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done & proved · `[!
 ```bash
 npm run test:prod       # 110 checks: every [x] in Phases 0-6
 npm run test:integration # 68 checks: every [x] in Phase 9 (SSO, S3, webhooks, SIEM, pulls)
+npm run test:providers   # 52 checks: every [x] in Phase 10 (vendor APIs, tokens, folder, push)
 npm run test:a11y       # 17 checks: Phase 8.2
 npm run load-test       # Phase 8.1 numbers
 npm run build           # syntax gate
@@ -129,12 +130,44 @@ and a collector that parses our NDJSON.
 | 9.7 | **Scheduled pulls**: `connectors` job, per-connector cadence (5 min … 7 days), rows land as a dataset for review, `triggered_by='job'` recorded | [x] | `C.` group: 8 checks |
 | 9.8 | One Admin screen for all of it (`#/admin/connections`) + `GET /api/integrations`, admin/analyst only; every write behind step-up | [x] | `O.` group: 3 checks (401 for anonymous, 403 for an executive) |
 | 9.9 | Cron wiring for the four new jobs in `ops/crontab.example` and `ops/vercel-crons.example.json` | [x] | files shipped; jobs proved individually in 9.3–9.7 |
-| 9.10 | Native vendor APIs (Xero, QuickBooks, Sage, SAP, Oracle) | [!] | No OAuth consent flow, no vendor app registration available here. State it as "CSV export connected", never "integrated with Xero". |
+| 9.10 | Native vendor APIs (Xero, QuickBooks, Google Sheets, Salesforce) | [x] | **Superseded by Phase 10** — real vendor endpoints, one read-only call each, proved in `npm run test:providers`. SAP/NetSuite remain [!] (Phase 10.14). |
 | 9.11 | SAML 2.0 | [!] | OIDC covers Entra, Okta, Google, Auth0, Keycloak, OneLogin, JumpCloud, Zitadel. SAML's XML canonicalisation is the CVE-family risk; not attempted without an IdP to test against. |
 | 9.12 | SCIM provisioning / de-provisioning | [!] | Accounts are created on first sign-in and disabled by an Admin. Directory-driven offboarding stays open. |
 | 9.13 | Webhook events for `finding.created`, `dataset.imported`, `report.exported` | [~] | In the catalogue and accepted by the API; not yet emitted by those flows. |
 
 ---
+---
+
+## Phase 10 — Reading a source directly (provider adapters)
+
+Detail: [`docs/INTEGRATIONS.md` §2b](docs/INTEGRATIONS.md). Proof: `npm run test:providers` (52 checks,
+ports 4336 + 4397). The peer in that suite is a real HTTP server that checks the Basic client
+credential on its token endpoint, rotates the refresh token, refuses a revoked one, answers with a
+token that is already dead, and shapes its bodies like Xero, Intuit, Google and Salesforce document.
+**No live vendor tenant was touched** — see 10.15.
+
+| # | Item | Status | Proof |
+|---|---|---|---|
+| 10.1 | A connector has a `provider`, plus `config_json` (non-secret), `oauth_enc` (encrypted secrets), `oauth_expires_at`, `last_token_refresh_at` | [x] | `P.`/`S.` groups: stored blob is not plaintext; no secret in any API response |
+| 10.2 | **Xero**: `GET /api.xro/2.0/Invoices` with a Bearer token and `xero-tenant-id`, refreshed from a pasted refresh token | [x] | `P.` group: 2 invoices land as named columns |
+| 10.3 | **QuickBooks Online**: `GET /v3/company/{realm}/query?query=select * from Invoice` | [x] | `P.` group: entity rows land; nested `CustomerRef.name` flattened |
+| 10.4 | **Google Sheets**: `GET /v4/spreadsheets/{id}/values/{range}`, API key or OAuth | [x] | `P.` group: first sheet row becomes the header |
+| 10.5 | **Salesforce**: `GET /services/data/v60.0/query?q=<SOQL>` and follow `nextRecordsUrl` | [x] | `P.` group: both pages fetched, 2 records |
+| 10.6 | **Any REST/JSON API**: dotted `records_path`, optional page parameter, bearer and/or API-key header | [x] | `P.` group: 3 rows across 2 pages, stops when a page is empty |
+| 10.7 | **Folder drop**: newest matching file under `CONNECTOR_FOLDER_ROOT`, `..` refused, an unchanged file not imported twice | [x] | `F.` group: 6 checks incl. path traversal and a newer file |
+| 10.8 | Credential lifecycle: refresh when <60 s to expiry, rotated refresh token written back, `expires_in: 0` treated as dead, **Test credential** (refresh only, imports nothing), **Replace credential** (merge, cache cleared) | [x] | `T.` group: one refresh then reuse; already-expired refreshes again; a revoked token fails the run and is recorded |
+| 10.9 | Fences: base URLs pinned per vendor, https only (http only for loopback **and** `ALLOW_PROVIDER_BASE_OVERRIDE=true`), no redirects, 5 MB / 20 s / 20 pages / 200 000 rows, non-JSON refused, wrong records path says so | [x] | `R.` group: 5 checks incl. the override gate proved with the flag off |
+| 10.10 | Inbound push accepts CSV, **Excel** and **JSON**, sniffed by content, not by extension | [x] | `J.` group: all three land as datasets; a JSON push with no records is refused |
+| 10.11 | Admin screen: source picker built from the provider catalogue, per-provider fields, credential state per row, replace/test buttons | [x] | `npm run test:a11y` 17/17 (0 serious, includes this screen); `scripts/ui-smoke.js` no runtime errors |
+| 10.12 | **Three-legged OAuth consent** (browser redirect to the vendor) | [!] | Needs a registered vendor app and a human to consent. An Admin pastes a refresh token instead — the honest gap that stops self-serve Xero. |
+| 10.13 | Write-back / two-way sync | [ ] | Deliberately not built: this app never writes to a customer's ledger. |
+| 10.14 | SAP, NetSuite, Oracle Fusion, Dynamics, Stripe adapters | [!] | Reachable through `rest` (if they expose JSON) or a file push. A native adapter is one function each, but it cannot be proved without a tenant. |
+| 10.15 | Rehearsal against a **live** vendor sandbox | [!] | No vendor account in this environment. The peers are shaped from documented responses; first contact with a real tenant is a set-up task, and "Test credential" is the button to press. |
+
+What Phase 10 changes for a buyer: "we read your billing system's API" is now true for Xero,
+QuickBooks, Google Sheets and Salesforce, one read-only endpoint each — and every limit above is
+written down rather than implied.
+
 ---
 
 ## Open-source components this needs (and what each replaces)
@@ -175,5 +208,5 @@ and a collector that parses our NDJSON.
 | **Multi-region / residency choice** | One deployment, one region, stated as such in the product. |
 | **Independent pen test** | External service; scope prepared in `docs/SECURITY.md` §8. |
 | **Real-browser matrix** | Playwright cannot download browsers here. `test:a11y` covers what jsdom can judge; contrast and layout remain unverified. |
-| **Native vendor APIs** | Connectors pull CSVs those systems export; there is no Xero/QuickBooks/SAP OAuth client. Proved in Phase 9 as a CSV path, and stated as such. |
+| **Native vendor APIs** | Largely closed in Phase 10: Xero, QuickBooks, Google Sheets, Salesforce and any REST/JSON API are read directly, one documented endpoint each, proved against shaped peers. Still open: three-legged OAuth consent, write-back, SAP/NetSuite, and a rehearsal against a live tenant. |
 | **Per-company encryption keys / KMS** | One deployment key today; envelope encryption is a design change, not a toggle. |

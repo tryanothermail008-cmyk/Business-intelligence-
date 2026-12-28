@@ -867,6 +867,15 @@ CREATE INDEX IF NOT EXISTS idx_datasets_company ON datasets(company_id, status);
     `);
   } catch (e) { /* already there */ }
 
+  // Provider adapters (TODO.md Phase 10): a connector can talk a vendor's API
+  // instead of fetching a CSV. Non-secret settings live in config_json; the
+  // tokens and client secrets live encrypted in oauth_enc.
+  addColumn("ALTER TABLE connectors ADD COLUMN provider TEXT NOT NULL DEFAULT 'csv'");
+  addColumn('ALTER TABLE connectors ADD COLUMN config_json TEXT');
+  addColumn('ALTER TABLE connectors ADD COLUMN oauth_enc TEXT');
+  addColumn('ALTER TABLE connectors ADD COLUMN oauth_expires_at TEXT');
+  addColumn('ALTER TABLE connectors ADD COLUMN last_token_refresh_at TEXT');
+
   // Connector pulls get a cadence, so "nightly billing feed" is a setting
   // rather than a person pressing a button.
   addColumn('ALTER TABLE connectors ADD COLUMN sync_minutes INTEGER');

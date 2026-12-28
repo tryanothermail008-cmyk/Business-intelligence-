@@ -347,7 +347,8 @@ uniform and testable:
 
 | Where | Rule |
 |---|---|
-| Connector pulls | http/https only; cloud metadata hosts refused; redirects followed **by hand**, each hop re-validated, at most 3; 5 MB cap; 15 s timeout |
+| Connector pulls (CSV URL) | http/https only; cloud metadata hosts refused; redirects followed **by hand**, each hop re-validated, at most 3; 5 MB cap; 15 s timeout |
+| Connector provider adapters (Phase 10) | the host is **pinned per vendor** (`api.xero.com`, `quickbooks.api.quickbooks.com`, `sheets.googleapis.com`, the tenant's `*.my.salesforce.com`); a `base_url` / `token_url` override is stored only when `ALLOW_PROVIDER_BASE_OVERRIDE=true`, and then must still be https or loopback. Redirects are **never** followed (a 3xx fails the run); the answer must be JSON or it is refused; 5 MB, 20 s, 20 pages, 200 000 rows. A folder connector is confined to `CONNECTOR_FOLDER_ROOT` and `..` is refused. Secrets go in the encrypted `oauth_enc` field only, so no API response can echo one |
 | Webhooks | http/https only; loopback and RFC1918 refused unless `ALLOW_PRIVATE_WEBHOOKS=true`; **metadata addresses refused with no override**; redirects never followed (a 3xx is a failure); 5 s timeout; signed with HMAC so a receiver can refuse a replayed request |
 | SSO | the issuer is validated at save time (https, or localhost for testing) and the discovery document's `issuer` must match; the token endpoint and JWKS come from that document, never from the client |
 | Audit forwarding | http/https only; a collector on a private network is a legitimate target, so no address filter — the URL is Admin-set behind step-up, and every change is audited |

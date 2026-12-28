@@ -93,7 +93,7 @@ promoted explicitly from a READY deployment.
 | [docs/STATUS.md](docs/STATUS.md) | Everything done, partially done, and not done — with commit history and test evidence |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Future improvements, grouped by product / engineering / security / operations |
 | [docs/SECURITY.md](docs/SECURITY.md) | Security model: MFA, RBAC, company isolation, SoD, audit chain, outbound-request (SSRF) policy, incident response |
-| [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) | Connecting to the outside world: SSO (OIDC), offsite S3 backups, signed webhooks, SIEM forwarding, scheduled pulls — and what is deliberately not supported |
+| [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) | Connecting to the outside world: per-vendor provider adapters (Xero, QuickBooks, Google Sheets, Salesforce, any REST/JSON API, a folder drop), SSO (OIDC), offsite S3 backups, signed webhooks, SIEM forwarding, scheduled pulls — and what is deliberately not supported |
 | [docs/TESTING.md](docs/TESTING.md) | The eight test suites, how to run them, what each proves, current scores |
 | [docs/BUILD-VERIFICATION.md](docs/BUILD-VERIFICATION.md) | MVP and full-build verification: what is built, what is proven, what is missing |
 | [docs/SAMPLE-DATA.md](docs/SAMPLE-DATA.md) | The three SAMPLE cases, every figure with its published source, seed contents |
@@ -119,9 +119,10 @@ promoted explicitly from a READY deployment.
 | `node scripts/step8-tests.js` — Master Build Prompt Step 8 proof (Ask: server figures, citations, role scope, no guessing) | **53 / 53** |
 | `node scripts/step9-tests.js` — Master Build Prompt Step 9 proof (connectors that really deliver rows, runs and failure reasons, redirect/SSRF and push-limit guards, language on the account, honest regional hosting) | **120 / 120** |
 | `node scripts/persistence-tests.js` — nothing is lost after a refresh, a sign-out, a mapping session or a server restart | **51 / 51** |
-| `npm run audit` — per-feature MVP probe across steps 1–9 + operations | **54 built · 0 missing · 0 errors** |
+| `npm run audit` — per-feature MVP probe across steps 1–10 + operations | **56 built · 0 missing · 0 errors** |
 | `npm run test:prod` — configuration guard (refused *and* correct boots), reset-by-email, mail states, jobs, retention, erasure, encrypted backups, MFA policy, metrics | **110 / 110** |
 | `npm run test:integration` — SSO against a real RSA-signed OIDC provider, offsite backups against an S3-shaped bucket that validates our SigV4 signature, webhooks against a receiver that recomputes our HMAC, audit forwarding to a SIEM collector, scheduled CSV pulls | **68 / 68** |
+| `npm run test:providers` — the vendor adapters: Xero, QuickBooks, Google Sheets, Salesforce (two pages), any REST/JSON API, a folder drop and an inbound JSON/Excel push, against a peer that checks our Basic client credential and rotates the refresh token | **52 / 52** |
 | `npm run test:a11y` — axe-core over 10 screens (incl. Admin → Connections) | **17 / 17, 0 serious** |
 | `npm run load-test` — 20 concurrent sessions | **331 req/s, p95 114 ms, 0 errors** |
 | `node scripts/restore-test.js` — backup restore + chain verification | **PASSED** |

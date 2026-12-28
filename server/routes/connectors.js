@@ -67,13 +67,18 @@ inbound.post('/:token', readPushedCsv, (req, res) => {
       error: `Too many pushes: the limit is ${PUSH_LIMIT} per 10 minutes for a token (and ${PUSH_IP_LIMIT} per address). Nothing was stored. Try again in ${limited.retryAfter} seconds.`,
     });
   }
+  // A JSON push may already have been parsed by the app-wide JSON parser, in
+  // which case req.body is the record array itself. Treat it the same way.
+  if (req.body && !Buffer.isBuffer(req.body) && typeof req.body === 'object' && Object.keys(req.body).length) {
+    req.body = Buffer.from(JSON.stringify(Array.isArray(req.body) ? req.body : req.body));
+  }
   if (!Buffer.isBuffer(req.body) || !req.body.length) {
     audit({
       companyId: connector.company_id, userId: connector.created_by || null,
       action: 'connector.push_rejected', entityType: 'connector', entityId: connector.id, ip: req.ip,
       detail: { reason: 'empty_body' },
     });
-    return res.status(400).json({ error: 'Send the CSV in the request body.' });
+    return res.status(400).json({ error: 'Send the file in the request body: CSV, Excel (.xlsx/.xls) or JSON.' });
   }
   const out = runInbound(connector, req.body);
   audit({
@@ -123,12 +128,36 @@ router.post('/', requireRole('admin'), (req, res) => {
   let token = null;
   let tokenHash = null;
   let hint = null;
+  let provider = 'csv';
+  let configJson = null;
+  let oauthEnc = null;
 
   if (kind === 'pull') {
-    const checked = checkUrl(b.url);
-    if (checked.error) return res.status(400).json({ error: checked.error });
-    url = checked.url;
-    if (b.credential) authHeaderEnc = encryptField(String(b.credential).slice(0, 500));
+    const providers = require('../providers');
+    provider = String(b.provider || 'csv');
+    if (provider !== 'csv') {
+      const v = providers.validate(provider, b);
+      if (v.error) return res.status(400).json({ error: v.error });
+      configJson = JSON.stringify(v.config);
+      if (Object.keys(v.creds).length) {
+        // Seed the credential blob. A vendor with OAuth needs a refresh token
+        // now; an access token/API key is used as-is until it expires.
+        const seed = { ...v.creds };
+        if (seed.refresh_token && !seed.access_token) seed.access_token = null;
+        oauthEnc = encryptField(JSON.stringify(seed));
+      }
+      // Display target: the folder, or the host the adapter will call.
+      if (v.provider.id === 'folder') url = null;
+      else {
+        const shown = v.config.instance_url || v.config.base_url || v.config.url || null;
+        if (shown) url = shown;
+      }
+    } else {
+      const checked = checkUrl(b.url);
+      if (checked.error) return res.status(400).json({ error: checked.error });
+      url = checked.url;
+      if (b.credential) authHeaderEnc = encryptField(String(b.credential).slice(0, 500));
+    }
   } else {
     token = tokenFor();
     tokenHash = sha256(token);
@@ -136,15 +165,17 @@ router.post('/', requireRole('admin'), (req, res) => {
   }
 
   const info = db.prepare(`
-    INSERT INTO connectors (company_id, name, kind, url, token_hash, token_hint, auth_header, enabled, created_by, created_at)
-    VALUES (?,?,?,?,?,?,?,1,?,?)
-  `).run(req.user.companyId, name, kind, url, tokenHash, hint, authHeaderEnc, req.user.id, ts);
+    INSERT INTO connectors (company_id, name, kind, url, token_hash, token_hint, auth_header,
+      provider, config_json, oauth_enc, enabled, created_by, created_at)
+    VALUES (?,?,?,?,?,?,?,?,?,?,1,?,?)
+  `).run(req.user.companyId, name, kind, url, tokenHash, hint, authHeaderEnc,
+    provider, configJson, oauthEnc, req.user.id, ts);
   const id = Number(info.lastInsertRowid);
 
   audit({
     companyId: req.user.companyId, userId: req.user.id, action: 'connector.created',
     entityType: 'connector', entityId: id, ip: req.ip,
-    detail: { name, kind, host: url ? hostOf(url) : null, hasCredential: !!authHeaderEnc },
+    detail: { name, kind, provider, host: url ? hostOf(url) : null, hasCredential: !!(authHeaderEnc || oauthEnc) },
   });
 
   res.status(201).json({
@@ -154,7 +185,8 @@ router.post('/', requireRole('admin'), (req, res) => {
     token: token || undefined,
     inboundUrl: token ? `/api/connector-in/${token}` : undefined,
     message: kind === 'pull'
-      ? 'Connector saved. Press Sync to fetch the file now.'
+      ? (provider === 'csv' ? 'Connector saved. Press Sync to fetch the file now.'
+        : `Connector saved with the ${provider} adapter. Press Sync to pull now - the credential is stored encrypted and never shown again.`)
       : 'Connector saved. Copy the token now - it is not shown again.',
     ...listFor(req.user.companyId),
     ...catalog(),
@@ -179,6 +211,89 @@ router.post('/:id/rotate', requireRole('admin'), (req, res) => {
     message: 'New token issued and the old one stopped working immediately.',
     ...listFor(req.user.companyId),
   });
+});
+
+/**
+ * Replace a provider credential without recreating the connector - the common
+ * case when a refresh token is rotated, a client secret is reissued, or a
+ * vendor access token simply expires.
+ *
+ * The non-secret half of the config (tenant id, realm, spreadsheet id...)
+ * already stored is kept, so an Admin only re-enters the half that changed.
+ */
+router.put('/:id/credential', requireRole('admin'), (req, res) => {
+  const providers = require('../providers');
+  const db = getDb();
+  const c = db.prepare('SELECT * FROM connectors WHERE id = ? AND company_id = ?')
+    .get(Number(req.params.id), req.user.companyId);
+  if (!c) return res.status(404).json({ error: 'Connector not found.' });
+  const provider = c.provider || 'csv';
+  if (provider === 'csv' || provider === 'folder') {
+    return res.status(400).json({ error: 'This connector does not use a provider credential.' });
+  }
+  let oldCfg = {};
+  try { oldCfg = c.config_json ? JSON.parse(c.config_json) : {}; } catch (e) { oldCfg = {}; }
+  let oldCreds = {};
+  try { oldCreds = providers.readCreds(c); } catch (e) { oldCreds = {}; }
+
+  const mergedBody = { ...oldCfg, ...(req.body || {}) };
+  const v = providers.validate(provider, mergedBody);
+  if (v.error) return res.status(400).json({ error: v.error });
+  if (!Object.keys(v.creds).length && !req.body) {
+    return res.status(400).json({ error: 'Send the new credential.' });
+  }
+
+  const nextCreds = { ...oldCreds, ...v.creds };
+  // A new refresh token (or client secret) invalidates any cached access token.
+  if (v.creds.refresh_token || v.creds.client_secret) {
+    nextCreds.access_token = null;
+    nextCreds.expires_at = null;
+  }
+  db.prepare('UPDATE connectors SET config_json = ?, oauth_enc = ?, oauth_expires_at = ? WHERE id = ?')
+    .run(JSON.stringify(v.config), encryptField(JSON.stringify(nextCreds)), nextCreds.expires_at || null, c.id);
+  audit({
+    companyId: req.user.companyId, userId: req.user.id, action: 'connector.credential_replaced',
+    entityType: 'connector', entityId: c.id, ip: req.ip,
+    detail: { provider, keys: Object.keys(v.creds) },
+  });
+  res.json({
+    ok: true,
+    message: 'Credential replaced. The next sync will use it - press Test credential to try it now.',
+    ...listFor(req.user.companyId),
+  });
+});
+
+/**
+ * Try the stored credential without importing anything: refresh the token and
+ * stop. This is the check an Admin wants after pasting a refresh token, and it
+ * never touches a dataset.
+ */
+router.post('/:id/test-credential', requireRole('admin'), async (req, res) => {
+  const providers = require('../providers');
+  const db = getDb();
+  const c = db.prepare('SELECT * FROM connectors WHERE id = ? AND company_id = ?')
+    .get(Number(req.params.id), req.user.companyId);
+  if (!c) return res.status(404).json({ error: 'Connector not found.' });
+  const provider = c.provider || 'csv';
+  if (provider === 'csv' || provider === 'folder') {
+    return res.status(400).json({ error: 'This connector does not use a provider credential.' });
+  }
+  let cfg = {};
+  try { cfg = c.config_json ? JSON.parse(c.config_json) : {}; } catch (e) { cfg = {}; }
+  try {
+    await providers.ensureCreds(c, providers.PROVIDERS[provider], { force: true, cfg });
+  } catch (e) {
+    audit({
+      companyId: req.user.companyId, userId: req.user.id, action: 'connector.credential_rejected',
+      entityType: 'connector', entityId: c.id, ip: req.ip, detail: { provider, error: e.message },
+    });
+    return res.status(502).json({ ok: false, error: e.message });
+  }
+  audit({
+    companyId: req.user.companyId, userId: req.user.id, action: 'connector.credential_tested',
+    entityType: 'connector', entityId: c.id, ip: req.ip, detail: { provider },
+  });
+  res.json({ ok: true, message: 'The credential was accepted. A sync will use it.' });
 });
 
 router.put('/:id', requireRole('admin'), (req, res) => {
@@ -227,7 +342,7 @@ router.post('/:id/run', requireRole('admin', 'analyst'), async (req, res) => {
     companyId: req.user.companyId, userId: req.user.id,
     action: out.ok ? 'connector.ran' : 'connector.run_failed',
     entityType: 'connector', entityId: c.id, ip: req.ip,
-    detail: { host: hostOf(c.url), rows: out.rows || 0, datasetId: out.datasetId || null, error: out.error || null },
+    detail: { provider: c.provider || 'csv', host: c.url ? hostOf(c.url) : null, rows: out.rows || 0, datasetId: out.datasetId || null, error: out.error || null },
   });
   const payload = {
     ok: out.ok,

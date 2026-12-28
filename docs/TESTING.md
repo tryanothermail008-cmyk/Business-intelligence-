@@ -422,10 +422,11 @@ node scripts/ui-smoke.js                              # 185
 node scripts/scenario-tests.js                        # 100
 node --experimental-sqlite scripts/verify-security.js # 80
 npm run restore-test                                  # PASSED
-npm run audit                                         # 54 built / 0 missing
+npm run audit                                         # 56 built / 0 missing
 npm run test:persistence                              # 51 (own port 4321)
 npm run test:prod                                     # 110 (own ports 4331/4332/4333/4399)
 npm run test:integration                              # 68 (own port 4335 + peer 4398)
+npm run test:providers                                # 52 (own port 4336 + peer 4397)
 npm run test:a11y                                     # 17
 npm run load-test                                     # numbers
 ```
@@ -457,6 +458,34 @@ ends; a leaked peer holds 4398 and the next run fails with `EADDRINUSE` - kill i
 request (only a real tenant can), that a real bucket accepts our signature (only
 a real bucket can), or anything about browser behaviour of the redirect. Those
 are stated as unverified in `docs/INTEGRATIONS.md` §7.
+
+
+## 6j. Provider adapters (`scripts/provider-tests.js`, 52 checks)
+
+**What:** the Phase 10 claim — that a connector can read a vendor's API, not just a
+CSV file. One peer serves every vendor shape, and it is the peer that does the
+checking:
+
+| Peer route | Behaves like | What it checks about us |
+|---|---|---|
+| `/oauth/token` | Xero / Intuit / Salesforce token endpoints | `grant_type=refresh_token`, the **Basic** client credential, and refuses a revoked refresh token |
+| `/xero/api.xro/2.0/Invoices` | Xero Accounting | our Bearer token **and** the `xero-tenant-id` header |
+| `/qbo/v3/company/123/query` | QuickBooks Online | that we send the documented `select * from Invoice` query |
+| `/sheets/v4/spreadsheets/SHEET1/values/…` | Google Sheets values.get | our API key |
+| `/sf/services/data/v60.0/query` | Salesforce REST | that we follow `nextRecordsUrl` to page two |
+| `/rest/items?page=n` | any paginated JSON API | that we stop when a page comes back empty |
+| `/rest/big`, `/rest/redirect`, `/rest/notjson`, `/rest/unauthorised` | a misbehaving source | 5 MB refusal, redirect refusal, non-JSON refusal, 401 surfaced with the vendor's own message |
+
+**Groups:** `1.` catalogue · `P.` one real pull per adapter (Xero, QuickBooks,
+Sheets, Salesforce two pages, generic REST two pages) · `T.` tokens (refresh once,
+reuse, refresh again when the vendor said the token is already dead, a revoked
+token fails the run and imports nothing) · `F.` folder drop (read once, newer file
+read again, `..` refused, missing folder named) · `J.` inbound push of JSON and
+Excel · `S.` no secret in any API response, credential encrypted at rest ·
+`R.` the fences (unknown provider, 5 MB, redirect, the override gate proved with
+the flag **off**).
+
+**Ports:** 4336 for the app, 4397 for the peer, both released at the end.
 
 ## 7. Interpreting failures
 

@@ -4185,7 +4185,7 @@ async function viewConnectors() {
 
   v.innerHTML = `
     <h1>Connectors</h1>
-    <p class="page-sub">Get billing and ERP exports into the same pipeline as a manual upload — on a schedule you set in your own system, or on demand. Every run is recorded, and a failure says why.</p>
+    <p class="page-sub">Read billing, ERP, spreadsheet and in-house systems into the same pipeline as a manual upload — on demand, on a schedule you set in your own system, or by push. Every run is recorded, and a failure says why. Nothing reaches a dashboard until a person imports the dataset.</p>
 
     <div class="card section">
       <h2>What a connector does — and what it does not</h2>
@@ -4193,8 +4193,9 @@ async function viewConnectors() {
         <div>
           <p class="small"><strong>It does:</strong></p>
           <ul class="small muted" style="margin:0 0 0 18px">
+            <li>read a source directly — Xero invoices, QuickBooks, a Google Sheet, Salesforce (SOQL), any REST/JSON API, or a file that lands in a folder,</li>
             <li>fetch a CSV export from a URL you give us (with an optional header), or</li>
-            <li>receive a CSV your system pushes to a private address and token,</li>
+            <li>receive a CSV, Excel or JSON file your system pushes to a private address and token,</li>
             <li>file it as a new dataset, exactly like an upload — same cleaning, same field mapping, same import step,</li>
             <li>record every run: when, how many rows, and the reason if it failed.</li>
           </ul>
@@ -4213,21 +4214,25 @@ async function viewConnectors() {
       <h2>Add a connector</h2>
       <div class="grid grid-2">
         <div>
-          <div class="field"><label for="conn-kind">Type</label>
+          <div class="field"><label for="conn-kind">How does the data arrive?</label>
             <select id="conn-kind">
-              <option value="pull">Pull a CSV from a URL (billing / ERP export)</option>
-              <option value="inbound">Receive a push (my system posts the CSV)</option>
+              <option value="pull">We read it from the source (pull)</option>
+              <option value="inbound">The source posts a file to us (push)</option>
             </select></div>
+          <div class="field" id="conn-provider-field"><label for="conn-provider">Source</label>
+            <select id="conn-provider"></select>
+            <p class="small muted" style="margin:6px 0 0" id="conn-provider-note"></p></div>
           <div class="field"><label for="conn-name">Name</label>
-            <input id="conn-name" placeholder="e.g. Billing nightly export" maxlength="80"></div>
-          <div class="field" id="conn-url-field"><label for="conn-url">CSV URL</label>
+            <input id="conn-name" placeholder="e.g. Xero invoices" maxlength="80"></div>
+          <div id="conn-url-field"><div class="field"><label for="conn-url">CSV URL</label>
             <input id="conn-url" placeholder="https://billing.example.com/exports/invoices.csv">
-            <p class="small muted" style="margin:6px 0 0">Must be http or https — and redirects are re-checked, so a source cannot bounce us to a blocked address. 8-second timeout, 5 MB cap.</p></div>
-          <p class="small muted" style="margin:0 0 10px">Push connectors accept up to 60 pushes per 10 minutes per token (300 per address across all connectors).</p>
+            <p class="small muted" style="margin:6px 0 0">Must be https (http only for a loopback test peer) — and redirects are refused, so a source cannot bounce us to a blocked address. 20-second timeout, 5 MB cap.</p></div>
           <div class="field"><label for="conn-auth">Auth header (optional)</label>
             <input id="conn-auth" placeholder="Bearer … or Basic …" autocomplete="off">
-            <p class="small muted" style="margin:6px 0 0">Stored encrypted, never shown again.</p></div>
-          <p class="small muted">Name it after the system it comes from (e.g. “Xero invoices”, “SAP AR export”) — we do not claim a native integration with any of them; it is a file transfer.</p>
+            <p class="small muted" style="margin:6px 0 0">Stored encrypted, never shown again.</p></div></div>
+          <div id="conn-provider-fields"></div>
+          <p class="small muted" style="margin:0 0 10px">Push connectors accept up to 60 pushes per 10 minutes per token (300 per address across all connectors), 5 MB each, as CSV, Excel or JSON.</p>
+          <p class="small muted">Each source is <strong>one documented, read-only endpoint</strong> — see the vendor docs linked under the fields. There is no write-back, and a vendor that is not listed is reached through “Any REST / JSON API” or a file push.</p>
           <button class="btn btn-primary" id="conn-create">Create connector</button>
           <div id="conn-create-out" class="small" style="margin-top:10px">${connectorTokenNotice || ''}</div>
         </div>
@@ -4250,13 +4255,20 @@ async function viewConnectors() {
           ${cons.map(c => `<tr>
             <td><strong>${esc(c.name)}</strong>${c.kind === 'inbound' && c.token_hint ? `<br><span class="small muted">token ends …${esc(c.token_hint)}</span>` : ''}
               ${c.hasCredential ? '<br><span class="small muted">auth header stored</span>' : ''}</td>
-            <td>${c.kind === 'pull' ? 'Pull from URL' : 'Push to us'}</td>
-            <td class="small">${c.kind === 'pull' ? esc(host(c.url)) : 'Private address + token'}</td>
-            <td>${statusChip(c)}</td>
+            <td class="small">${c.kind === 'pull' ? esc(c.providerLabel || 'CSV at a URL') : 'Push to us'}</td>
+            <td class="small">${c.kind === 'pull'
+              ? esc(c.config && c.config.folder ? `folder: ${c.config.folder}` : host(c.url))
+              : 'Private address + token'}</td>
+            <td>${statusChip(c)}${c.kind === 'pull' && c.provider !== 'csv' && c.provider !== 'folder'
+              ? `<br><span class="small ${c.credential && c.credential.stored ? 'muted' : ''}">${c.credential && c.credential.stored
+                  ? 'credential stored' + (c.credential.expiresAt ? ` · token to ${esc(new Date(c.credential.expiresAt).toLocaleString())}` : '')
+                  : 'no credential yet'}</span>` : ''}</td>
             <td class="small">${c.last_run_at ? esc(new Date(c.last_run_at).toLocaleString()) : '—'}</td>
             <td class="small">${c.last_rows == null ? '—' : esc(String(c.last_rows))}</td>
             <td class="row-actions">
               ${canSync && c.kind === 'pull' && c.enabled ? `<button class="btn btn-sm" data-sync="${c.id}">Sync now</button>` : ''}
+              ${isAdmin && c.kind === 'pull' && c.provider && c.provider !== 'csv' && c.provider !== 'folder' ? `<button class="btn btn-sm" data-cred="${c.id}">Replace credential</button>
+              <button class="btn btn-sm" data-testcred="${c.id}">Test credential</button>` : ''}
               ${isAdmin ? `<button class="btn btn-sm" data-toggle="${c.id}">${c.enabled ? 'Pause' : 'Resume'}</button>
               ${c.kind === 'inbound' ? `<button class="btn btn-sm" data-rotate="${c.id}">New token</button>` : ''}
               <button class="btn btn-sm" data-del="${c.id}">Delete</button>` : ''}
@@ -4264,6 +4276,15 @@ async function viewConnectors() {
         </tbody></table></div>`}
       <div id="conn-action-out" class="small" style="margin-top:10px"></div>
     </div>
+
+    ${isAdmin ? `
+    <div class="card section" id="conn-cred-card" hidden>
+      <h2>Replace a credential</h2>
+      <p class="small muted" id="conn-cred-for"></p>
+      <div id="conn-cred-fields"></div>
+      <button class="btn btn-primary" id="conn-cred-save">Save credential</button>
+      <p class="small muted" style="margin-top:8px">Only the fields you fill in are replaced — the tenant, realm or sheet id already stored is kept. A new refresh token clears the cached access token, so the next sync fetches one.</p>
+    </div>` : ''}
 
     <div class="card section">
       <h2>Runs (${runs.length})</h2>
@@ -4288,21 +4309,57 @@ async function viewConnectors() {
   const refresh = () => { if (location.hash.startsWith('#/connectors')) route(); };
 
   if (isAdmin) {
+    const provs = (cat.providers || []);
     const kindSel = $('#conn-kind');
+    const provSel = $('#conn-provider');
+    const provFields = $('#conn-provider-fields');
+
+    const fieldsHtml = (id, scope) => {
+      const p = provs.find(x => x.id === id);
+      if (!p) return '';
+      const inputs = p.fields.map(f => `<div class="field"><label for="${scope}-${esc(f.key)}">${esc(f.label)}${f.required ? ' *' : ''}</label>
+        <input id="${scope}-${esc(f.key)}" data-key="${esc(f.key)}" data-secret="${f.secret ? 1 : 0}" placeholder="${esc(f.placeholder || '')}" autocomplete="off"${f.secret ? ' type="password"' : ''}>
+        ${f.secret ? '<p class="small muted" style="margin:6px 0 0">Stored encrypted. It is never shown again, and never appears in an API response.</p>' : ''}</div>`).join('');
+      const foot = `<p class="small muted">${esc(p.summary)}${p.docs ? ` · <a href="${esc(p.docs)}" target="_blank" rel="noopener">vendor docs</a>` : ''}${p.scopes ? ` · scopes: <code class="small">${esc(p.scopes)}</code>` : ''}</p>`;
+      return inputs + foot;
+    };
+    const readFields = (scope) => {
+      const body = {};
+      document.querySelectorAll(`#${scope} [data-key]`).forEach(el => {
+        const v2 = String(el.value || '').trim();
+        if (v2) body[el.dataset.key] = v2;
+      });
+      return body;
+    };
     const syncFields = () => {
       const isPull = kindSel.value === 'pull';
-      $('#conn-url-field').hidden = !isPull;
-      $('#conn-auth').parentElement.hidden = !isPull;
+      $('#conn-provider-field').hidden = !isPull;
+      const pid = isPull ? provSel.value : '';
+      const isCsv = !isPull || pid === 'csv';
+      $('#conn-url-field').hidden = !isCsv;
+      provFields.innerHTML = isPull && !isCsv ? fieldsHtml(pid, 'pf') : '';
+      const p = provs.find(x => x.id === pid);
+      $('#conn-provider-note').textContent = p ? p.summary : '';
     };
+    if (provSel) {
+      provSel.innerHTML = provs.map(p => `<option value="${esc(p.id)}">${esc(p.label)}</option>`).join('');
+      provSel.value = 'csv';
+    }
     if (kindSel) { kindSel.onchange = syncFields; syncFields(); }
+    if (provSel) provSel.onchange = syncFields;
     $('#conn-create').onclick = async () => {
       const name = $('#conn-name').value.trim();
       if (!name) return toast('Give the connector a name.', 'bad');
       const body = { name, kind: kindSel.value };
       if (kindSel.value === 'pull') {
-        body.url = $('#conn-url').value.trim();
-        const h = $('#conn-auth').value.trim();
-        if (h) body.credential = h;
+        body.provider = provSel.value;
+        if (provSel.value === 'csv') {
+          body.url = $('#conn-url').value.trim();
+          const h = $('#conn-auth').value.trim();
+          if (h) body.credential = h;
+        } else {
+          Object.assign(body, readFields('pf'));
+        }
       }
       try {
         const r = await api('/api/connectors', { method: 'POST', body });
@@ -4321,6 +4378,49 @@ async function viewConnectors() {
     };
   }
 
+  v.querySelectorAll('[data-cred]').forEach(b => {
+    b.onclick = () => {
+      const c = cons.find(x => String(x.id) === b.dataset.cred);
+      if (!c) return;
+      const card = $('#conn-cred-card');
+      if (!card) return;
+      card.hidden = false;
+      card.dataset.connector = String(c.id);
+      $('#conn-cred-for').textContent = `Connector: ${c.name} — ${c.providerLabel || c.provider}. Fill in the value that changed.`;
+      $('#conn-cred-fields').innerHTML = fieldsHtml(c.provider, 'cf2');
+      card.scrollIntoView({ block: 'center' });
+    };
+  });
+  const saveCred = $('#conn-cred-save');
+  if (saveCred) {
+    saveCred.onclick = async () => {
+      const card = $('#conn-cred-card');
+      const id = card && card.dataset.connector;
+      if (!id) return;
+      const body = readFields('cf2');
+      if (!Object.keys(body).length) return toast('Fill in at least one field.', 'bad');
+      saveCred.disabled = true;
+      try {
+        const r = await api(`/api/connectors/${id}/credential`, { method: 'PUT', body });
+        toast(r.message || 'Credential saved.', 'ok');
+      } catch (e) {
+        saveCred.disabled = false;
+        return toast(e.message, 'bad');
+      }
+      saveCred.disabled = false;
+      refresh();
+    };
+  }
+  v.querySelectorAll('[data-testcred]').forEach(b => {
+    b.onclick = async () => {
+      b.disabled = true; b.textContent = 'Testing…';
+      try {
+        const r = await api(`/api/connectors/${b.dataset.testcred}/test-credential`, { method: 'POST' });
+        toast(r.message || 'Credential accepted.', 'ok');
+      } catch (e) { toast(e.message, 'bad'); }
+      refresh();
+    };
+  });
   v.querySelectorAll('[data-sync]').forEach(b => {
     b.onclick = async () => {
       b.disabled = true; b.textContent = 'Syncing…';

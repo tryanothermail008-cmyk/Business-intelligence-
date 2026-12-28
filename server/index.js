@@ -73,7 +73,7 @@ app.use((req, res, next) => {
  * answers 503 when the answer is no - which is what a load balancer should see.
  */
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, app: 'decision-layer', phase: 6, node: process.version, uptimeSeconds: Math.round(process.uptime()) });
+  res.json({ ok: true, app: 'decision-layer', phase: 10, node: process.version, uptimeSeconds: Math.round(process.uptime()) });
 });
 
 app.get('/api/ready', (req, res) => {

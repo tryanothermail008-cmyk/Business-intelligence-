@@ -428,6 +428,7 @@ npm run test:prod                                     # 110 (own ports 4331/4332
 npm run test:integration                              # 68 (own port 4335 + peer 4398)
 npm run test:providers                                # 52 (own port 4336 + peer 4397)
 npm run test:attack                                   # 96 (own port 4340 + mail peer 4391)
+npm run test:ui-tabs                                  # 200 (own port 4341, own DB)
 npm run test:a11y                                     # 17
 npm run load-test                                     # numbers
 ```
@@ -511,6 +512,35 @@ request, or reads the real source, and asserts the answer.
 **Honest limits:** a static scan is heuristic — group `I.` flags a *new* bare
 text interpolation, it does not prove the absence of every sink. Group `D.`
 reads headers; no browser engine executes the CSP here.
+
+## 6l. Every tab, every button, and the phone layout (`scripts/ui-tabs-tests.js`, 200 checks)
+
+**What:** the app is walked as a user would walk it — the 29 hash routes in the
+router, the tabs inside screens, every enabled button and link-button on every
+screen, the header search, the sidebar / phone bar / "More" sheet, and the
+sign-out path — and then the layout rules are read out of the stylesheet.
+
+**How it runs:** own server on **4341**, own DB in `$TMPDIR/dl-ui-tabs`, seeded
+by `server/seed.js`, so it never touches `data/`. Local jsdom shims for
+`fetch` (real HTTP to 4341), `matchMedia` at a chosen viewport width, and a
+pop-up/download stub that records what the page tried to do.
+
+| Part | What it asserts |
+|---|---|
+| 1. routes | the router really has a route table; all 29 routes render with a heading and no JavaScript error |
+| 2. buttons | every enabled `button` and `a.btn` inside `#view` is clicked; each must fire a request, change the screen, open a dialog, copy something, or be a deliberate export — **inert: 0** |
+| 3. tabs | Cases list, Dataset (preview / clean / map), Findings (list / rules) and Reports (reports / ledger): every tab either changes the content or marks itself `aria-selected` |
+| 4. chrome | sidebar links, phone bar links, "More" sheet (incl. sign-out), header search: open, type, run a search, close on Escape |
+| 5. other roles | the same walk as Analyst / Executive / Department — each sees their screens and none of the ones their role forbids |
+| 6. sign-out | the session really ends: a private call afterwards returns 401 |
+| 7. responsive rules | viewport meta; the 760 px phone breakpoint; `.table-wrap{overflow-x:auto}`; a `max-width:100%` guard on tables; `.data.kv` rows stacking at 560 px; the sidebar going off-canvas with `.nav-toggle` to reopen it; single-column grids; 44 px tap targets in the phone bar; no `100vw` width; `overflow-wrap`; `img{max-width:100%}`; no text below 11 px; dark theme; `svg` with a `viewBox` so charts scale; no fixed-width block wide enough to break a phone |
+| 8. wiring | every `data-*` attribute a template emits has a reader (attribute selector or `dataset`), and no handler is registered for an attribute nothing emits |
+
+**Honest limits:** jsdom has no CSS engine and no layout, so this proves the
+markup and the *rules*, not the pixels. There is no real touch, no iOS Safari,
+no scrollbar-width measurement, and `@media` blocks are pattern-matched rather
+than evaluated. Treat "responsive" here as "the rules that keep a phone usable
+are present and the DOM is sound", not "I looked at it on a phone".
 
 ## 7. Interpreting failures
 

@@ -194,6 +194,8 @@ means an attack was tried and did not work.
 | 11.13 | Independent penetration test | [!] | External service. Scope prepared in `docs/SECURITY.md` §8; this pass is our own red team, not a third-party attestation |
 | 11.14 | Browser-engine checks (CSP actually enforced, clickjacking in a real frame) | [!] | No browser here. Headers are asserted; execution is not |
 | 11.15 | Replace `xlsx` with `exceljs` (MIT) and drop legacy `.xls` | [ ] | The real cure for 11.11. Not done in this pass because exports write `.xlsx` in three places and the change cannot be regression-proved in the time available |
+| 11.16 | Every tab, every button, the phone layout (`npm run test:ui-tabs`) | [x] | 200 checks: 28 screens / 29 routes walked, **119 buttons clicked, 0 inert**, 4 tabbed screens, sidebar + phone bar + More sheet + search + sign-out, 3 further roles, then the responsive rules. Fixed on the way through: 17 tables were outside a scroll wrapper, 7 label/value tables now stack at 560 px, images had no `max-width`, three pieces of text were 10-10.5 px, dashboard Export used `window.open` (dead with a pop-up blocker; now an authenticated fetch + download), the dataset mapping save read ids instead of the `data-field` it emits, and the `data-tip` handler was dead code |
+| 11.17 | Pixel-level layout on a real device (iPhone Safari, Android Chrome), real touch targets, scrollbar widths, `@media` actually evaluated | [!] | No browser engine or layout engine here: jsdom has no CSS. The rules are asserted (breakpoints, single-column grids, 44 px targets, wrapping, `100vw`, sub-11 px text); the rendering is not. Same gap as 11.14 |
 
 ---
 

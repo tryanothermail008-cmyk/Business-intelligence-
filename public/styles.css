@@ -140,7 +140,7 @@ button { font-family: inherit; }
 .nav-list a .dot { width: 7px; height: 7px; border-radius: 50%; background: #64748b; margin-left: 5px; margin-right: 6px; flex: 0 0 7px; }
 .nav-list a.active .dot { background: #fff; }
 .phase-tag {
-  margin-left: auto; font-style: normal; font-size: 10px; font-weight: 700;
+  margin-left: auto; font-style: normal; font-size: 11px; font-weight: 700;
   background: #334155; color: #94a3b8; padding: 1px 6px; border-radius: 999px;
 }
 .nav-list a.active .phase-tag { background: rgba(255,255,255,.25); color: #fff; }
@@ -522,6 +522,9 @@ svg.trend { width: 100%; height: auto; display: block; }
   .search-trigger { min-width: 0; padding: 9px 11px; }
   .user-btn-text { display: none; }
   .grid-2, .grid-3, .grid-4 { grid-template-columns: 1fr; }
+  /* Safety net: a table that escaped its wrapper shrinks instead of making the
+     page wider than the phone. */
+  table.data, table { max-width: 100%; }
   .form-row { grid-template-columns: 1fr; }
   h1 { font-size: 20px; }
   .kpi-value { font-size: 19px; }
@@ -651,7 +654,7 @@ tr.is-overdue td { background: rgba(220, 38, 38, .06); }
     font-size: 18px; cursor: pointer; text-decoration: none; border-radius: 8px;
   }
   .bottom-nav a.active, .bottom-nav a[aria-current="page"] { color: var(--accent); font-weight: 700; }
-  .bottom-nav small { font-size: 10.5px; }
+  .bottom-nav small { font-size: 11px; }
   .more-sheet {
     display: grid; grid-template-columns: repeat(2, 1fr); gap: 6px;
     position: fixed; left: 8px; right: 8px; bottom: 64px; z-index: 47;
@@ -932,6 +935,9 @@ tr.is-overdue td { background: rgba(220, 38, 38, .06); }
 @media (min-width: 860px) {
   .hero-grid { grid-template-columns: 1.05fr 0.95fr; }
 }
+/* An image must never be able to push the page sideways. */
+img { max-width: 100%; height: auto; }
+
 .hero-visual { position: relative; }
 .hero-visual img {
   display: block;
@@ -1192,7 +1198,7 @@ a.w-case:hover {
   position: absolute; top: 1px; right: 1px;
   min-width: 16px; height: 16px; padding: 0 4px;
   border-radius: 999px; background: var(--bad); color: #fff;
-  font-size: 10px; font-weight: 700; line-height: 1;
+  font-size: 11px; font-weight: 700; line-height: 1;
   display: inline-flex; align-items: center; justify-content: center;
   border: 2px solid var(--surface);
 }
@@ -1376,4 +1382,20 @@ a.kpi:hover::after, a.kpi:focus-visible::after { opacity: 1; }
   a.kpi::after { display: none !important; }
   a.kpi { border: 1px solid #ccc; }
   .activity-item { break-inside: avoid; }
+}
+
+/* ---------------- key/value tables on a narrow screen ----------------
+ * A two-column "label / figure" table has no useful horizontal scroll: the
+ * figure is the point. Below 560px it stacks - label above, value below, one
+ * rule per row - so it reads like a list on a phone instead of making the
+ * reader drag the row sideways.
+ */
+@media (max-width: 560px) {
+  table.data.kv, table.data.kv tbody, table.data.kv tr, table.data.kv td { display: block; width: auto !important; }
+  table.data.kv { border: 0; background: transparent; font-size: 14px; }
+  table.data.kv tr { padding: 8px 0; border-bottom: 1px solid var(--line); }
+  table.data.kv tr:last-child { border-bottom: 0; }
+  table.data.kv td { border: 0; padding: 1px 12px; }
+  table.data.kv td:first-child { color: var(--ink-2); }
+  table.data.kv td.mono { font-size: 15px; }
 }

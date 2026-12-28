@@ -301,11 +301,11 @@ function showLogin(message = '', opts = {}) {
       </div>
       <div class="demo-box">
         <strong>DEMO ACCOUNTS</strong> - sample environment, all share password <span class="code-inline">ChangeMe!2026</span>
-        <table><tbody>
+        <div class="table-wrap"><table><tbody>
           ${DEMO_ACCOUNTS.map(a => `<tr>
             <td>${esc(a.email)}</td><td class="muted">${esc(a.role)}</td>
             <td><button type="button" data-fill="${esc(a.email)}">fill</button></td></tr>`).join('')}
-        </tbody></table>
+        </tbody></table></div>
       </div>
     `}`);
 
@@ -1029,12 +1029,12 @@ async function viewScreeningEntity(entity) {
               <input type="number" id="sc-slip" min="0" max="60" value="${esc(String(state.screeningSlip))}"></div>
             <button class="btn btn-primary btn-sm" id="sc-slip-run">Run scenario</button>
           </div>
-          <table class="data" style="margin-top:12px;font-size:13.5px">
+          <div class="table-wrap"><table class="data kv" style="margin-top:12px;font-size:13.5px">
             <tr><td class="muted" style="width:210px">Exposure still outstanding</td><td class="mono">${ngn(S.exposure)}</td></tr>
             <tr><td class="muted">Months of revenue in arrears</td><td class="mono">${S.slip && S.slip.monthsRevenueInArrears != null ? (Math.round(S.slip.monthsRevenueInArrears * 10) / 10) : '—'}</td></tr>
             <tr><td class="muted">Implied rate on debt</td><td class="mono">${S.slip ? pct1(S.slip.impliedRate) : '—'}</td></tr>
             <tr><td class="muted">Carry cost of the slip</td><td class="mono">${S.slip ? ngn(S.slip.carryCost) : '—'}</td></tr>
-          </table>
+          </table></div>
           <p class="small muted" style="margin-top:8px">${esc(S.slip ? S.slip.formula : S.note || '')}</p>
         </div>
 
@@ -1046,11 +1046,11 @@ async function viewScreeningEntity(entity) {
               <input type="number" id="sc-loss" min="0" max="100" value="${esc(String(state.screeningLoss))}"></div>
             <button class="btn btn-primary btn-sm" id="sc-loss-run">Run scenario</button>
           </div>
-          <table class="data" style="margin-top:12px;font-size:13.5px">
+          <div class="table-wrap"><table class="data kv" style="margin-top:12px;font-size:13.5px">
             <tr><td class="muted" style="width:210px">Expected loss</td><td class="mono">${S.loss ? ngn(S.loss.expectedLoss) : '—'}</td></tr>
             <tr><td class="muted">Provisions already held</td><td class="mono">${S.loss ? ngn(S.loss.provisions) : '—'}</td></tr>
             <tr><td class="muted"><strong>Uncovered (money at risk)</strong></td><td class="mono"><strong>${S.loss ? ngn(S.loss.uncovered) : '—'}</strong></td></tr>
-          </table>
+          </table></div>
           <p class="small muted" style="margin-top:8px">${esc(S.loss ? S.loss.formula : S.note || '')}</p>
         </div>
       </div>
@@ -1058,7 +1058,7 @@ async function viewScreeningEntity(entity) {
       <div class="card section" style="margin-top:14px">
         <div class="card-title"><h2 style="margin:0">Settlement status — signed-off balances vs cash</h2>
           <span class="small muted">kept strictly apart from the scenarios above</span></div>
-        <table class="data" style="font-size:13.5px;max-width:760px">
+        <div class="table-wrap"><table class="data kv" style="font-size:13.5px;max-width:760px">
           <tr><td class="muted" style="width:320px">Reconciled &amp; signed with counterparty</td>
             <td>${S.settlement ? (S.settlement.reconciledAndSigned
               ? '<span class="badge badge-good">signed</span>' : '<span class="badge badge-neutral">no signed row uploaded</span>') : '—'}</td></tr>
@@ -1066,7 +1066,7 @@ async function viewScreeningEntity(entity) {
             <td>${S.settlement && S.settlement.cashReceived != null ? ngn(S.settlement.cashReceived) : '—'} ${S.settlement ? `<span class="small muted">— ${esc(S.settlement.status)}</span>` : ''}</td></tr>
           <tr><td class="muted">Unrecognised interest (${esc((S.settlement && S.settlement.unrecognisedInterestPeriod) || '')})</td>
             <td class="mono">${S.settlement ? ngn(S.settlement.unrecognisedInterest) : '—'}</td></tr>
-        </table>
+        </table></div>
         <p class="small muted" style="margin-top:8px">${esc(S.settlement ? S.settlement.unrecognisedInterestNote : '')}</p>
         <p class="small" style="margin-top:6px;color:var(--ink-2)">${esc(d.identifiedVsRecovered ? d.identifiedVsRecovered.note : '')}</p>
       </div>
@@ -1916,7 +1916,7 @@ function renderMapTab(panel, data, id) {
         ${fields.map(f => `
           <div class="mapping-item ${f.required ? 'required' : ''}">
             <label for="map-${f.name}">${esc(f.label)}</label>
-            <select id="map-${f.name}" data-field="${f.name}" ${editable ? '' : 'disabled'}>
+            <select id="map-${f.name}" data-field="${esc(f.name)}" ${editable ? '' : 'disabled'}>
               <option value="">— not mapped —</option>
               ${headers.map(h => `<option value="${esc(h)}" ${mapping[f.name] === h ? 'selected' : ''}>${esc(h)}</option>`).join('')}
             </select>
@@ -1987,7 +1987,12 @@ function renderMapTab(panel, data, id) {
   };
   $('#save-mapping').onclick = async () => {
     const mapping2 = {};
-    fields.forEach(f => { const s = $('#map-' + f.name); if (s && s.value) mapping2[f.name] = s.value; });
+    fields.forEach(f => {
+      // Read through the attribute the markup carries, so a renamed element id
+      // cannot silently break the save.
+      const s = $(`[data-field="${f.name}"]`) || $('#map-' + f.name);
+      if (s && s.value) mapping2[f.name] = s.value;
+    });
     try {
       await api(`/api/datasets/${id}/mapping`, {
         method: 'PUT', body: { kind: $('#ds-kind').value, mapping: mapping2 },
@@ -2234,8 +2239,29 @@ async function viewDashboard(name) {
   $('#print-btn').onclick = () => window.print();
   const f = state.dashFilters[name] || {};
   const expQ = new URLSearchParams(Object.entries(f).filter(([, v]) => v)).toString();
-  const csv = $('#exp-csv'); if (csv) csv.onclick = () => window.open(`/api/dashboards/${name}/export?format=csv${expQ ? '&' + expQ : ''}`, '_blank');
-  const xls = $('#exp-xlsx'); if (xls) xls.onclick = () => window.open(`/api/dashboards/${name}/export?format=xlsx${expQ ? '&' + expQ : ''}`, '_blank');
+  /**
+   * Exports are fetched with the session cookie and handed to the browser as a
+   * download. `window.open` was the old way and it fails in two ordinary
+   * situations - a pop-up blocker, and Safari on iOS - both of which leave the
+   * button looking dead. This also lets the click be tested.
+   */
+  const exportDash = async (format) => {
+    const url = `/api/dashboards/${name}/export?format=${format}${expQ ? '&' + expQ : ''}`;
+    try {
+      const res = await fetch(url, { credentials: 'same-origin' });
+      if (!res.ok) throw new Error(`Export failed (${res.status}).`);
+      const blob = await res.blob();
+      const a = document.createElement('a');
+      a.href = URL.createObjectURL(blob);
+      a.download = `${name}.${format === 'xlsx' ? 'xlsx' : 'csv'}`;
+      document.body.appendChild(a);
+      a.click();
+      setTimeout(() => { URL.revokeObjectURL(a.href); a.remove(); }, 500);
+      toast('Export ready.', 'ok');
+    } catch (e) { toast(e.message, 'bad'); }
+  };
+  const csv = $('#exp-csv'); if (csv) csv.onclick = () => exportDash('csv');
+  const xls = $('#exp-xlsx'); if (xls) xls.onclick = () => exportDash('xlsx');
 
   try {
     const [opts, data] = await Promise.all([
@@ -2345,7 +2371,7 @@ function renderDashboard(name, opts, data, f) {
           <span class="small muted">Open value by days past due, in ${esc(base)}</span></div>
         <div class="table-wrap"><table class="data" id="ageing-table">
           <thead><tr><th>Bucket</th><th class="num">Invoices</th><th class="num">Open value</th></tr></thead>
-          <tbody>${data.ageing.map(b => `<tr data-bucket="${esc(b.key)}">
+          <tbody>${data.ageing.map(b => `<tr>
             <td>${esc(b.bucket)}</td><td class="num">${num(b.count)}</td>
             <td class="num">${money(b.value, base)}</td></tr>`).join('')}</tbody>
         </table></div>
@@ -2592,13 +2618,13 @@ async function showEvidence(dashName, entityId, kind) {
       <div class="grid grid-2" style="margin-bottom:12px">
         <div class="card" style="box-shadow:none">
           <h3>Dashboard row</h3>
-          <table class="data" style="font-size:13px">${Object.entries(row).filter(([k]) => !['company_id', 'dataset_id', 'raw_row_id', 'created_at'].includes(k))
-            .map(([k, v]) => `<tr><td class="muted">${esc(titleCase(k))}</td><td>${v === null || v === '' ? '—' : esc(typeof v === 'number' && ['amount', 'value'].includes(k) ? money(v, row.currency) : String(v))}</td></tr>`).join('')}</table>
+          <div class="table-wrap"><table class="data" style="font-size:13px">${Object.entries(row).filter(([k]) => !['company_id', 'dataset_id', 'raw_row_id', 'created_at'].includes(k))
+            .map(([k, v]) => `<tr><td class="muted">${esc(titleCase(k))}</td><td>${v === null || v === '' ? '—' : esc(typeof v === 'number' && ['amount', 'value'].includes(k) ? money(v, row.currency) : String(v))}</td></tr>`).join('')}</table></div>
         </div>
         <div class="card" style="box-shadow:none">
           <h3>Uploaded row ${raw ? '#' + raw.rowNo : ''} ${raw && raw.excluded ? '<span class="badge badge-warn">excluded</span>' : ''}</h3>
-          ${raw ? `<table class="data" style="font-size:13px">${Object.entries(raw.data).map(([k, v]) =>
-            `<tr><td class="muted">${esc(k)}</td><td class="mono">${v === '' || v == null ? '—' : esc(String(v))}</td></tr>`).join('')}</table>
+          ${raw ? `<div class="table-wrap"><table class="data" style="font-size:13px">${Object.entries(raw.data).map(([k, v]) =>
+            `<tr><td class="muted">${esc(k)}</td><td class="mono">${v === '' || v == null ? '—' : esc(String(v))}</td></tr>`).join('')}</table></div>
             ${raw.flags ? `<p class="small" style="color:var(--warn)">Flags: ${esc(raw.flags.issues.join(', '))}</p>` : ''}`
             : '<p class="small muted">Original row no longer stored (deleted dataset).</p>'}
         </div>
@@ -2882,11 +2908,11 @@ async function viewFindingsRules() {
               </span>
             </div>
             <p class="small" style="color:var(--ink-2)">${esc(r.description)}</p>
-            <table class="data" style="font-size:13px;background:transparent">
+            <div class="table-wrap"><table class="data kv" style="font-size:13px;background:transparent">
               <tr><td class="muted" style="width:90px;border:0">Checks</td><td style="border:0">${esc(r.checks)}</td></tr>
               <tr><td class="muted" style="border:0">Value</td><td style="border:0">${esc(r.valueMethod)}</td></tr>
               <tr><td class="muted" style="border:0">Severity</td><td style="border:0">${esc(r.severityBasis)}</td></tr>
-            </table>
+            </table></div>
             <p class="small muted" style="margin-top:8px">Open findings: <strong>${num(r.openFindings)}</strong> · code: <span class="code-inline">${esc(r.code)}</span></p>
             ${data.canEdit && r.thresholdDefs.length ? `
               <details style="margin-top:6px">
@@ -3028,12 +3054,12 @@ async function viewFindingDetail(id) {
         <div class="card-title"><h2 style="margin:0">How the rule works</h2>
           <span class="badge badge-neutral">code, not AI</span></div>
         <p class="small" style="color:var(--ink-2)"><strong>${esc(rule.name)}</strong> — ${esc(rule.description)}</p>
-        <table class="data" style="font-size:13.5px">
+        <div class="table-wrap"><table class="data kv" style="font-size:13.5px">
           <tr><td class="muted" style="width:130px">Checks</td><td>${esc(rule.checks)}</td></tr>
           <tr><td class="muted">Value method</td><td>${esc(rule.valueMethod)}</td></tr>
           <tr><td class="muted">Severity basis</td><td>${esc(rule.severityBasis)}</td></tr>
           <tr><td class="muted">Thresholds now</td><td class="mono">${esc(JSON.stringify(rule.config))}</td></tr>
-        </table>
+        </table></div>
         <p class="small muted" style="margin-top:8px"><a href="#/findings/rules">Tune rules & thresholds →</a></p>
       </div>` : ''}
 
@@ -3047,7 +3073,7 @@ async function viewFindingDetail(id) {
               <strong class="small">${esc(ev.label)}</strong>
               ${ev.dataset ? `<a class="small" href="#/data/${ev.dataset.id}">in dataset ${esc(ev.dataset.name)}${ev.dataset.is_sample ? ' (sample)' : ''} →</a>` : ''}
             </div>
-            <div class="table-wrap"><table class="data">
+            <div class="table-wrap"><table class="data kv">
               <tbody>${Object.entries(ev.row).filter(([k]) => !['company_id', 'dataset_id', 'raw_row_id', 'created_at', 'id'].includes(k))
                 .map(([k, val]) => `<tr><td class="muted" style="width:170px">${esc(titleCase(k))}</td>
                   <td class="mono">${val === null || val === '' ? '—' : esc(String(val))}</td></tr>`).join('')}</tbody>
@@ -3611,19 +3637,19 @@ async function renderReportTab() {
       <div class="grid grid-2 section">
         <div class="card">
           <div class="card-title"><h2 style="margin:0">Actions by status</h2></div>
-          <table class="data">
+          <div class="table-wrap"><table class="data">
             <thead><tr><th>Status</th><th>Count</th><th>Approved value</th><th>Recovered</th></tr></thead>
             <tbody>${d.actionsByStatus.length ? d.actionsByStatus.map(r => `
               <tr><td>${ACTION_STATUS_LABEL[r.status] || esc(r.status)}</td><td class="mono">${num(r.n)}</td>
                 <td class="mono">${r.expected_base ? money(r.expected_base, base) : '—'}</td>
                 <td class="mono">${r.recovered_base ? money(r.recovered_base, base) : '—'}</td></tr>`).join('')
               : '<tr><td colspan="4" class="muted small">No actions yet.</td></tr>'}</tbody>
-          </table>
+          </table></div>
         </div>
         <div class="card">
           <div class="card-title"><h2 style="margin:0">Findings by rule</h2>
             <span class="small muted">open = counts toward identified</span></div>
-          <table class="data">
+          <div class="table-wrap"><table class="data">
             <thead><tr><th>Rule</th><th>Open</th><th>Open value</th><th>Dismissed</th></tr></thead>
             <tbody>${d.rules.length ? d.rules.map(r => `
               <tr><td class="small"><span class="code-inline">${esc(r.rule)}</span></td>
@@ -3631,7 +3657,7 @@ async function renderReportTab() {
                 <td class="mono">${money(r.openValue, base)}</td>
                 <td class="mono">${num(r.dismissed)}</td></tr>`).join('')
               : '<tr><td colspan="4" class="muted small">No findings yet.</td></tr>'}</tbody>
-          </table>
+          </table></div>
         </div>
       </div>
 
@@ -3730,25 +3756,25 @@ async function viewProfile() {
       <div class="grid grid-2">
         <div class="card">
           <h2>Account</h2>
-          <table class="data" style="font-size:14px">
+          <div class="table-wrap"><table class="data" style="font-size:14px">
             <tr><td class="muted">Name</td><td>${esc(u.name)}</td></tr>
             <tr><td class="muted">Email</td><td>${esc(u.email)}</td></tr>
             <tr><td class="muted">Role</td><td>${roleLabel(u.role)}${u.businessUnit ? ' · ' + esc(u.businessUnit) : ''}</td></tr>
             <tr><td class="muted">Company</td><td>${esc(u.companyName)} ${u.companyIsSample ? '<span class="badge badge-sample">sample</span>' : ''}</td></tr>
-          </table>
+          </table></div>
           <div class="alert alert-info small" style="margin-top:12px">
             Access is enforced on the server: your role and business unit are checked on every request, and each company's data is fully isolated.
           </div>
           <div style="margin-top:14px">
             <strong class="small">Your access — ${roleLabel(u.role)}${me.access && me.access.businessUnit ? ' · ' + esc(me.access.businessUnit) : ''}</strong>
-            <table class="data" style="font-size:12.5px;margin-top:8px">
+            <div class="table-wrap"><table class="data kv" style="font-size:12.5px;margin-top:8px">
               ${me.access ? Object.values(me.access.capabilities).map(c => `
                 <tr>
                   <td style="width:22px">${c.granted ? '<span class="badge badge-good">yes</span>' : '<span class="badge badge-neutral">no</span>'}</td>
                   <td>${esc(c.label)}</td>
                   <td class="small muted" style="text-align:right">${esc(c.enforcedBy)}</td>
                 </tr>`).join('') : '<tr><td colspan="3" class="muted">—</td></tr>'}
-            </table>
+            </table></div>
             <p class="small muted" style="margin-top:8px">Each line is enforced by the route named beside it (server-side 401/403) — menu items are hidden only for convenience.</p>
           </div>
         </div>
@@ -4117,7 +4143,7 @@ function renderForecast(fc) {
           <div class="kpi-hint">${fc.sufficiency.paymentsUsed} payment rows</div></div>
       </div>
       ${forecastSvg(fc.history, fc.forecast, fc.currency)}
-      <table class="data" style="margin-top:12px">
+      <div class="table-wrap"><table class="data" style="margin-top:12px">
         <thead><tr><th>Week</th><th>Start</th><th>Trend (no what-if)</th><th>Scenario</th><th>Band low</th><th>Band high</th></tr></thead>
         <tbody>
           ${fc.forecast.map(f => `<tr>
@@ -4129,7 +4155,7 @@ function renderForecast(fc) {
             <td>${money(f.high, fc.currency)}</td>
           </tr>`).join('')}
         </tbody>
-      </table>
+      </table></div>
       <div style="margin-top:14px">
         <div class="card-title"><h2>Assumptions (all of them)</h2></div>
         <ol class="small">${fc.assumptions.map(a => `<li>${esc(a)}</li>`).join('')}</ol>
@@ -4318,7 +4344,7 @@ async function viewConnectors() {
       const p = provs.find(x => x.id === id);
       if (!p) return '';
       const inputs = p.fields.map(f => `<div class="field"><label for="${scope}-${esc(f.key)}">${esc(f.label)}${f.required ? ' *' : ''}</label>
-        <input id="${scope}-${esc(f.key)}" data-key="${esc(f.key)}" data-secret="${f.secret ? 1 : 0}" placeholder="${esc(f.placeholder || '')}" autocomplete="off"${f.secret ? ' type="password"' : ''}>
+        <input id="${scope}-${esc(f.key)}" data-key="${esc(f.key)}" placeholder="${esc(f.placeholder || '')}" autocomplete="off"${f.secret ? ' type="password"' : ''}>
         ${f.secret ? '<p class="small muted" style="margin:6px 0 0">Stored encrypted. It is never shown again, and never appears in an API response.</p>' : ''}</div>`).join('');
       const foot = `<p class="small muted">${esc(p.summary)}${p.docs ? ` · <a href="${esc(p.docs)}" target="_blank" rel="noopener">vendor docs</a>` : ''}${p.scopes ? ` · scopes: <code class="small">${esc(p.scopes)}</code>` : ''}</p>`;
       return inputs + foot;
@@ -4506,7 +4532,7 @@ function renderAlerts(ev, sch) {
 
     <div class="card" style="margin-top:14px">
       <div class="card-title"><h2>Alert rules</h2><span class="badge badge-neutral">live evaluation</span></div>
-      <table class="data">
+      <div class="table-wrap"><table class="data">
         <thead><tr><th>Rule</th><th>Severity</th><th>Status</th><th>Computed value</th><th>Go to</th>${isAdmin ? '<th>Configure</th>' : ''}</tr></thead>
         <tbody>
           ${ev.rules.map(r => `
@@ -4527,7 +4553,7 @@ function renderAlerts(ev, sch) {
               </td>` : ''}
             </tr>`).join('')}
         </tbody>
-      </table>
+      </table></div>
       ${isAdmin ? '' : '<p class="small muted" style="margin-top:8px">Only admins can change thresholds.</p>'}
     </div>
 
@@ -4541,7 +4567,7 @@ function renderAlerts(ev, sch) {
         <span class="badge badge-${sch.smtpConfigured ? 'info' : 'sample'}">${sch.smtpConfigured ? 'SMTP configured' : 'outbox mode'}</span></div>
       <p class="small muted">${esc(sch.deliveryNote)}</p>
       ${sch.schedules.length ? `
-      <table class="data">
+      <div class="table-wrap"><table class="data">
         <thead><tr><th>Name</th><th>Cadence</th><th>Recipients</th><th>Next run</th><th>Last run</th>${isAdmin ? '<th>Actions</th>' : ''}</tr></thead>
         <tbody>
           ${sch.schedules.map(s => `<tr>
@@ -4557,7 +4583,7 @@ function renderAlerts(ev, sch) {
             </td>` : ''}
           </tr>`).join('')}
         </tbody>
-      </table>` : '<p class="small muted">No schedules yet.</p>'}
+      </table></div>` : '<p class="small muted">No schedules yet.</p>'}
       ${isAdmin ? `
       <form id="sch-form" class="row" style="gap:10px;margin-top:12px;flex-wrap:wrap;align-items:flex-end">
         <div class="field" style="margin:0"><label for="sch-name">Name</label>
@@ -4570,7 +4596,7 @@ function renderAlerts(ev, sch) {
       </form>` : ''}
       ${sch.outbox.length ? `
       <div class="card-title" style="margin-top:16px"><h2>Outbox (recent)</h2><span class="badge badge-neutral">${sch.outbox.length} latest</span></div>
-      <table class="data">
+      <div class="table-wrap"><table class="data">
         <thead><tr><th>Subject</th><th>To</th><th>Status</th><th>Created</th></tr></thead>
         <tbody>
           ${sch.outbox.map(o => `<tr>
@@ -4580,7 +4606,7 @@ function renderAlerts(ev, sch) {
             <td class="small">${esc(o.created_at.slice(0, 16).replace('T', ' '))}</td>
           </tr>`).join('')}
         </tbody>
-      </table>` : ''}
+      </table></div>` : ''}
     </div>`}`;
 
   // --- rule config (admin) ---
@@ -5686,7 +5712,7 @@ async function viewAdminSecurity() {
         <div class="table-wrap"><table class="data" id="sessions-table">
           <thead><tr><th>Who</th><th>Device</th><th>Address</th><th>Signed in</th><th>Idle</th><th></th></tr></thead>
           <tbody>${sess.sessions.length ? sess.sessions.map(x => `
-            <tr data-session="${x.id}">
+            <tr>
               <td><strong>${esc(x.name)}</strong> ${x.current ? '<span class="badge badge-info">this device</span>' : ''}
                 <br><span class="small muted">${esc(x.email)} · ${esc(roleLabel(x.role))}</span>
                 ${x.mfaEnabled ? '' : '<br><span class="badge badge-warn">no second check</span>'}</td>
@@ -5706,13 +5732,13 @@ async function viewAdminSecurity() {
       <div class="grid grid-2">
         <div class="card">
           <h3>Session &amp; login</h3>
-          <table class="data" style="font-size:13.5px">
+          <div class="table-wrap"><table class="data" style="font-size:13.5px">
             <tr><td class="muted">Idle timeout</td><td>${Math.round(sec.sessionIdleTimeoutSeconds / 60)} minutes</td></tr>
             <tr><td class="muted">Absolute session limit</td><td>${Math.round(sec.sessionAbsoluteTimeoutSeconds / 3600)} hours</td></tr>
             <tr><td class="muted">Login attempt limit</td><td>${sec.maxLoginAttempts} per ${Math.round(sec.loginLockoutSeconds / 60)} minutes (email &amp; IP)</td></tr>
             <tr><td class="muted">Password policy</td><td>${esc(sec.passwordPolicy)}</td></tr>
             <tr><td class="muted">Multi-factor</td><td>${esc(sec.mfa)}</td></tr>
-          </table>
+          </table></div>
         </div>
         <div class="card">
           <h3>Protection posture</h3>
@@ -6049,7 +6075,6 @@ function armTips() {
     }
     k.dataset.tipArmed = '1';
   });
-  $$('[data-tip]:not([aria-label])').forEach(el => el.setAttribute('aria-label', el.dataset.tip));
 }
 const THEMES = ['light', 'dark', 'contrast'];
 function cycleTheme() {

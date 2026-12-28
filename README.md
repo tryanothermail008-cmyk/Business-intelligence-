@@ -106,7 +106,7 @@ promoted explicitly from a READY deployment.
 
 | Suite | Result |
 |---|---|
-| `node scripts/ui-smoke.js` — 14 groups, full UI walkthrough in jsdom | **129 / 129** |
+| `node scripts/ui-smoke.js` — 14 groups, full UI walkthrough in jsdom | **191 / 191** |
 | `node scripts/scenario-tests.js` — groups A–E (scenarios, personas, case layer) | **100 / 100** |
 | `node scripts/verify-security.js` — security battery | **80 / 80** |
 | `node scripts/step1-tests.js` — Master Build Prompt Step 1 proof | **72 / 72** |
@@ -125,6 +125,7 @@ promoted explicitly from a READY deployment.
 | `npm run test:attack` — the red-team pass: session forgery and replay, cross-tenant reads, SQLi, `__proto__`, stored XSS, malformed/oversized bodies, path traversal, CSRF, SSRF, segregation of duties, secret scanning and `npm audit` | **96 / 96, 0 bypasses** |
 | `npm run test:providers` — the vendor adapters: Xero, QuickBooks, Google Sheets, Salesforce (two pages), any REST/JSON API, a folder drop and an inbound JSON/Excel push, against a peer that checks our Basic client credential and rotates the refresh token | **52 / 52** |
 | `npm run test:a11y` — axe-core over 10 screens (incl. Admin → Connections) | **17 / 17, 0 serious** |
+| `npm run test:ui-tabs` — every route walked, **119 buttons clicked, 0 inert**, 4 tabbed screens, sidebar / phone bar / More sheet / search / sign-out, 4 roles, then the responsive rules (breakpoints, single-column grids, 44 px tap targets, no `100vw`, no sub-11 px text, images and tables that cannot push the page sideways) | **200 / 200** |
 | `npm run load-test` — 20 concurrent sessions | **331 req/s, p95 114 ms, 0 errors** |
 | `node scripts/restore-test.js` — backup restore + chain verification | **PASSED** |
 | `npm run build` — syntax gate on server + client | **clean** |

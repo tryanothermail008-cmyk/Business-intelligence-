@@ -12,6 +12,7 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done & proved · `[!
 npm run test:prod       # 110 checks: every [x] in Phases 0-6
 npm run test:integration # 68 checks: every [x] in Phase 9 (SSO, S3, webhooks, SIEM, pulls)
 npm run test:providers   # 52 checks: every [x] in Phase 10 (vendor APIs, tokens, folder, push)
+npm run test:attack      # 96 checks: every [x] in Phase 11 (the red-team pass)
 npm run test:a11y       # 17 checks: Phase 8.2
 npm run load-test       # Phase 8.1 numbers
 npm run build           # syntax gate
@@ -167,6 +168,32 @@ token that is already dead, and shapes its bodies like Xero, Intuit, Google and 
 What Phase 10 changes for a buyer: "we read your billing system's API" is now true for Xero,
 QuickBooks, Google Sheets and Salesforce, one read-only endpoint each — and every limit above is
 written down rather than implied.
+
+---
+
+## Phase 11 — Red team: attack it, then fix what breaks
+
+Detail: [`docs/SECURITY.md` §12](docs/SECURITY.md). Proof: `npm run test:attack` (96 checks).
+Every check sends a real request (or reads the real source) and asserts the answer; a tick here
+means an attack was tried and did not work.
+
+| # | Item | Status | Proof |
+|---|---|---|---|
+| 11.1 | Session forgery, replay after sign-out, fixation, step-up bypass, self-promotion | [x] | `A.` group: 13 checks |
+| 11.2 | Cross-tenant reads by id (case, dataset, rows, export, users, connector run) and role walls | [x] | `B.` group: 13 checks |
+| 11.3 | SQLi, NoSQL-shaped bodies, `__proto__`, stored XSS, path traversal, upload abuse | [x] | `C.` group: 13 checks |
+| 11.4 | **Malformed JSON answered 500** - parser errors fell through to the generic handler | [x] | fixed in `server/index.js`; `D.` group |
+| 11.5 | **Oversized body answered 500** instead of 413 | [x] | same middleware; `D.` group |
+| 11.6 | **No `Cache-Control`** on API data (an intermediary could keep a tenant's data) | [x] | `no-store, private` on every `/api` response |
+| 11.7 | **A connector could read loopback / RFC1918**, including this server's own admin API | [x] | refused unless `ALLOW_PRIVATE_CONNECTOR_TARGETS=true`; `G.` group |
+| 11.8 | **The last Admin could demote or disable themselves**, leaving nobody to administer the company | [x] | refused with an explanation; `H.` group |
+| 11.9 | **Analysts could read `/api/integrations`** (SSO issuer, bucket, webhook targets) | [x] | Admin-only; `B.` group |
+| 11.10 | **`nodemailer` 6.x: 22 advisories** (SMTP command injection, parser DoS, TLS validation) | [x] | upgraded to 11.4.1; `npm audit` check passes |
+| 11.11 | **`xlsx` 0.18.5: prototype-pollution advisory with no npm fix** | [!] | contained: `guardPrototype()` snapshots and restores `Object.prototype` around every parse and refuses the upload; authenticated uploads only; 25 MB / 200 000-row caps. The cure is SheetJS 0.20.2 (outside npm) or `exceljs` - see 11.15 |
+| 11.12 | Resend as a first-class mail transport, server-side only | [x] | `J.` group: Bearer key, documented body shape, key absent from every response, the bundle, the outbox row and the repo; a production boot refuses `resend` with no key |
+| 11.13 | Independent penetration test | [!] | External service. Scope prepared in `docs/SECURITY.md` §8; this pass is our own red team, not a third-party attestation |
+| 11.14 | Browser-engine checks (CSP actually enforced, clickjacking in a real frame) | [!] | No browser here. Headers are asserted; execution is not |
+| 11.15 | Replace `xlsx` with `exceljs` (MIT) and drop legacy `.xls` | [ ] | The real cure for 11.11. Not done in this pass because exports write `.xlsx` in three places and the change cannot be regression-proved in the time available |
 
 ---
 

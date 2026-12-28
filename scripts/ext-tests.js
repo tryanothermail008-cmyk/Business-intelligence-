@@ -296,6 +296,9 @@ function baseEnv(extra = {}) {
     // case the documented escape hatch exists for. The metadata address is
     // still refused (checked separately below).
     ALLOW_PRIVATE_WEBHOOKS: 'true',
+    // The peers live on loopback; a connector may only reach them because this
+    // suite says so on purpose. A production install leaves this unset.
+    ALLOW_PRIVATE_CONNECTOR_TARGETS: 'true',
     PORT: String(PORT),
     APP_ENCRYPTION_KEY: APP_KEY,
     COOKIE_SECURE: 'false',

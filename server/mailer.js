@@ -15,7 +15,10 @@
  *   smtp    Nodemailer (MIT). MAIL_SMTP_HOST / PORT / SECURE / USER / PASS.
  *   http    POST {to, from, subject, text, html} as JSON to MAIL_HTTP_URL with
  *           "Authorization: Bearer MAIL_HTTP_TOKEN". Works with a small gateway
- *           in front of Postmark / SES / Resend / Mailgun.
+ *           in front of Postmark / SES / Mailgun.
+ *   resend  POST https://api.resend.com/emails with "Authorization: Bearer
+ *           RESEND_API_KEY" and Resend's own body shape. RESEND_API_KEY is read
+ *           from the environment only and is never stored, logged or returned.
  *
  * Every attempt is recorded with the transport that handled it, the attempt
  * count and the error text. `sendMail()` never throws: a failed notification
@@ -89,6 +92,57 @@ async function sendSmtp(msg) {
     html: msg.html || undefined,
   });
   return { id: info.messageId || null };
+}
+
+/**
+ * Resend (https://resend.com). Server-side only: the key never reaches the
+ * browser, the database, a log line or an API response.
+ *
+ * The body is Resend's documented shape - a stray field is a 422 from them, so
+ * `kind` deliberately stays out of it.
+ */
+async function sendResend(msg) {
+  const r = cfg().mail.resend;
+  const ctrl = new AbortController();
+  const timer = setTimeout(() => ctrl.abort(), 10000);
+  try {
+    const res = await fetch(r.url, {
+      method: 'POST',
+      headers: {
+        Authorization: `Bearer ${r.apiKey}`,
+        'Content-Type': 'application/json',
+        'User-Agent': 'decision-layer-mailer/1',
+      },
+      body: JSON.stringify({
+        from: cfg().mail.from,
+        to: [msg.to],
+        subject: msg.subject,
+        html: msg.html || `<p>${String(msg.text || '').replace(/[<>&]/g, (ch) => ({ '<': '&lt;', '>': '&gt;', '&': '&amp;' }[ch]))}</p>`,
+        text: msg.text,
+      }),
+      redirect: 'manual',
+      signal: ctrl.signal,
+    });
+    const text = await res.text().catch(() => '');
+    if (!res.ok || res.status >= 300) {
+      // Never echo the key back, even if a proxy put it in the response body.
+      let detail = text.slice(0, 200);
+      if (r.apiKey) detail = detail.split(r.apiKey).join('[redacted]');
+      const e = new Error(`Resend returned ${res.status}${detail ? ': ' + detail : ''}`);
+      e.status = res.status;
+      throw e;
+    }
+    let id = null;
+    try { id = JSON.parse(text).id || null; } catch (e) { id = null; }
+    return { id };
+  } catch (e) {
+    if (e.name === 'AbortError') throw new Error('Resend did not answer within 10 seconds.');
+    const cause = e.cause && (e.cause.message || e.cause.code);
+    if (!e.status && cause) throw new Error(`${e.message} (${cause})`);
+    throw e;
+  } finally {
+    clearTimeout(timer);
+  }
 }
 
 async function sendHttp(msg) {
@@ -177,7 +231,12 @@ async function sendMail(opts) {
   }
 
   try {
-    const res = c.mail.transport === 'smtp' ? await sendSmtp({ to, subject, text, html: opts.html }) : await sendHttp({ to, subject, text, html: opts.html, kind });
+    const payload = { to, subject, text, html: opts.html, kind };
+    const res = c.mail.transport === 'smtp'
+      ? await sendSmtp(payload)
+      : c.mail.transport === 'resend'
+        ? await sendResend(payload)
+        : await sendHttp(payload);
     db.prepare(`UPDATE email_outbox SET status = 'sent', sent_at = ?, error = NULL WHERE id = ?`).run(nowIso(), id);
     return { ok: true, id, status: 'sent', transport: c.mail.transport, delivered: true, providerId: res && res.id };
   } catch (e) {

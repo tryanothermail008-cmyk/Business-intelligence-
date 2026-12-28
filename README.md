@@ -122,6 +122,7 @@ promoted explicitly from a READY deployment.
 | `npm run audit` — per-feature MVP probe across steps 1–10 + operations | **56 built · 0 missing · 0 errors** |
 | `npm run test:prod` — configuration guard (refused *and* correct boots), reset-by-email, mail states, jobs, retention, erasure, encrypted backups, MFA policy, metrics | **110 / 110** |
 | `npm run test:integration` — SSO against a real RSA-signed OIDC provider, offsite backups against an S3-shaped bucket that validates our SigV4 signature, webhooks against a receiver that recomputes our HMAC, audit forwarding to a SIEM collector, scheduled CSV pulls | **68 / 68** |
+| `npm run test:attack` — the red-team pass: session forgery and replay, cross-tenant reads, SQLi, `__proto__`, stored XSS, malformed/oversized bodies, path traversal, CSRF, SSRF, segregation of duties, secret scanning and `npm audit` | **96 / 96, 0 bypasses** |
 | `npm run test:providers` — the vendor adapters: Xero, QuickBooks, Google Sheets, Salesforce (two pages), any REST/JSON API, a folder drop and an inbound JSON/Excel push, against a peer that checks our Basic client credential and rotates the refresh token | **52 / 52** |
 | `npm run test:a11y` — axe-core over 10 screens (incl. Admin → Connections) | **17 / 17, 0 serious** |
 | `npm run load-test` — 20 concurrent sessions | **331 req/s, p95 114 ms, 0 errors** |

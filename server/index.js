@@ -44,6 +44,32 @@ app.use(helmet({
 }));
 
 app.use(express.json({ limit: '1mb' }));
+
+/**
+ * A body that is not JSON, or is too large, must be answered as a client error.
+ * Without this, Express's own parser error reaches the generic handler and a
+ * caller sees a 500 (and, in a careless handler, a stack trace).
+ */
+app.use((err, req, res, next) => {
+  if (!err) return next();
+  if (err.type === 'entity.too.large') {
+    return res.status(413).json({ error: 'That request body is too large. The limit is 1 MB of JSON; upload files through the upload endpoint.' });
+  }
+  if (err.type === 'entity.parse.failed' || err instanceof SyntaxError) {
+    return res.status(400).json({ error: 'The request body is not valid JSON.' });
+  }
+  if (err.type === 'encoding.unsupported') return res.status(415).json({ error: 'Unsupported content encoding.' });
+  return next(err);
+});
+
+// Nothing this API returns is cacheable: it is one tenant's data behind a
+// session cookie, and a shared cache must never keep a copy.
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store, no-cache, must-revalidate, private');
+  res.set('Pragma', 'no-cache');
+  next();
+});
+
 app.use(cookieParser());
 app.use(loadSession);
 
@@ -73,8 +99,19 @@ app.use((req, res, next) => {
  * answers 503 when the answer is no - which is what a load balancer should see.
  */
 app.get('/api/health', (req, res) => {
-  res.json({ ok: true, app: 'decision-layer', phase: 10, node: process.version, uptimeSeconds: Math.round(process.uptime()) });
+  res.json({ ok: true, app: 'decision-layer', phase: 11, node: process.version, uptimeSeconds: Math.round(process.uptime()) });
 });
+
+/**
+ * A deliberate failure, for proving the error path end to end (logged, counted,
+ * posted to the error sink, 500 with a request id). Registered only when
+ * ERROR_PROBE=true, which no deployment sets; the test suites do.
+ */
+if (process.env.ERROR_PROBE === 'true') {
+  app.get('/api/__probe/error', () => {
+    throw new Error('deliberate probe error');
+  });
+}
 
 app.get('/api/ready', (req, res) => {
   const checks = [];

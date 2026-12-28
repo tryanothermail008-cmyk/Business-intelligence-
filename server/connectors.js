@@ -82,15 +82,44 @@ function hostOf(url) {
 }
 
 /** Refuse the obvious SSRF footguns while still allowing an on-prem host. */
+const allowPrivateTargets = () => process.env.ALLOW_PRIVATE_CONNECTOR_TARGETS === 'true';
+
+/** Loopback, link-local, RFC1918, CGNAT, IPv6 unique-local and their hostnames. */
+function isPrivateHost(host) {
+  const h = String(host).toLowerCase().replace(/^\[|\]$/g, '');
+  if (h === 'localhost' || h.endsWith('.localhost') || h.endsWith('.internal') || h.endsWith('.local')) return true;
+  if (h === '::1' || h === '::' || /^f[cd][0-9a-f]{2}:/.test(h) || /^fe80:/.test(h)) return true;
+  const m = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/.exec(h);
+  if (!m) return false;
+  const [a, b] = [Number(m[1]), Number(m[2])];
+  if (a === 127 || a === 10 || a === 0) return true;
+  if (a === 169 && b === 254) return true;
+  if (a === 172 && b >= 16 && b <= 31) return true;
+  if (a === 192 && b === 168) return true;
+  if (a === 100 && b >= 64 && b <= 127) return true;
+  if (a >= 224) return true;
+  return false;
+}
+
 function checkUrl(raw) {
   let u;
   try { u = new URL(String(raw || '').trim()); } catch (e) { return { error: 'That is not a valid URL.' }; }
   if (!/^https?:$/.test(u.protocol)) return { error: 'Only http:// and https:// URLs are supported.' };
   const host = u.hostname.toLowerCase();
-  if (host === '169.254.169.254' || host === 'metadata.google.internal') {
+  if (host === '169.254.169.254' || host === 'metadata.google.internal' || host === 'metadata') {
     return { error: 'That address is the cloud metadata service - it is refused on purpose.' };
   }
   if (!host) return { error: 'That URL has no host.' };
+  // A connector that can be pointed at loopback or a private range is a way to
+  // read this server's own admin API, or another service on the internal
+  // network, with the app's privileges. Public addresses only, unless the
+  // operator says otherwise (a self-hosted install pulling from its own LAN).
+  if (!allowPrivateTargets() && isPrivateHost(host)) {
+    return {
+      error: 'That address is on a private network or this server itself. A connector may only read a public address. '
+        + 'If you really do pull from your own LAN, set ALLOW_PRIVATE_CONNECTOR_TARGETS=true and restart.',
+    };
+  }
   return { url: u.toString(), host };
 }
 

@@ -158,7 +158,7 @@ function publicBaseUrl(req) {
 
 router.use(requireAuth);
 
-router.get('/', requireRole('admin', 'analyst'), (req, res) => {
+router.get('/', requireRole('admin'), (req, res) => {
   const companyId = req.user.companyId;
   const db = getDb();
   const connectors = db.prepare('SELECT id, name, kind, url, last_status, last_run_at, sync_minutes, next_sync_at, enabled FROM connectors WHERE company_id = ? ORDER BY id').all(companyId);

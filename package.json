@@ -29,7 +29,8 @@
     "test:prod": "node --experimental-sqlite scripts/prod-tests.js",
     "test:a11y": "node scripts/a11y-tests.js",
     "load-test": "node scripts/load-test.js",
-    "test:providers": "node --experimental-sqlite scripts/provider-tests.js"
+    "test:providers": "node --experimental-sqlite scripts/provider-tests.js",
+    "test:attack": "node --experimental-sqlite scripts/attack-tests.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",
@@ -38,7 +39,7 @@
     "express": "^4.21.2",
     "express-rate-limit": "^7.5.0",
     "helmet": "^8.0.0",
-    "nodemailer": "^6.10.1",
+    "nodemailer": "^11.4.1",
     "otplib": "^12.0.1",
     "qrcode": "^1.5.4",
     "xlsx": "^0.18.5"

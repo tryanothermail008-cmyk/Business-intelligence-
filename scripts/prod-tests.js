@@ -140,6 +140,7 @@ function baseEnv(extra = {}) {
     CRON_SECRET: CRON,
     METRICS_TOKEN,
     MAIL_TRANSPORT: 'http',
+    ERROR_PROBE: 'true',
     MAIL_HTTP_URL: `http://127.0.0.1:${SINK_PORT}/mail`,
     MAIL_HTTP_TOKEN: SINK_TOKEN,
     MAIL_FROM: 'Decision Layer <no-reply@decisionlayer.test>',
@@ -211,6 +212,7 @@ async function main() {
     COOKIE_SECURE: 'true',
     CRON_SECRET: CRON,
     MAIL_TRANSPORT: 'http',
+    ERROR_PROBE: 'true',
     MAIL_HTTP_URL: 'https://mail.example.com/send',
     PUBLIC_BASE_URL: 'https://decisionlayer.example.com',
     ...extra,
@@ -300,11 +302,11 @@ async function main() {
 
   // An unhandled error must be logged, counted and posted to the error sink.
   const beforeErrors = sink.state.errors.length;
-  const broken = await fetch(`${BASE}/api/auth/login`, {
-    method: 'POST', headers: { 'Content-Type': 'application/json' }, body: '{not json',
-  });
+  // Malformed JSON is now answered as a 400 by the body-parser guard (see
+  // attack-tests group D), so the unhandled-error path is provoked on purpose.
+  const broken = await fetch(`${BASE}/api/__probe/error`);
   const brokenBody = await broken.json().catch(() => ({}));
-  check('a malformed request gets a 500-shaped reply with a request id to quote',
+  check('an unhandled error gets a 500-shaped reply with a request id to quote',
     broken.status === 500 && !!brokenBody.requestId, `${broken.status} ${JSON.stringify(brokenBody).slice(0, 80)}`);
   await sleep(600);
   check('the unhandled error reaches the error webhook', sink.state.errors.length > beforeErrors,

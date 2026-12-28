@@ -387,3 +387,63 @@ verification) and `step9-tests.js` (redirect and SSRF guards on connectors).
 - Leaked-password check is a curated **offline subset**, not the full HIBP
   corpus — deliberate trade-off: offline operation and zero password egress
   beat completeness (the app must not phone home with a typed password).
+
+---
+
+## 12. Red-team pass (`npm run test:attack`, 96 checks)
+
+This section is the opposite of a claim: it is the list of attacks that were
+tried, what happened, and what was changed as a result. Every item runs against
+a real server in `scripts/attack-tests.js`; a "fixed" note names the check that
+now proves it.
+
+### What was attacked and held
+
+| Attack | Result |
+|---|---|
+| No session / forged session / traversal-shaped cookie / cookie captured before sign-out | **401** every time |
+| Session fixation (id reused across sign-ins) | new id issued |
+| Step-up bypass on SSO config, backups, webhook targets | `401 step_up_required` |
+| Password change without the current password | refused |
+| Role/tenant escalation through the profile endpoint | ignored |
+| Cross-tenant reads by id (case, dataset, rows, export, users, connector run) | **404/403** |
+| Executive creating a case, listing users, running a job; Analyst inviting users or reading integration settings | **403** |
+| SQL injection in sign-in, case search, row filters; NoSQL-shaped password object | 401 / normal list / 400 — no error, no data |
+| `__proto__` in a JSON body | prototype untouched |
+| Stored XSS payload | returned as JSON; CSP blocks inline script; case name of pure markup refused |
+| Malformed JSON / 2 MB body / binary named `.csv` / `.exe` extension / null byte in a filename | 400, 413, 400, 400, harmless |
+| Encoded path traversal (`%2e%2e%2f`) | no file read |
+| CSRF from a foreign Origin | **403** |
+| CORS probe from `https://evil.example` | no grant |
+| Metadata IP, loopback, `file://`, repointed vendor base URL | refused at save time |
+| Admin self-delete, last Admin demoting themselves, self-approval, over-limit approval | refused |
+| Brute force (8 wrong passwords), reset-token in a response, account enumeration, 65 pushes on one token | throttled / identical replies / 429 |
+| Secrets in `/api/*`, in `app.js`, in a source map, in `/api/ready` | none found; the Resend key appears nowhere |
+| `npm audit` | no high/critical **with a fix available** |
+
+### What was found, and fixed in this pass
+
+| Finding | Severity | Fix | Proof |
+|---|---|---|---|
+| A malformed JSON body answered **500** (the parser error fell through to the generic handler) | Medium — noise, and a stack-trace risk if the handler changed | body-parser errors mapped to 400/413/415 in `server/index.js` | group D |
+| An oversized body answered **500** instead of 413 | Low | same middleware | group D |
+| Data responses carried **no `Cache-Control`**, so a shared cache or an intermediary could keep one tenant's data | Medium | every `/api` response is `no-store, private` | group D |
+| A connector could be pointed at **loopback / RFC1918** and read this server's own admin API | **High** (SSRF) | private, link-local and loopback targets refused unless `ALLOW_PRIVATE_CONNECTOR_TARGETS=true` | group G |
+| The last Admin could **demote or disable themselves**, leaving a company with nobody who can administer it | Medium (availability) | refused with an explanation; another Admin must exist first | group H |
+| `/api/integrations` (SSO issuer, backup bucket, webhook targets) was readable by **Analysts** | Low (reconnaissance) | Admin-only | group B |
+| `nodemailer` 6.x carried **22 advisories** (SMTP command injection, address-parser DoS, TLS validation) | High | upgraded to 11.4.1 | `npm audit` check |
+| `xlsx` 0.18.5 carries a **prototype-pollution** advisory that npm has no fix for (SheetJS publishes patched builds outside npm) | High, **not fixable here** | contained: every parse runs inside `guardPrototype()`, which snapshots `Object.prototype`, restores it if the parse changed it, and refuses the upload; plus authenticated uploads only, 25 MB / 200 000-row caps, and exports are written, never parsed | group I + the guard's own test |
+
+### Still open, stated plainly
+
+- **`xlsx` is still 0.18.5.** The real fix is SheetJS 0.20.2 (not on npm) or
+  moving to `exceljs` (MIT) and dropping legacy `.xls`. Contained, not cured.
+- **No independent penetration test.** This is our own red team: it proves these
+  attacks fail, not that no attack exists. Scope for an external test is in §8.
+- **No browser-based checks** for clickjacking/CSP bypass in a real engine: the
+  CSP is asserted as a header, not exercised in Chromium.
+- **Timing side channels** on sign-in are measured only as "same reply shape",
+  not as a statistical test.
+- The Resend key lives in the deployment environment. Anyone who can read the
+  Vercel project's settings can read it; rotating it is a two-minute job and
+  should follow any staff departure or a paste into a chat window.

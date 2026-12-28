@@ -98,6 +98,20 @@ router.put('/users/:id', (req, res) => {
   if (u.id === req.user.id && status === 'disabled') {
     return res.status(400).json({ error: 'You cannot disable your own account.' });
   }
+  // A company must always keep one working Admin. Losing the last one is not
+  // recoverable from inside the app, so the change is refused rather than
+  // performed and apologised for.
+  const losesAdmin = u.role === 'admin' && ((role && role !== 'admin') || status === 'disabled');
+  if (losesAdmin) {
+    const others = db.prepare(
+      "SELECT COUNT(*) AS n FROM users WHERE company_id = ? AND role = 'admin' AND status = 'active' AND id <> ?"
+    ).get(req.user.companyId, u.id).n;
+    if (others === 0) {
+      return res.status(400).json({
+        error: 'This is the only active Admin. Make somebody else an Admin first - otherwise nobody could administer this company.',
+      });
+    }
+  }
   if (role && !ROLES.includes(role)) return res.status(400).json({ error: 'Unknown role.' });
   const newRole = role || u.role;
   if (newRole === 'department' && !(businessUnit || u.business_unit)) {

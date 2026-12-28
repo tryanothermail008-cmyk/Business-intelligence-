@@ -109,9 +109,16 @@ function buildConfig(env = process.env, deps = {}) {
         url: env.MAIL_HTTP_URL || '',
         token: env.MAIL_HTTP_TOKEN || '',
       },
+      // Resend (https://resend.com). The key is read from the environment only:
+      // it is never written to a table, a log line or an API response.
+      // MAIL_RESEND_URL exists for the test suite; production leaves it unset.
+      resend: {
+        apiKey: env.RESEND_API_KEY || '',
+        url: env.MAIL_RESEND_URL || 'https://api.resend.com/emails',
+      },
       maxAttempts: int(env.MAIL_MAX_ATTEMPTS, 5),
       /** True when mail can actually leave the building. */
-      delivers: mailTransport === 'smtp' || mailTransport === 'http',
+      delivers: mailTransport === 'smtp' || mailTransport === 'http' || mailTransport === 'resend',
     },
     jobs: {
       cronSecret: env.CRON_SECRET || '',
@@ -206,6 +213,18 @@ function validate(cfg) {
   if (cfg.mail.transport === 'smtp' && !cfg.mail.smtp.host) {
     err('MAIL_SMTP_HOST', 'MAIL_TRANSPORT=smtp but MAIL_SMTP_HOST is empty.');
   }
+  if (cfg.mail.transport === 'resend') {
+    if (!cfg.mail.resend.apiKey) {
+      err('MAIL_RESEND_KEY', 'MAIL_TRANSPORT=resend but RESEND_API_KEY is empty. Set it as a server-side variable (never in the browser, never in git).');
+    } else if (!/^re_[A-Za-z0-9_-]{16,}$/.test(cfg.mail.resend.apiKey)) {
+      err('MAIL_RESEND_KEY', 'RESEND_API_KEY does not look like a Resend key (expected re_...). Refusing to start rather than fail silently at the first password reset.');
+    }
+    const u = (() => { try { return new URL(cfg.mail.resend.url); } catch (e) { return null; } })();
+    if (!u || !/^https?:$/.test(u.protocol)) err('MAIL_RESEND_URL', 'MAIL_RESEND_URL is not a URL.');
+    else if (u.protocol !== 'https:' && !['localhost', '127.0.0.1', '[::1]', '::1'].includes(u.hostname)) {
+      err('MAIL_RESEND_URL', 'MAIL_RESEND_URL must be https (http is allowed only for a loopback test peer).');
+    }
+  }
   if (cfg.mail.transport === 'http' && !cfg.mail.http.url) {
     err('MAIL_HTTP_URL', 'MAIL_TRANSPORT=http but MAIL_HTTP_URL is empty.');
   }
@@ -293,6 +312,7 @@ function publicView(cfg = buildConfig()) {
       from: cfg.mail.from,
       smtpHost: cfg.mail.smtp.host || null,
       httpUrlSet: !!cfg.mail.http.url,
+      resendKeySet: !!cfg.mail.resend.apiKey, // "set", never the value
       maxAttempts: cfg.mail.maxAttempts,
     },
     jobs: {

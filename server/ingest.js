@@ -130,16 +130,31 @@ function parseUpload(filename, buffer) {
 
   // Excel
   let wb;
+  let polluted = false;
   try {
-    wb = xlsx.read(buffer, { type: 'buffer', cellDates: true, cellText: true, cellFormula: false, sheetStubs: false });
+    wb = guardPrototype(() => xlsx.read(buffer, {
+      type: 'buffer', cellDates: true, cellText: true, cellFormula: false, sheetStubs: false,
+    }));
   } catch (e) {
-    return { error: 'Could not read this Excel file. It may be corrupt or password-protected.' };
+    if (e && /PROTOTYPE_POLLUTION/.test(String(e.message))) polluted = true;
+    else return { error: 'Could not read this Excel file. It may be corrupt or password-protected.' };
+  }
+  if (polluted) {
+    return { error: 'This workbook tried to change how JavaScript objects behave in the server. It was refused and nothing was stored. Report it to whoever sent the file.' };
   }
   const sheetName = wb.SheetNames[0];
   if (!sheetName) return { error: 'The workbook has no sheets.' };
   const ws = wb.Sheets[sheetName];
   // raw:false -> formatted display text; formulas are never evaluated here.
-  const grid = xlsx.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' });
+  let grid;
+  try {
+    grid = guardPrototype(() => xlsx.utils.sheet_to_json(ws, { header: 1, raw: false, defval: '' }));
+  } catch (e) {
+    if (e && /PROTOTYPE_POLLUTION/.test(String(e.message))) {
+      return { error: 'This workbook tried to change how JavaScript objects behave in the server. It was refused and nothing was stored. Report it to whoever sent the file.' };
+    }
+    return { error: 'Could not read the first sheet of this workbook.' };
+  }
   const clean = grid.filter(r => Array.isArray(r) && r.some(c => String(c).trim() !== ''));
   if (clean.length < 2) return { error: 'The first sheet needs a header row and at least one data row.' };
   const headers = clean[0].map(normalizeHeader);
@@ -153,6 +168,70 @@ function parseUpload(filename, buffer) {
   return { headers, rows, sheet: sheetName, sheetCount: wb.SheetNames.length };
 }
 
+/**
+ * Defence in depth around the spreadsheet parser.
+ *
+ * `xlsx` 0.18.5 (the last version SheetJS published to npm) carries a
+ * prototype-pollution advisory with **no fix available from the registry** -
+ * the patched build is distributed by SheetJS outside npm. We cannot fetch it
+ * in this environment, so we contain the failure instead:
+ *
+ *   objectMode() snapshots Object.prototype, runs the parser, and restores the
+ *   prototype if the parse added or changed anything, then reports it.
+ *
+ * The parser is synchronous, so no other code in this process can run between
+ * the pollution and the restore: the blast radius is the parse itself, and the
+ * file is rejected instead of being stored.
+ */
+const PROTOTYPE_KEYS = ['__proto__', 'constructor', 'prototype'];
+
+function snapshotPrototype() {
+  const proto = Object.prototype;
+  return {
+    names: Object.getOwnPropertyNames(proto),
+    symbols: Object.getOwnPropertySymbols(proto),
+    descs: new Map(Object.getOwnPropertyNames(proto).map((k) => [k, Object.getOwnPropertyDescriptor(proto, k)])),
+  };
+}
+
+/** Restore Object.prototype to exactly the snapshot. Returns true when it had to. */
+function restorePrototype(snap) {
+  const proto = Object.prototype;
+  let dirty = false;
+  for (const name of Object.getOwnPropertyNames(proto)) {
+    if (!snap.names.includes(name)) { delete proto[name]; dirty = true; }
+  }
+  for (const [name, desc] of snap.descs) {
+    const now = Object.getOwnPropertyDescriptor(proto, name);
+    if (!now || now.value !== desc.value || now.get !== desc.get || now.set !== desc.set
+      || now.writable !== desc.writable || now.enumerable !== desc.enumerable || now.configurable !== desc.configurable) {
+      try { Object.defineProperty(proto, name, desc); dirty = true; } catch (e) { dirty = true; }
+    }
+  }
+  for (const sym of Object.getOwnPropertySymbols(proto)) {
+    if (!snap.symbols.includes(sym)) { delete proto[sym]; dirty = true; }
+  }
+  return dirty;
+}
+
+/** Run `fn` with Object.prototype protected. Throws ...PROTOTYPE_POLLUTION on a dirty parse. */
+function guardPrototype(fn) {
+  const snap = snapshotPrototype();
+  let result;
+  try {
+    result = fn();
+  } catch (e) {
+    restorePrototype(snap);
+    throw e;
+  }
+  if (restorePrototype(snap)) {
+    const err = new Error('PROTOTYPE_POLLUTION: the workbook modified Object.prototype.');
+    err.code = 'PROTOTYPE_POLLUTION';
+    throw err;
+  }
+  return result;
+}
+
 /** Neutralise spreadsheet formula injection when writing exported cells. */
 function safeCell(v) {
   if (v === null || v === undefined) return '';
@@ -161,4 +240,4 @@ function safeCell(v) {
   return s;
 }
 
-module.exports = { parseUpload, validateUpload, safeCell, extOf, MAX_MB, MAX_ROWS };
+module.exports = { parseUpload, validateUpload, safeCell, extOf, guardPrototype, MAX_MB, MAX_ROWS, PROTOTYPE_KEYS };

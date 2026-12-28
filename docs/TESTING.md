@@ -427,6 +427,7 @@ npm run test:persistence                              # 51 (own port 4321)
 npm run test:prod                                     # 110 (own ports 4331/4332/4333/4399)
 npm run test:integration                              # 68 (own port 4335 + peer 4398)
 npm run test:providers                                # 52 (own port 4336 + peer 4397)
+npm run test:attack                                   # 96 (own port 4340 + mail peer 4391)
 npm run test:a11y                                     # 17
 npm run load-test                                     # numbers
 ```
@@ -486,6 +487,30 @@ Excel · `S.` no secret in any API response, credential encrypted at rest ·
 the flag **off**).
 
 **Ports:** 4336 for the app, 4397 for the peer, both released at the end.
+
+## 6k. Red team (`scripts/attack-tests.js`, 96 checks)
+
+**What:** the app is attacked rather than described. Every check sends a real
+request, or reads the real source, and asserts the answer.
+
+| Group | What it tries |
+|---|---|
+| `A.` session | no cookie, forged cookie, traversal-shaped cookie, replay after sign-out, session fixation, step-up bypass, password change without the current password, self-promotion |
+| `B.` tenant isolation | every cross-tenant read by id (case, dataset, rows, export, users, connector), role walls (Executive, Analyst) |
+| `C.` injection | SQLi in sign-in/search/filters, NoSQL-shaped body, `__proto__` pollution, stored XSS, malformed and oversized bodies, path traversal, binary-as-CSV, `.exe` extension, null byte |
+| `D.` transport | CSP (no `unsafe-inline`/`unsafe-eval`, `frame-ancestors`), nosniff, referrer policy, no `X-Powered-By`, CORS, CSRF by Origin, `no-store`, no stack traces |
+| `E.` secrets | 9 endpoints scanned for the Resend key, the app key, the cron secret, password hashes; the bundle and source maps scanned too |
+| `F.` abuse | credential stuffing, reset-token leakage in a response, account enumeration, push flooding |
+| `G.` SSRF | metadata IP, loopback, `file://`, a repointed vendor base URL |
+| `H.` business logic | segregation of duties, self-approval, over-limit approval, self-delete, last-Admin removal, tenant selector in a query string |
+| `I.` source | XSS sinks in `innerHTML` (bare text fields), `eval`/`new Function`, `child_process`, SQL built from request input, `npm audit`, `.gitignore`, the key absent from the whole checkout, the spreadsheet prototype guard |
+| `J.` mail | a real send through a peer that plays Resend: Bearer key, documented body shape, the reset link inside the message, the key absent from the outbox row and the repo, and a production boot refusing `resend` with no key |
+
+**Ports:** 4340 for the app, 4391 for the mail peer.
+
+**Honest limits:** a static scan is heuristic — group `I.` flags a *new* bare
+text interpolation, it does not prove the absence of every sink. Group `D.`
+reads headers; no browser engine executes the CSP here.
 
 ## 7. Interpreting failures
 

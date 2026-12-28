@@ -89,10 +89,11 @@ promoted explicitly from a READY deployment.
 | Document | What it covers |
 |---|---|
 | [docs/PRODUCT.md](docs/PRODUCT.md) | The product as built: case-first model, sample cases, roles, access matrix, stages, workspace, wizard, collaboration, glossary, design |
-| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Runtime, file layout, all 30 database tables, API surface, auth/session model, frontend structure, deployment |
+| [docs/ARCHITECTURE.md](docs/ARCHITECTURE.md) | Runtime, file layout, all 45 database tables, API surface, auth/session model, frontend structure, deployment |
 | [docs/STATUS.md](docs/STATUS.md) | Everything done, partially done, and not done — with commit history and test evidence |
 | [docs/ROADMAP.md](docs/ROADMAP.md) | Future improvements, grouped by product / engineering / security / operations |
-| [docs/SECURITY.md](docs/SECURITY.md) | Security model: MFA, RBAC, company isolation, SoD, audit chain, incident response |
+| [docs/SECURITY.md](docs/SECURITY.md) | Security model: MFA, RBAC, company isolation, SoD, audit chain, outbound-request (SSRF) policy, incident response |
+| [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md) | Connecting to the outside world: SSO (OIDC), offsite S3 backups, signed webhooks, SIEM forwarding, scheduled pulls — and what is deliberately not supported |
 | [docs/TESTING.md](docs/TESTING.md) | The eight test suites, how to run them, what each proves, current scores |
 | [docs/BUILD-VERIFICATION.md](docs/BUILD-VERIFICATION.md) | MVP and full-build verification: what is built, what is proven, what is missing |
 | [docs/SAMPLE-DATA.md](docs/SAMPLE-DATA.md) | The three SAMPLE cases, every figure with its published source, seed contents |
@@ -117,10 +118,11 @@ promoted explicitly from a READY deployment.
 | `node scripts/step7-tests.js` — Master Build Prompt Step 7 proof (security check-up, sessions/devices, alerts, comments, hand-offs, digests) | **78 / 78** |
 | `node scripts/step8-tests.js` — Master Build Prompt Step 8 proof (Ask: server figures, citations, role scope, no guessing) | **53 / 53** |
 | `node scripts/step9-tests.js` — Master Build Prompt Step 9 proof (connectors that really deliver rows, runs and failure reasons, redirect/SSRF and push-limit guards, language on the account, honest regional hosting) | **120 / 120** |
-| `node scripts/persistence-tests.js` — nothing is lost after a refresh, a sign-out, a mapping session or a server restart | **50 / 50** |
+| `node scripts/persistence-tests.js` — nothing is lost after a refresh, a sign-out, a mapping session or a server restart | **51 / 51** |
 | `npm run audit` — per-feature MVP probe across steps 1–9 + operations | **54 built · 0 missing · 0 errors** |
 | `npm run test:prod` — configuration guard (refused *and* correct boots), reset-by-email, mail states, jobs, retention, erasure, encrypted backups, MFA policy, metrics | **110 / 110** |
-| `npm run test:a11y` — axe-core over 9 screens | **16 / 16, 0 serious** |
+| `npm run test:integration` — SSO against a real RSA-signed OIDC provider, offsite backups against an S3-shaped bucket that validates our SigV4 signature, webhooks against a receiver that recomputes our HMAC, audit forwarding to a SIEM collector, scheduled CSV pulls | **68 / 68** |
+| `npm run test:a11y` — axe-core over 10 screens (incl. Admin → Connections) | **17 / 17, 0 serious** |
 | `npm run load-test` — 20 concurrent sessions | **331 req/s, p95 114 ms, 0 errors** |
 | `node scripts/restore-test.js` — backup restore + chain verification | **PASSED** |
 | `npm run build` — syntax gate on server + client | **clean** |
@@ -131,10 +133,11 @@ promoted explicitly from a READY deployment.
 > silently disappear, retention that executes, erasure that keeps the audit
 > trail, encrypted verifiable backups, enforced MFA, step-up authentication,
 > metrics/health/error reporting, an accessibility audit and a load test
-> (**1 300+ automated checks**). Two things still stand between this and a
+> (**1 400+ automated checks**). Two things still stand between this and a
 > signed contract, and neither can be done in this repository alone: **storage
-> (Postgres, for more than one node)** and **SSO/SCIM** (an identity provider to
-> test against). Both are scoped in
+> (Postgres, for more than one node)**, **SAML and SCIM** (OIDC single sign-on is
+> built and proved — see [docs/INTEGRATIONS.md](docs/INTEGRATIONS.md)) and a
+> **real S3 bucket / identity provider** to run the last mile against. These are scoped in
 > **[docs/ENTERPRISE.md](docs/ENTERPRISE.md)**; the deployment shapes are in
 > **[docs/DEPLOYMENT.md](docs/DEPLOYMENT.md)**; the programme tracker is
 > **[TODO.md](TODO.md)**.

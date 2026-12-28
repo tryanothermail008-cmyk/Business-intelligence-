@@ -133,7 +133,7 @@ docs/                 documentation set
   `.tab-strip`, `.attention`, `.empty-state`, `.skeleton`,
   table→cards at ≤760px, bottom nav ≤760px).
 
-## 5. Database (39 tables)
+## 5. Database (45 tables)
 
 | Area | Tables |
 |---|---|
@@ -147,6 +147,7 @@ docs/                 documentation set
 | Work in progress | `user_drafts` (UNIQUE(user_id, key), 32 KB payload cap) — the case wizard's draft and the column-mapping picks live here so a refresh, sign-out or another device finds them |
 | Operations (production) | `job_runs` (name, status, trigger, actor, duration, error — one row per attempt, the claim that stops double work), `audit_forwards` (SIEM forwarding state) |
 | Identity (production) | `mfa_recovery_codes` (hashed, single use), `password_history` (last 2 hashes, for reuse refusal) |
+| Connections (Phase 9) | `sso_config` (issuer, client id, encrypted secret, claimed email domain, JIT role), `oidc_states` (hashed state + encrypted PKCE verifier + nonce, single use, 10 min), `webhook_endpoints` (url, encrypted signing secret, event patterns), `webhook_deliveries` (one row per attempt-target: pending/delivered/failed/abandoned, attempts, backoff, response code), `offsite_config` (S3 endpoint/bucket/region/prefix + encrypted key pair) |
 
 Key invariants:
 
@@ -165,6 +166,12 @@ Key invariants:
   (development outbox); the stored `body` is redacted of tokens.
 - **`job_runs`** is the job claim and the audit trail for background work: the
   insert is the lock, the row is the record.
+- **`webhook_deliveries`** is the outbound queue: an event is a row before it is
+  a request, so a customer outage is a backlog and the `webhooks` job (not the
+  request that caused it) is the thing that finally delivers or abandons it.
+- **An SSO state row is consumed on first use** (`used_at`), so a callback URL
+  cannot be replayed; the tenant is `sso_config.company_id` for the Admin-claimed
+  domain, never anything the browser sent.
 - **`connectors.token_hash`** is the only copy of a push token (`sha256`); the
   clear token is shown once at creation/rotation and never stored.
   `connector_runs.connector_id` cascades on delete.

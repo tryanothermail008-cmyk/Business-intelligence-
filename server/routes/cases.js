@@ -429,6 +429,10 @@ router.post('/', requireRole('admin', 'analyst'), (req, res) => {
   audit({ companyId: req.user.companyId, userId: req.user.id, ip: clientIp(req),
     action: 'case.created', entityType: 'case', entityId: newId,
     detail: { name: name.value, sector, ownerUserId: ownerId } });
+  try {
+    require('../webhooks').emit('case.created', req.user.companyId,
+      { caseId: newId, name: name.value, sector, ownerUserId: ownerId });
+  } catch (e) { /* a webhook must never fail a case creation */ }
   res.status(201).json({ ok: true, id: newId, href: '#/cases/' + newId });
 });
 
@@ -1070,6 +1074,10 @@ router.post('/:id/stage', (req, res) => {
     toValue: to, userId: req.user.id, reason: reason || null }, {
     action: 'case.stage.changed', entityType: 'case', entityId: c.id,
     detail: { from: c.stage, to, reason: reason || null } });
+  try {
+    require('../webhooks').emit('case.stage_changed', req.user.companyId,
+      { caseId: c.id, from: c.stage, to });
+  } catch (e) { /* never block a stage move */ }
   res.json({ ok: true, stage: to, message: back
     ? `Moved back to “${to}”. Your reason is in the case history.`
     : `Moved to “${to}”.` });

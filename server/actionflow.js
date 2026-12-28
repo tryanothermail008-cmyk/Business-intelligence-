@@ -38,6 +38,19 @@ function toBase(amount, currency) {
   return round2(amount * r);
 }
 
+/*
+ * Outbound webhooks are a *side effect*, never part of the transaction: the
+ * emit is queued after the commit and swallows its own errors, so a customer's
+ * dead endpoint can never roll back an approval.
+ */
+function emitActionEvent(companyId, action, verb) {
+  try {
+    const webhooks = require('./webhooks');
+    const event = verb === 'approve' ? 'action.approved' : verb === 'complete' ? 'action.completed' : null;
+    if (event) webhooks.emit(event, companyId, { actionId: action.id, title: action.title, status: action.status });
+  } catch (e) { /* never block the approval */ }
+}
+
 function actorLabel(actor) {
   return actor.name || actor.email || `user#${actor.id}`;
 }
@@ -237,6 +250,7 @@ function transition(companyId, actionId, verb, actor, opts = {}) {
       summary, amount, currency, amountBase,
     });
   });
+  emitActionEvent(companyId, action, verb);
   return getAction(companyId, action.id);
 }
 

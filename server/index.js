@@ -141,6 +141,9 @@ app.get('/api/metrics', (req, res) => {
   res.send(obs.renderPrometheus(extra));
 });
 
+// SSO start/callback live under /api/auth so the redirect URI is one path.
+const integrations = require('./routes/integrations');
+app.use('/api/auth/sso', integrations.ssoPublic);
 app.use('/api/auth', require('./routes/auth'));
 app.use('/api/datasets', require('./routes/datasets'));
 app.use('/api/dashboards', require('./routes/dashboards'));
@@ -169,6 +172,7 @@ app.use('/api/screening', require('./routes/screening'));
 }
 // Scheduled jobs: invoked by a platform cron with CRON_SECRET, or by an Admin.
 app.use('/api/jobs', require('./routes/jobs'));
+app.use('/api/integrations', integrations.router);
 app.use('/api/cases', require('./routes/cases'));
 app.use('/api', require('./routes/public')); // no-auth sample preview (before authed /api routes)
 app.use('/api', require('./routes/misc'));

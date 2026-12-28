@@ -23,7 +23,12 @@
     "test:step8": "node --experimental-sqlite scripts/step8-tests.js",
     "audit": "node scripts/build-audit.js",
     "test:step9": "node --experimental-sqlite scripts/step9-tests.js",
-    "test:persistence": "node --experimental-sqlite scripts/persistence-tests.js"
+    "test:persistence": "node --experimental-sqlite scripts/persistence-tests.js",
+    "test:ext": "node --experimental-sqlite scripts/ext-tests.js",
+    "test:integration": "node --experimental-sqlite scripts/ext-tests.js",
+    "test:prod": "node --experimental-sqlite scripts/prod-tests.js",
+    "test:a11y": "node scripts/a11y-tests.js",
+    "load-test": "node scripts/load-test.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

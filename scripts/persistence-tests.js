@@ -112,7 +112,8 @@ function startServer(dataDir, port) {
     ready: new Promise((resolve, reject) => {
       const t0 = Date.now();
       const timer = setInterval(() => {
-        if (/listening on/.test(log)) { clearInterval(timer); resolve(); }
+        // The server logs JSON now ({"msg":"listening","port":…}); match either shape.
+        if (/listening/.test(log)) { clearInterval(timer); resolve(); }
         else if (Date.now() - t0 > 30000) { clearInterval(timer); reject(new Error('server did not start: ' + log.slice(-300))); }
       }, 200);
     }),

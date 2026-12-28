@@ -149,7 +149,7 @@ function recordRun({ companyId, connectorId, status, rows, datasetId, message, t
 }
 
 /** Fetch a CSV from the connector's URL and hand it to the pipeline. */
-async function runPull(connector, user) {
+async function runPull(connector, user, triggeredBy = 'manual') {
   const started = nowIso();
   let buffer;
   try {
@@ -187,7 +187,7 @@ async function runPull(connector, user) {
       : e.message;
     const runId = recordRun({
       companyId: connector.company_id, connectorId: connector.id, status: 'failed',
-      rows: 0, message, triggeredBy: 'manual',
+      rows: 0, message, triggeredBy,
     });
     return { ok: false, runId, error: message, started };
   }
@@ -200,13 +200,13 @@ async function runPull(connector, user) {
   if (saved.error) {
     const runId = recordRun({
       companyId: connector.company_id, connectorId: connector.id, status: 'failed',
-      rows: 0, message: saved.error, triggeredBy: 'manual',
+      rows: 0, message: saved.error, triggeredBy,
     });
     return { ok: false, runId, error: saved.error, started };
   }
   const runId = recordRun({
     companyId: connector.company_id, connectorId: connector.id, status: 'ok',
-    rows: saved.rows, datasetId: saved.datasetId, triggeredBy: 'manual',
+    rows: saved.rows, datasetId: saved.datasetId, triggeredBy,
     message: `${saved.rows} row(s) fetched from ${hostOf(connector.url) || 'the source'}.`,
   });
   return { ok: true, runId, datasetId: saved.datasetId, rows: saved.rows, started };

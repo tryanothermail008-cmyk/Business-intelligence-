@@ -91,6 +91,7 @@ const SCREENS = [
   ['#/profile', '#/profile'],
   ['#/admin/users', '#/admin/users'],
   ['#/admin/ops (Operations)', '#/admin/ops'],
+  ['#/admin/connections (Connections)', '#/admin/connections'],
   ['#/admin/security', '#/admin/security'],
   ['#/settings', '#/settings'],
 ];

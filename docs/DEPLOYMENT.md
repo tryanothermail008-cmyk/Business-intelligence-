@@ -188,3 +188,25 @@ and unprovable is exactly what this repository does not ship.
 [ ] MFA_REQUIRED_ROLES includes admin, and your Admin has enrolled
 [ ] Demo data is not present (the reseed script is for demos only)
 ```
+
+## Connecting to external systems
+
+All of these are configured per company under **Admin → Connections** (not in the
+environment file), and each is described in full in
+[`docs/INTEGRATIONS.md`](INTEGRATIONS.md):
+
+| Connection | What to have ready | Job to schedule |
+|---|---|---|
+| Single sign-on (OIDC) | IdP application + the redirect URI `<PUBLIC_BASE_URL>/api/auth/sso/callback` | — |
+| Offsite backups | An S3-compatible bucket and a key pair with write access | `offsite-upload` (daily) |
+| Outbound webhooks | The receiver's URL (it stores the signing secret we show once) | `webhooks` (every 5 min) |
+| Audit forwarding | The collector's HTTPS endpoint, optional shared secret | `audit-forward` (every 5 min) |
+| Scheduled pulls | The CSV URL and an optional credential | `connectors` (every 15 min) |
+
+`ops/crontab.example` already lists all four. Secrets for these live in the
+database, encrypted with `APP_ENCRYPTION_KEY` — so **that key is now also part of
+the disaster-recovery story**: without it a restored database cannot decrypt the
+bucket credentials or the webhook secrets, and you must re-enter them.
+
+Receivers on a private network need `ALLOW_PRIVATE_WEBHOOKS=true`; cloud metadata
+addresses are refused regardless of that flag.

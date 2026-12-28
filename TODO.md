@@ -10,7 +10,8 @@ Status key: `[ ]` not started · `[~]` in progress · `[x]` done & proved · `[!
 
 ```bash
 npm run test:prod       # 110 checks: every [x] in Phases 0-6
-npm run test:a11y       # 16 checks: Phase 8.2
+npm run test:integration # 68 checks: every [x] in Phase 9 (SSO, S3, webhooks, SIEM, pulls)
+npm run test:a11y       # 17 checks: Phase 8.2
 npm run load-test       # Phase 8.1 numbers
 npm run build           # syntax gate
 ```
@@ -110,6 +111,30 @@ What one phase actually changed for a customer is written up in
 | 8.2 | Accessibility audit with axe-core (OSS) over every screen in jsdom | [x] | `scripts/a11y-tests.js`, 0 serious/critical |
 | 8.3 | Real-browser matrix (Chromium/Firefox/WebKit) | [!] browsers cannot be downloaded here; noted as untested |
 
+## Phase 9 — Connecting to the systems a company already runs
+
+Detail: [`docs/INTEGRATIONS.md`](docs/INTEGRATIONS.md). Proof: `npm run test:integration` (68 checks).
+Every peer in that suite is a real HTTP server in the test process - an S3-shaped bucket that
+validates our signature, an OIDC provider with a real RSA key, a receiver that recomputes our HMAC,
+and a collector that parses our NDJSON.
+
+| # | Item | Status | Proof |
+|---|---|---|---|
+| 9.1 | **OIDC single sign-on**: authorization-code + PKCE, server-side state/nonce, ID token verified against the issuer's JWKS (`iss`, `aud`, `exp`, `nbf`, `nonce`, `email_verified`), tenant by Admin-configured domain, first-sign-in provisioning, normal session table | [x] | `I.` group: 16 checks incl. replayed state, forged signature, wrong tenant, refused address |
+| 9.2 | SSO config screen + `PUT /api/integrations/sso` behind step-up; discovery check button; client secret never returned | [x] | `I.` group (secret absent from every response) |
+| 9.3 | **Offsite backups to any S3-compatible store**: SigV4 signing written against AWS's published example, encrypted file + manifest uploaded, probe, job `offsite-upload` | [x] | `S.` group: 11 checks; the bucket validates header **and** body hash |
+| 9.4 | **Outbound webhooks**: HMAC-SHA256 (`t=…,v1=…`), delivery rows, retry with backoff, abandon after 5, signed test event, metadata/loopback refusal, no redirect following | [x] | `W.` group: 13 checks (signature verified by the receiver itself) |
+| 9.5 | Webhook events emitted from the real flows: case created, stage changed, action approved/completed | [x] | `W.` group: a real `POST /api/cases` reaches the receiver |
+| 9.6 | **Audit forwarding to a SIEM**: NDJSON with the hash chain, signed, cursor that only moves on success, job `audit-forward` | [x] | `A.` group: 7 checks incl. signature and resume |
+| 9.7 | **Scheduled pulls**: `connectors` job, per-connector cadence (5 min … 7 days), rows land as a dataset for review, `triggered_by='job'` recorded | [x] | `C.` group: 8 checks |
+| 9.8 | One Admin screen for all of it (`#/admin/connections`) + `GET /api/integrations`, admin/analyst only; every write behind step-up | [x] | `O.` group: 3 checks (401 for anonymous, 403 for an executive) |
+| 9.9 | Cron wiring for the four new jobs in `ops/crontab.example` and `ops/vercel-crons.example.json` | [x] | files shipped; jobs proved individually in 9.3–9.7 |
+| 9.10 | Native vendor APIs (Xero, QuickBooks, Sage, SAP, Oracle) | [!] | No OAuth consent flow, no vendor app registration available here. State it as "CSV export connected", never "integrated with Xero". |
+| 9.11 | SAML 2.0 | [!] | OIDC covers Entra, Okta, Google, Auth0, Keycloak, OneLogin, JumpCloud, Zitadel. SAML's XML canonicalisation is the CVE-family risk; not attempted without an IdP to test against. |
+| 9.12 | SCIM provisioning / de-provisioning | [!] | Accounts are created on first sign-in and disabled by an Admin. Directory-driven offboarding stays open. |
+| 9.13 | Webhook events for `finding.created`, `dataset.imported`, `report.exported` | [~] | In the catalogue and accepted by the API; not yet emitted by those flows. |
+
+---
 ---
 
 ## Open-source components this needs (and what each replaces)
@@ -120,7 +145,7 @@ What one phase actually changed for a customer is written up in
 | DB access layer | current `node:sqlite` (MIT) / **`pg` + `node-pg-migrate`** | MIT | Migrations must be dialect-aware; runner to be written with 7.1 |
 | SMTP | **Nodemailer** (MIT) — installed | MIT | Falls back to the `http` transport for Postmark/SES/Resend |
 | Transactional email provider | any of **Postmark, Amazon SES, Resend, Mailgun** | commercial | Not OSS; the `http` transport keeps it swappable |
-| Backups offsite | **rclone** or **restic** (BSD-2) / MinIO (AGPL) | BSD-2 / AGPL | App writes encrypted files; `rclone`/`restic` ships them |
+| Backups offsite | **built in**: SigV4 over `fetch`, no SDK. Servers: **MinIO** (AGPL-3.0), **SeaweedFS** (Apache-2.0), or any S3-compatible | AGPL-3.0 / Apache-2.0 | `rclone` (MIT) / `restic` (BSD-2) remain valid for a directory-sync approach |
 | Error tracking | **GlitchTip** (MIT) or Sentry self-hosted (BSL) | MIT | App posts to a webhook; no SDK lock-in |
 | Metrics | **Prometheus** + **Grafana** | Apache-2.0 / AGPL-3.0 | `/api/metrics` already emits the text format |
 | Uptime checks | **Uptime Kuma** (MIT) | MIT | Polls `/api/ready` |
@@ -132,7 +157,8 @@ What one phase actually changed for a customer is written up in
 | CSV/XLSX parsing | **xlsx** (Apache-2.0) — in use | Apache-2.0 | SheetJS community build |
 | Accessibility testing | **axe-core** (MPL-2.0) — installed | MPL-2.0 | Runs in jsdom in CI |
 | Browser testing | **Playwright** (Apache-2.0) | Apache-2.0 | Blocked here (no browser download); run in CI |
-| SSO | **openid-client** (MIT) / **SAML via `@node-saml/node-saml`** (MIT) | MIT | Needs an IdP to prove |
+| SSO (OIDC) | **built in** on Node `crypto` + `fetch` (`server/oidc.js`); **Keycloak** (Apache-2.0) or **Authentik** (MIT) as the self-hosted IdP | — / Apache-2.0 / MIT | `openid-client` (MIT) is the drop-in alternative if you prefer a library. SAML (`@node-saml/node-saml`, MIT) is **not** implemented |
+| Webhooks / SIEM | plain HTTPS + HMAC (no dependency); receivers: **Splunk**, **Elastic**, **Wazuh** (GPL-2.0), **Vector** (MPL-2.0) | — | Nothing vendor-specific is embedded |
 | SIEM forwarding | plain HTTPS webhook (no dependency) | — | Splunk/Elastic/Wazuh all accept JSON |
 
 **Principle:** every dependency above is replaceable by an environment variable. Nothing in the app hard-codes a vendor.
@@ -145,9 +171,9 @@ What one phase actually changed for a customer is written up in
 | Thing | Why it is still open |
 |---|---|
 | **Postgres** | No Postgres server is reachable from this environment. A dialect layer written without one would be unprovable, and this file does not tick unproved work. Plan: `docs/ENTERPRISE.md` §3. |
-| **SSO / SCIM** | Needs an identity provider to test against. A login flow that has never been exercised against an IdP is a liability, not a feature. |
+| **SAML and SCIM** | OIDC single sign-on is built and proved against a real provider (Phase 9). SAML (no IdP here to test the XML path) and SCIM (directory-driven provisioning) remain open. |
 | **Multi-region / residency choice** | One deployment, one region, stated as such in the product. |
 | **Independent pen test** | External service; scope prepared in `docs/SECURITY.md` §8. |
 | **Real-browser matrix** | Playwright cannot download browsers here. `test:a11y` covers what jsdom can judge; contrast and layout remain unverified. |
-| **Connector pulls as scheduled jobs** | Connector sync is still person-triggered; the job runner now exists, so this is a small next step rather than a gap in the foundation. |
+| **Native vendor APIs** | Connectors pull CSVs those systems export; there is no Xero/QuickBooks/SAP OAuth client. Proved in Phase 9 as a CSV path, and stated as such. |
 | **Per-company encryption keys / KMS** | One deployment key today; envelope encryption is a design change, not a toggle. |

@@ -471,6 +471,19 @@ device out. If a deployment has no mail server, the screen says so and points to
 Admin → People → *Reset password*, where an Admin issues a temporary password
 that is shown once and must be changed at the next sign-in.
 
+**It joins the company's existing stack instead of replacing it.** One screen
+(Admin → **Connections**) covers what signs people in, what hears from us and
+where the data goes: single sign-on against the company's own identity provider
+(so nobody has a second password, and leavers lose access when the directory
+says so), backups copied to the company's own S3 bucket or MinIO, signed
+webhooks for the ERP/warehouse/ticketing system, the audit trail streamed to the
+SIEM the security team already watches, and a cadence on every data pull so
+"nightly billing feed" is a setting rather than someone pressing a button.
+Every one of those changes asks for the password again, because moving company
+data somewhere new is exactly the action a stolen session should not be able to
+take. Detail, including what is deliberately *not* supported (SAML, SCIM, native
+vendor APIs): [`INTEGRATIONS.md`](INTEGRATIONS.md).
+
 **Two-factor can be required, not suggested.** A company can say *"Admin and
 Executive accounts must have it"* (`MFA_REQUIRED_ROLES`). Those accounts then
 cannot use the product until they have enrolled — but they can always reach the
@@ -509,5 +522,8 @@ failed mail, failed jobs, storage durability), and an error webhook that carries
 a request id so "it broke earlier" becomes a searchable line.
 
 **What is still not there** is stated just as plainly, in
-[`ENTERPRISE.md`](ENTERPRISE.md) and on the Operations screen: no SSO, no SCIM, no
-Postgres, one region, and no independent penetration test yet.
+[`ENTERPRISE.md`](ENTERPRISE.md) and on the Operations screen: no SAML, no SCIM,
+no native Xero/QuickBooks/SAP API client, no Postgres, one region, and no
+independent penetration test yet. (OIDC single sign-on, offsite backups, signed
+webhooks, SIEM forwarding and scheduled pulls **are** built — see
+[`INTEGRATIONS.md`](INTEGRATIONS.md).)

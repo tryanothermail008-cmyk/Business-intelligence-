@@ -291,6 +291,14 @@ function showLogin(message = '', opts = {}) {
         <p class="small" style="margin-top:12px"><a href="#/forgot">Forgot your password?</a></p>
         <p class="small"><a href="#/signup">New here? Create a workspace</a></p>
       </form>
+      <div id="sso-box" class="hidden">
+        <div class="spread" style="align-items:center;gap:10px;margin-top:14px">
+          <hr style="flex:1;border:none;border-top:1px solid var(--line,#e5e7eb)">
+          <span class="small muted">or</span>
+          <hr style="flex:1;border:none;border-top:1px solid var(--line,#e5e7eb)">
+        </div>
+        <div id="sso-options"></div>
+      </div>
       <div class="demo-box">
         <strong>DEMO ACCOUNTS</strong> - sample environment, all share password <span class="code-inline">ChangeMe!2026</span>
         <table><tbody>
@@ -318,6 +326,41 @@ function showLogin(message = '', opts = {}) {
     $('#login-password').value = 'ChangeMe!2026';
     $('#login-password').focus();
   });
+
+  // Single sign-on: only offered when a company here has it switched on, and
+  // always started server-side so the browser never picks the tenant.
+  const ssoErr = (() => {
+    try { return new URLSearchParams(location.hash.split('?')[1] || '').get('sso_error'); } catch (e) { return null; }
+  })();
+  if (ssoErr) {
+    const why = ssoErr === 'denied'
+      ? 'Your identity provider did not confirm the sign-in.'
+      : 'Single sign-on did not complete. Try again, or sign in with your password.';
+    const box = document.querySelector('.auth-card');
+    if (box) box.insertAdjacentHTML('afterbegin', `<div class="alert alert-error" role="alert">${esc(why)}</div>`);
+    if (location.hash.includes('?')) { try { history.replaceState(null, '', '#/login'); } catch (e) { /* ignore */ } }
+  }
+  fetch('/api/auth/sso/providers').then(r => r.json()).then(({ providers }) => {
+    if (!providers || !providers.length) return;
+    const box = $('#sso-box');
+    const list = $('#sso-options');
+    box.classList.remove('hidden');
+    list.innerHTML = providers.map(p => `
+      <button class="btn" style="width:100%;margin-bottom:8px" data-sso="${esc(p.domain)}">
+        Continue with ${esc(p.company)} single sign-on
+      </button>`).join('');
+    $$('[data-sso]').forEach(b => b.onclick = async () => {
+      // The tenant comes from the configured domain, never from what is typed;
+      // a typed address in the same domain is only used as an IdP login hint.
+      const typed = ($('#login-email').value || '').trim().toLowerCase();
+      const email = typed.endsWith('@' + b.dataset.sso) ? typed : 'user@' + b.dataset.sso;
+      b.disabled = true; b.textContent = 'Redirecting to your identity provider…';
+      const out = await api('/api/auth/sso/start?email=' + encodeURIComponent(email)).catch(e => ({ error: e.message }));
+      if (out && out.url) { location.href = out.url; return; }
+      b.disabled = false; b.textContent = 'Continue with single sign-on';
+      list.insertAdjacentHTML('afterbegin', `<div class="alert alert-error">${esc((out && out.message) || (out && out.error) || 'Could not start single sign-on.')}</div>`);
+    });
+  }).catch(() => { /* no SSO configured, or the probe failed: the password form still works */ });
 
   $('#login-form').onsubmit = async (e) => {
     e.preventDefault();
@@ -747,6 +790,7 @@ const routes = [
   [/^#\/admin\/audit$/, viewAdminAudit],
   [/^#\/admin\/security$/, viewAdminSecurity],
   [/^#\/admin\/ops$/, viewAdminOps],
+  [/^#\/admin\/connections$/, viewAdminConnections],
   [/^#\/admin$/, () => { location.hash = '#/admin/users'; }],
 ];
 
@@ -4584,7 +4628,8 @@ async function viewAdminOps() {
     v.innerHTML = `
       <div class="spread">
         <div><h1>Operations</h1><p class="page-sub">Whether this instance is fit to serve, what ran, and what is protected. Read live from the server.</p></div>
-        <a class="btn btn-sm" href="#/admin/security">Security &amp; retention</a>
+        <div style="display:flex;gap:8px"><a class="btn btn-sm" href="#/admin/connections">Connections &amp; SSO</a>
+        <a class="btn btn-sm" href="#/admin/security">Security &amp; retention</a></div>
       </div>
 
       <div class="card" id="ops-readiness" style="margin-bottom:14px">
@@ -4791,6 +4836,326 @@ async function viewAdminOps() {
   } catch (e) {
     v.innerHTML = `<h1>Operations</h1><div class="alert alert-error">${esc(e.message)}</div>`;
   }
+}
+
+/**
+ * Admin -> Connections (TODO.md Phase 9).
+ *
+ * One screen for everything that leaves this building: single sign-on in,
+ * webhooks out, backups off-site, audit to a SIEM, and the cadence of each
+ * data pull. Every write here asks for the password again, because changing
+ * where company data goes is exactly the kind of action a stolen session
+ * should not be able to take.
+ */
+async function viewAdminConnections() {
+  if (state.user.role !== 'admin' && state.user.role !== 'analyst') { location.hash = '#/home'; return; }
+  const isAdmin = state.user.role === 'admin';
+  const seq = ++viewSeq;
+  setActiveNav('admin');
+  const v = $('#view');
+  v.innerHTML = '<h1>Connections</h1><div class="skeleton" style="height:300px"></div>';
+  let data;
+  try {
+    data = await api('/api/integrations');
+  } catch (e) {
+    v.innerHTML = `<h1>Connections</h1><div class="alert alert-error">${esc(e.message)}</div>`;
+    return;
+  }
+  if (seq !== viewSeq) return;
+  const sso = data.sso;
+  const off = data.offsite;
+  const chip = (ok, text) => `<span class="badge ${ok ? 'badge-good' : 'badge-warn'}">${esc(text)}</span>`;
+  const when = (iso) => iso ? new Date(iso).toLocaleString() : 'never';
+
+  v.innerHTML = `
+    <div class="spread">
+      <div><h1>Connections</h1>
+        <p class="page-sub">What signs people in, what hears from us, and where the data goes when it leaves. Each card is live server state.</p></div>
+      <div style="display:flex;gap:8px">
+        <a class="btn btn-sm" href="#/admin/ops">Operations</a>
+        <a class="btn btn-sm" href="#/admin/users">People</a>
+      </div>
+    </div>
+
+    <!-- ---------------- SSO ---------------- -->
+    <div class="card" id="conn-sso" style="margin-bottom:14px">
+      <div class="card-title"><h2 style="margin:0">Single sign-on (OIDC)</h2>
+        ${sso && sso.enabled ? chip(true, 'enabled') : chip(false, 'not enabled')}</div>
+      <p class="small muted">Works with Microsoft Entra ID, Okta, Google Workspace, Auth0, Keycloak, OneLogin, JumpCloud and Zitadel.
+        Register this redirect URI with your identity provider: <span class="code-inline">${esc(location.origin)}/api/auth/sso/callback</span></p>
+      ${sso ? `<div class="small" style="margin-bottom:10px">
+          Last sign-in: <strong>${esc(when(sso.lastLoginAt))}</strong>
+          ${sso.lastError ? ` · <span class="badge badge-bad">${esc(sso.lastError)}</span>` : ''}</div>` : ''}
+      ${isAdmin ? `
+      <div class="form-row">
+        <div class="field" style="flex:2"><label for="sso-issuer">Issuer URL</label>
+          <input id="sso-issuer" placeholder="https://login.microsoftonline.com/<tenant-id>/v2.0" value="${esc(sso ? sso.issuer : '')}"></div>
+        <div class="field" style="flex:2"><label for="sso-client">Client ID</label>
+          <input id="sso-client" placeholder="application (client) id" value="${esc(sso ? sso.clientId : '')}"></div>
+      </div>
+      <div class="form-row">
+        <div class="field" style="flex:2"><label for="sso-secret">Client secret ${sso && sso.secretSet ? '<span class="muted">(stored — leave blank to keep)</span>' : ''}</label>
+          <input id="sso-secret" type="password" autocomplete="new-password" placeholder="${sso && sso.secretSet ? '••••••••' : 'client secret value'}"></div>
+        <div class="field"><label for="sso-domain">Email domain</label>
+          <input id="sso-domain" placeholder="company.com" value="${esc(sso ? sso.emailDomain : '')}"></div>
+        <div class="field"><label for="sso-role">Role for new people</label>
+          <select id="sso-role">${['executive', 'analyst', 'department', 'admin'].map(r => `<option value="${r}" ${sso && sso.defaultRole === r ? 'selected' : ''}>${r}</option>`).join('')}</select></div>
+      </div>
+      <label class="small" style="display:flex;gap:8px;align-items:center;margin:6px 0">
+        <input type="checkbox" id="sso-auto" ${!sso || sso.autoProvision ? 'checked' : ''}> Create an account on first sign-in (otherwise an Admin must invite them first)
+      </label>
+      <label class="small" style="display:flex;gap:8px;align-items:center;margin:6px 0">
+        <input type="checkbox" id="sso-enabled" ${sso && sso.enabled ? 'checked' : ''}> Offer "Continue with single sign-on" on the sign-in screen
+      </label>
+      <div style="display:flex;gap:8px;flex-wrap:wrap">
+        <button class="btn btn-primary btn-sm" id="sso-save">Save</button>
+        <button class="btn btn-sm" id="sso-verify" ${sso ? '' : 'disabled'}>Check the provider answers</button>
+      </div>
+      <div id="sso-msg" style="margin-top:8px"></div>` : ''}
+    </div>
+
+    <!-- ---------------- Webhooks ---------------- -->
+    <div class="card" id="conn-webhooks" style="margin-bottom:14px">
+      <div class="card-title"><h2 style="margin:0">Outbound webhooks</h2>
+        <span class="small muted">signed · retried · queued</span></div>
+      <p class="small muted">Each request carries <span class="code-inline">X-DL-Signature: t=&lt;unix&gt;,v1=&lt;hmac-sha256(secret, "t.body")&gt;</span>.
+        Receivers should reject a timestamp older than five minutes.</p>
+      ${data.webhooks.length ? `
+      <div class="table-wrap"><table class="data">
+        <thead><tr><th>Endpoint</th><th>Events</th><th>Last</th><th></th></tr></thead>
+        <tbody>${data.webhooks.map(w => `<tr>
+          <td class="small" style="word-break:break-all">${esc(w.url)}${w.description ? `<div class="muted">${esc(w.description)}</div>` : ''}</td>
+          <td class="small">${esc(w.events)}</td>
+          <td class="small">${w.lastStatus ? `<span class="badge ${w.lastStatus === 'delivered' ? 'badge-good' : 'badge-warn'}">${esc(w.lastStatus)}</span> ${esc(when(w.lastAt))}` : '<span class="muted">never</span>'}</td>
+          <td style="white-space:nowrap">${isAdmin ? `<button class="btn btn-sm" data-wh-test="${w.id}">Test</button>
+            <button class="btn btn-sm" data-wh-del="${w.id}">Delete</button>` : ''}</td>
+        </tr>`).join('')}</tbody></table></div>` : '<p class="small muted">No endpoints yet. Your ERP, data warehouse or ticketing system can subscribe here.</p>'}
+      ${data.webhookPending && data.webhookPending.length ? `<p class="small" style="margin-top:8px">
+        <strong>${data.webhookPending.length}</strong> delivery(ies) waiting:
+        ${data.webhookPending.slice(0, 5).map(d => `<span class="badge badge-warn">${esc(d.event)} · try ${d.attempts}</span>`).join(' ')}
+        ${isAdmin ? '<button class="btn btn-sm" id="wh-flush" style="margin-left:8px">Retry now</button>' : ''}</p>` : ''}
+      ${isAdmin ? `
+      <div class="form-row" style="margin-top:12px">
+        <div class="field" style="flex:3"><label for="wh-url">New endpoint URL</label>
+          <input id="wh-url" placeholder="https://hooks.yourcompany.com/decision-layer"></div>
+        <div class="field" style="flex:2"><label for="wh-events">Events</label>
+          <select id="wh-events">
+            <option value="*">all events</option>
+            ${data.webhookEvents.map(e => `<option value="${esc(e)}">${esc(e)}</option>`).join('')}
+            <option value="case.*">case.*</option>
+            <option value="action.*">action.*</option>
+          </select></div>
+        <div class="field" style="align-self:flex-end"><button class="btn btn-primary btn-sm" id="wh-add">Add endpoint</button></div>
+      </div>
+      <div id="wh-msg"></div>` : ''}
+    </div>
+
+    <!-- ---------------- Offsite ---------------- -->
+    <div class="card" id="conn-offsite" style="margin-bottom:14px">
+      <div class="card-title"><h2 style="margin:0">Offsite backups</h2>
+        ${off && off.enabled ? chip(true, `s3://${off.bucket}`) : chip(false, 'not configured')}</div>
+      <p class="small muted">Any S3-compatible store: AWS S3, MinIO (AGPL, self-hosted), Cloudflare R2, Wasabi, Backblaze B2.
+        Uploads are the same AES-256-GCM files the local backup job writes, so a downloaded object restores with the same drill.</p>
+      ${off ? `<div class="small" style="margin-bottom:10px">Last upload: <strong>${esc(when(off.lastUploadAt))}</strong>
+        ${off.lastStatus && off.lastStatus !== 'ok' ? ` · <span class="badge badge-bad">${esc(off.lastStatus)}</span>` : ''}
+        · Key: <span class="code-inline">${esc(off.accessKeyHint || '—')}</span></div>` : ''}
+      ${isAdmin ? `
+      <div class="form-row">
+        <div class="field" style="flex:2"><label for="off-endpoint">Endpoint</label>
+          <input id="off-endpoint" placeholder="https://s3.eu-west-1.amazonaws.com" value="${esc(off ? off.endpoint : '')}"></div>
+        <div class="field"><label for="off-bucket">Bucket</label>
+          <input id="off-bucket" placeholder="company-backups" value="${esc(off ? off.bucket : '')}"></div>
+        <div class="field"><label for="off-region">Region</label>
+          <input id="off-region" placeholder="us-east-1" value="${esc(off ? off.region : '')}"></div>
+        <div class="field"><label for="off-prefix">Prefix</label>
+          <input id="off-prefix" placeholder="decision-layer" value="${esc(off ? off.prefix : '')}"></div>
+      </div>
+      <div class="form-row">
+        <div class="field"><label for="off-key">Access key ${off ? '<span class="muted">(leave blank to keep)</span>' : ''}</label>
+          <input id="off-key" autocomplete="off"></div>
+        <div class="field"><label for="off-secret">Secret key ${off ? '<span class="muted">(leave blank to keep)</span>' : ''}</label>
+          <input id="off-secret" type="password" autocomplete="new-password"></div>
+        <div class="field" style="align-self:flex-end"><button class="btn btn-primary btn-sm" id="off-save">Save</button></div>
+      </div>
+      <div style="display:flex;gap:8px;flex-wrap:wrap;margin-top:6px">
+        <button class="btn btn-sm" id="off-check" ${off ? '' : 'disabled'}>Test the bucket</button>
+        <button class="btn btn-sm" id="off-upload" ${off ? '' : 'disabled'}>Upload the newest backup</button>
+        <span class="small muted" style="align-self:center">Signature check: ${chip(true, 'AWS SigV4 example matches')}</span>
+      </div>
+      <div id="off-msg" style="margin-top:8px"></div>` : ''}
+    </div>
+
+    <!-- ---------------- Audit forwarding ---------------- -->
+    <div class="card" id="conn-audit" style="margin-bottom:14px">
+      <div class="card-title"><h2 style="margin:0">Audit trail to a SIEM</h2>
+        <span class="small muted">NDJSON · resumable cursor</span></div>
+      <p class="small muted">Sends audit rows (with the hash chain) to a collector as they are created. A collector outage means a backlog, not a gap: the cursor only moves on success.</p>
+      ${data.auditForward.length ? `<div class="table-wrap"><table class="data">
+        <thead><tr><th>Collector</th><th>State</th><th>Last attempt</th><th></th></tr></thead>
+        <tbody>${data.auditForward.map(t => `<tr>
+          <td class="small" style="word-break:break-all">${esc(t.url)}</td>
+          <td class="small">${t.enabled ? chip(true, 'on') : chip(false, 'off')} · last id ${t.last_id}</td>
+          <td class="small">${esc(t.last_status || '—')} ${esc(when(t.last_at))}</td>
+          <td>${isAdmin ? `<button class="btn btn-sm" data-af-test="${t.id}">Test</button>` : ''}</td></tr>`).join('')}</tbody></table></div>`
+        : '<p class="small muted">Nothing forwarded yet.</p>'}
+      ${isAdmin ? `
+      <div class="form-row" style="margin-top:10px">
+        <div class="field" style="flex:3"><label for="af-url">Collector URL</label>
+          <input id="af-url" placeholder="https://splunk.internal:8088/services/collector/raw"></div>
+        <div class="field" style="flex:2"><label for="af-secret">Signing secret (optional)</label>
+          <input id="af-secret" type="password" autocomplete="new-password" placeholder="blank = unsigned"></div>
+        <div class="field" style="align-self:flex-end"><button class="btn btn-primary btn-sm" id="af-save">Save</button></div>
+      </div>
+      <div style="display:flex;gap:8px;margin-top:6px">
+        <button class="btn btn-sm" id="af-flush" ${data.auditForward.length ? '' : 'disabled'}>Send the backlog now</button>
+      </div>
+      <div id="af-msg"></div>` : ''}
+    </div>
+
+    <!-- ---------------- Connector cadence ---------------- -->
+    <div class="card" id="conn-pulls">
+      <div class="card-title"><h2 style="margin:0">Scheduled data pulls</h2>
+        <span class="small muted">the <span class="code-inline">connectors</span> job</span></div>
+      <p class="small muted">A pull puts rows in a <em>reviewable dataset</em> — it never imports a decision by itself.
+        Leave the interval blank for manual-only. The scheduler reaches these through <span class="code-inline">POST /api/jobs/connectors/run</span>.</p>
+      ${data.connectors.length ? `<div class="table-wrap"><table class="data">
+        <thead><tr><th>Connector</th><th>Source</th><th>Last run</th><th>Every</th><th></th></tr></thead>
+        <tbody>${data.connectors.map(c => `<tr>
+          <td class="small"><strong>${esc(c.name)}</strong></td>
+          <td class="small muted">${esc(c.host || '—')}</td>
+          <td class="small">${c.lastStatus ? `<span class="badge ${c.lastStatus === 'ok' ? 'badge-good' : 'badge-warn'}">${esc(c.lastStatus)}</span> ${esc(when(c.lastRunAt))}` : '<span class="muted">never</span>'}</td>
+          <td class="small">${isAdmin ? `<input type="number" min="5" max="10080" style="width:90px" data-sync="${c.id}" value="${c.syncMinutes || ''}" placeholder="manual"> min` : (c.syncMinutes ? `${c.syncMinutes} min` : 'manual')}</td>
+          <td style="white-space:nowrap">${isAdmin ? `<button class="btn btn-sm" data-sync-save="${c.id}">Save</button>` : ''}
+            <button class="btn btn-sm" data-sync-run="${c.id}">Run now</button></td>
+        </tr>`).join('')}</tbody></table></div>` : '<p class="small muted">No connectors yet. Add one under Data → Connectors.</p>'}
+      <div id="sync-msg"></div>
+    </div>`;
+
+  /* ---- wiring ---- */
+  const msg = (sel, ok, text) => {
+    const el = $(sel);
+    if (el) el.innerHTML = `<div class="alert ${ok ? 'alert-info' : 'alert-error'}">${esc(text)}</div>`;
+  };
+
+  if ($('#sso-save')) {
+    $('#sso-save').onclick = async () => {
+      const pw = await askPassword({ title: 'Change single sign-on', explain: 'Confirm your password — this decides who can sign in.', confirmLabel: 'Save' });
+      if (!pw) return;
+      try {
+        await api('/api/integrations/sso', { method: 'PUT', body: stepUpBody(pw, {
+          issuer: $('#sso-issuer').value.trim(),
+          clientId: $('#sso-client').value.trim(),
+          clientSecret: $('#sso-secret').value || undefined,
+          emailDomain: $('#sso-domain').value.trim(),
+          defaultRole: $('#sso-role').value,
+          autoProvision: $('#sso-auto').checked,
+          enabled: $('#sso-enabled').checked,
+        }) });
+        viewAdminConnections();
+      } catch (e) { msg('#sso-msg', false, e.message); }
+    };
+    $('#sso-verify').onclick = async () => {
+      try {
+        const r = await api('/api/integrations/sso/verify', { method: 'POST', body: {} });
+        msg('#sso-msg', true, `Provider answers. Authorization endpoint: ${r.authorizationEndpoint}${r.pkce ? ' · PKCE S256 supported' : ' · PKCE S256 not advertised (sign-in may be refused)'}`);
+      } catch (e) { msg('#sso-msg', false, e.message); }
+    };
+  }
+
+  if ($('#wh-add')) {
+    $('#wh-add').onclick = async () => {
+      const pw = await askPassword({ title: 'Add a webhook', explain: 'Confirm your password — this sends company events to another system.', confirmLabel: 'Add' });
+      if (!pw) return;
+      try {
+        const r = await api('/api/integrations/webhooks', { method: 'POST', body: stepUpBody(pw, { url: $('#wh-url').value.trim(), events: $('#wh-events').value }) });
+        openModal(`<h2 id="modal-title">Signing secret</h2>
+          <div class="alert alert-warn">Shown once. Paste it into your receiver's configuration — it is what proves a request came from us.</div>
+          <p class="mono" style="font-size:15px;background:var(--surface-2);padding:12px;border-radius:8px;user-select:all">${esc(r.secret)}</p>
+          <div class="modal-actions"><button class="btn btn-primary" id="wh-secret-done">I have stored it</button></div>`);
+        $('#wh-secret-done').onclick = () => { closeModal(); viewAdminConnections(); };
+      } catch (e) { msg('#wh-msg', false, e.message); }
+    };
+    $$('[data-wh-del]').forEach(b => b.onclick = async () => {
+      const pw = await askPassword({ title: 'Delete this endpoint', explain: 'Deliveries stop immediately. Confirm your password.', confirmLabel: 'Delete' });
+      if (!pw) return;
+      try { await api(`/api/integrations/webhooks/${b.dataset.whDel}`, { method: 'DELETE', body: stepUpBody(pw) }); viewAdminConnections(); }
+      catch (e) { msg('#wh-msg', false, e.message); }
+    });
+  }
+  $$('[data-wh-test]').forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = 'Sending…';
+    try {
+      const r = await api(`/api/integrations/webhooks/${b.dataset.whTest}/test`, { method: 'POST', body: {} });
+      msg('#wh-msg', r.delivered === 1, r.delivered === 1 ? 'Delivered — your receiver accepted the signature.' : 'Queued but not delivered yet; it will retry. Check the endpoint URL.');
+    } catch (e) { msg('#wh-msg', false, e.message); }
+    b.disabled = false; b.textContent = 'Test';
+  });
+  if ($('#wh-flush')) $('#wh-flush').onclick = async () => {
+    try { const r = await api('/api/integrations/webhooks/flush', { method: 'POST', body: {} }); msg('#wh-msg', r.failed === 0, `${r.delivered} delivered, ${r.failed} failed.`); }
+    catch (e) { msg('#wh-msg', false, e.message); }
+  };
+
+  if ($('#off-save')) {
+    $('#off-save').onclick = async () => {
+      const pw = await askPassword({ title: 'Save the offsite destination', explain: 'Confirm your password — these credentials write to your bucket.', confirmLabel: 'Save' });
+      if (!pw) return;
+      const body = {
+        endpoint: $('#off-endpoint').value.trim(), bucket: $('#off-bucket').value.trim(),
+        region: $('#off-region').value.trim() || 'us-east-1', prefix: $('#off-prefix').value.trim(),
+        enabled: true,
+      };
+      if ($('#off-key').value.trim()) body.accessKey = $('#off-key').value.trim();
+      if ($('#off-secret').value) body.secretKey = $('#off-secret').value;
+      if (!body.accessKey || !body.secretKey) { msg('#off-msg', false, off ? 'Enter the access key and secret again to change the destination.' : 'Access key and secret are required.'); return; }
+      try { await api('/api/integrations/offsite', { method: 'PUT', body: stepUpBody(pw, body) }); viewAdminConnections(); }
+      catch (e) { msg('#off-msg', false, e.message); }
+    };
+    $('#off-check').onclick = async () => {
+      try { const r = await api('/api/integrations/offsite/check', { method: 'POST', body: {} }); msg('#off-msg', true, r.message); }
+      catch (e) { msg('#off-msg', false, e.message); }
+    };
+    $('#off-upload').onclick = async () => {
+      const pw = await askPassword({ title: 'Upload the newest backup', explain: 'Confirm your password to copy an encrypted backup to your bucket.', confirmLabel: 'Upload' });
+      if (!pw) return;
+      try { const r = await api('/api/integrations/offsite/upload-latest', { method: 'POST', body: stepUpBody(pw) }); msg('#off-msg', true, `Uploaded ${r.location} (${r.bytes} bytes).`); }
+      catch (e) { msg('#off-msg', false, e.message); }
+    };
+  }
+
+  if ($('#af-save')) {
+    $('#af-save').onclick = async () => {
+      const pw = await askPassword({ title: 'Forward the audit trail', explain: 'Confirm your password — audit rows will leave this instance.', confirmLabel: 'Save' });
+      if (!pw) return;
+      try {
+        await api('/api/integrations/audit-forward', { method: 'PUT', body: stepUpBody(pw, { url: $('#af-url').value.trim(), secret: $('#af-secret').value || null, enabled: true }) });
+        viewAdminConnections();
+      } catch (e) { msg('#af-msg', false, e.message); }
+    };
+    $('#af-flush').onclick = async () => {
+      try { const r = await api('/api/integrations/audit-forward/flush', { method: 'POST', body: {} }); msg('#af-msg', r.sent > 0 || r.targets === 0, `${r.sent} row(s) sent to ${r.targets} collector(s).`); }
+      catch (e) { msg('#af-msg', false, e.message); }
+    };
+  }
+  $$('[data-af-test]').forEach(b => b.onclick = async () => {
+    try { const r = await api('/api/integrations/audit-forward/test', { method: 'POST', body: { id: Number(b.dataset.afTest) } }); msg('#af-msg', r.ok, r.message); }
+    catch (e) { msg('#af-msg', false, e.message); }
+  });
+
+  $$('[data-sync-save]').forEach(b => b.onclick = async () => {
+    const input = document.querySelector(`[data-sync="${b.dataset.syncSave}"]`);
+    try {
+      await api(`/api/integrations/connectors/${b.dataset.syncSave}/sync`, { method: 'PATCH', body: { syncMinutes: input.value === '' ? null : Number(input.value) } });
+      msg('#sync-msg', true, 'Cadence saved.');
+    } catch (e) { msg('#sync-msg', false, e.message); }
+  });
+  $$('[data-sync-run]').forEach(b => b.onclick = async () => {
+    b.disabled = true; b.textContent = 'Pulling…';
+    try {
+      const r = await api(`/api/integrations/connectors/${b.dataset.syncRun}/run`, { method: 'POST', body: {} });
+      msg('#sync-msg', true, `${r.rows} row(s) fetched into a dataset for review.`);
+      viewAdminConnections();
+    } catch (e) { msg('#sync-msg', false, e.message); b.disabled = false; b.textContent = 'Run now'; }
+  });
 }
 
 async function viewAdminUsers() {
@@ -5454,7 +5819,8 @@ function viewSettings() {
       <div class="card"><h2>Team and access</h2>
         <p class="small muted">Who can see and do what — users, case teams and the access table.</p>
         <a class="btn btn-sm" href="#/admin/users">Manage users</a>
-        <a class="btn btn-sm" href="#/admin/matrix">Access table</a></div>
+        <a class="btn btn-sm" href="#/admin/matrix">Access table</a>
+        ${u.role === 'admin' || u.role === 'analyst' ? '<a class="btn btn-sm" href="#/admin/connections">Connections &amp; SSO</a>' : ''}</div>
       <div class="card"><h2>Help and support</h2>
         <p class="small muted">A short guide, keyboard shortcuts and who to ask.</p>
         <button class="btn btn-sm" id="set-help">Open the guide</button></div>

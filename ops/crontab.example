@@ -16,5 +16,13 @@ BASE=https://decisions.example.com
 0 2 * * *    curl -fsS -m 300 -X POST -H "Authorization: Bearer $CRON_SECRET" $BASE/api/jobs/retention/run >/dev/null
 # nightly: encrypted backup (needs BACKUP_JOB_ENABLED=true)
 0 3 * * *    curl -fsS -m 600 -X POST -H "Authorization: Bearer $CRON_SECRET" $BASE/api/jobs/backup/run >/dev/null
+# every 5 minutes: deliver queued webhooks (retry with backoff)
+*/5 * * * *  curl -fsS -m 120 -X POST -H "Authorization: Bearer $CRON_SECRET" $BASE/api/jobs/webhooks/run >/dev/null
+# every 15 minutes: pull every connector whose cadence is due
+*/15 * * * * curl -fsS -m 300 -X POST -H "Authorization: Bearer $CRON_SECRET" $BASE/api/jobs/connectors/run >/dev/null
+# every 5 minutes: forward new audit rows to the SIEM collectors
+2-59/5 * * * * curl -fsS -m 120 -X POST -H "Authorization: Bearer $CRON_SECRET" $BASE/api/jobs/audit-forward/run >/dev/null
+# daily 03:40: encrypted backup uploaded to the S3-compatible destination
+40 3 * * *   curl -fsS -m 900 -X POST -H "Authorization: Bearer $CRON_SECRET" $BASE/api/jobs/offsite-upload/run >/dev/null
 # nightly: close abandoned claims, prune old job rows
 30 3 * * *   curl -fsS -m 120 -X POST -H "Authorization: Bearer $CRON_SECRET" $BASE/api/jobs/housekeeping/run >/dev/null

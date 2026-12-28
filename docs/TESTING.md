@@ -423,11 +423,40 @@ node scripts/scenario-tests.js                        # 100
 node --experimental-sqlite scripts/verify-security.js # 80
 npm run restore-test                                  # PASSED
 npm run audit                                         # 54 built / 0 missing
-npm run test:persistence                              # 50 (own port 4321)
+npm run test:persistence                              # 51 (own port 4321)
 npm run test:prod                                     # 110 (own ports 4331/4332/4333/4399)
-npm run test:a11y                                     # 16
+npm run test:integration                              # 68 (own port 4335 + peer 4398)
+npm run test:a11y                                     # 17
 npm run load-test                                     # numbers
 ```
+
+## 6i. External connections (`scripts/ext-tests.js`, 68 checks)
+
+**What:** the Phase 9 claim - that this app really talks to the outside world -
+proved against peers that behave like the real thing, all inside the test process:
+
+| Peer | Behaves like | What it checks about us |
+|---|---|---|
+| `/s3/<bucket>/<key>` | MinIO / any S3-compatible store | the `Authorization` header shape, the `x-amz-content-sha256` **body hash**, and that the uploaded object really is the encrypted `DLBAK1` file |
+| `/idp/*` | Microsoft Entra / Okta / Keycloak | a real RSA-2048 signature on the ID token, PKCE S256 (it recomputes the challenge), `client_secret_basic`, the nonce |
+| `/hook` | a customer's webhook receiver | recomputes `X-DL-Signature` with the secret the app handed out |
+| `/collect` | Splunk HEC / Elastic / Wazuh | parses the NDJSON and verifies the batch signature |
+| `/feed.csv` | a billing system's CSV export | that a real pull happened and the rows landed as a dataset |
+
+**Groups:** `1.` signature maths (incl. AWS's published SigV4 example, byte for
+byte) · `S.` offsite backups (11) · `I.` SSO (16, incl. replayed state, forged
+signature, wrong tenant) · `W.` webhooks (13, incl. retry → abandon, metadata
+refusal) · `A.` audit forwarding (7, incl. resume) · `C.` scheduled pulls (8) ·
+`O.` the Admin screen's access control (3).
+
+**Ports:** 4335 for the app, 4398 for the peers. Both are released when the suite
+ends; a leaked peer holds 4398 and the next run fails with `EADDRINUSE` - kill it
+(`ps -eo pid,args | grep ext-tests | grep -v grep`).
+
+**What it does not prove:** that a *particular* vendor's IdP accepts our exact
+request (only a real tenant can), that a real bucket accepts our signature (only
+a real bucket can), or anything about browser behaviour of the redirect. Those
+are stated as unverified in `docs/INTEGRATIONS.md` §7.
 
 ## 7. Interpreting failures
 
@@ -558,7 +587,7 @@ Nine screens (sign-in, home, cases, findings, data, profile, Admin → users,
 Admin → Operations, Admin → security, settings) are rendered with the real
 frontend against the real API and audited with **axe-core 4** (MPL-2.0).
 
-**16 checks:** no **serious or critical** violations on any screen, plus explicit
+**17 checks:** no **serious or critical** violations on any screen (10 screens, including the Phase 9 Admin → Connections screen), plus explicit
 structure checks (language declared, exactly one `<h1>`, images have `alt`,
 buttons keyboard-reachable, skip link present). Minor/moderate findings are
 printed but do not fail the run.
@@ -597,6 +626,6 @@ hand:
 key:        app-key/hkdf/backup-v1
 decrypted:  ok (AES-256-GCM authentication tag verified)
 sha256:     matches the manifest (975b6e2a8e29f1f4…)
-contents:   39 tables · 2 companies · 13 users · 3 cases · 38 ledger rows · 201 audit rows
+contents:   45 tables · 2 companies · 13 users · 3 cases · 38 ledger rows · 201 audit rows
 VERIFIED — the file is intact, decryptable and complete. Nothing was overwritten.
 ```

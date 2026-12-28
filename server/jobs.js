@@ -78,6 +78,79 @@ const JOBS = {
     },
   },
 
+  webhooks: {
+    description: 'Deliver queued webhook events, retrying with backoff; give up after 5 attempts and audit it.',
+    run: async () => {
+      const webhooks = require('./webhooks');
+      const db = getDb();
+      const out = await webhooks.flush(50);
+      const stuck = db.prepare(`SELECT count(*) c FROM webhook_deliveries WHERE status IN ('pending','failed')`).get().c;
+      return {
+        status: out.attempted === 0 && !stuck ? 'skipped' : 'ok',
+        detail: { ...out, stillQueued: stuck, endpoints: db.prepare('SELECT count(*) c FROM webhook_endpoints WHERE enabled = 1').get().c },
+      };
+    },
+  },
+
+  connectors: {
+    description: 'Pull every connector whose cadence is due (CSV over HTTPS into a reviewable dataset), one at a time.',
+    run: async () => {
+      const db = getDb();
+      const { runPull } = require('./connectors');
+      const now = nowIso();
+      const due = db.prepare(`
+        SELECT * FROM connectors
+        WHERE enabled = 1 AND COALESCE(sync_minutes, 0) > 0
+          AND (next_sync_at IS NULL OR next_sync_at <= ?)
+        ORDER BY next_sync_at LIMIT 5
+      `).all(now);
+      const results = [];
+      for (const c of due) {
+        // eslint-disable-next-line no-await-in-loop
+        const out = await runPull(c, null, 'job');
+        db.prepare('UPDATE connectors SET next_sync_at = ? WHERE id = ?')
+          .run(new Date(Date.now() + c.sync_minutes * 60000).toISOString(), c.id);
+        results.push({ id: c.id, name: c.name, ok: !!out.ok, rows: out.rows || 0, error: out.error || null });
+      }
+      return {
+        status: due.length === 0 ? 'skipped' : (results.some(r => !r.ok) ? 'failed' : 'ok'),
+        detail: { due: due.length, results },
+      };
+    },
+  },
+
+  'offsite-upload': {
+    description: 'Create today\'s encrypted backup and upload it to the company\'s S3-compatible destination (skips without one).',
+    run: async ({ options }) => {
+      const db = getDb();
+      const rows = db.prepare('SELECT company_id FROM offsite_config WHERE enabled = 1').all();
+      if (!rows.length) return { status: 'skipped', detail: { reason: 'no offsite destination configured' } };
+      const { createBackup } = require('./backups');
+      const offsite = require('./offsite');
+      const results = [];
+      for (const r of rows) {
+        // eslint-disable-next-line no-await-in-loop
+        const b = createBackup({ companyId: r.company_id, userId: options.actor ? options.actor.id : null, label: 'offsite' });
+        // eslint-disable-next-line no-await-in-loop
+        const up = await offsite.uploadBackup(r.company_id, options.actor || null, { file: b.path || b.file, manifestFile: (b.path || b.file) + '.json' });
+        results.push({ companyId: r.company_id, backup: b.filename, uploaded: !!up.ok, location: up.location || null, error: up.error || null });
+      }
+      return { status: results.every(r => r.uploaded) ? 'ok' : 'failed', detail: { uploaded: results.filter(r => r.uploaded).length, results } };
+    },
+  },
+
+  'audit-forward': {
+    description: 'Push new audit rows (NDJSON, signed) to each configured SIEM collector, resuming from a cursor.',
+    run: async () => {
+      const auditforward = require('./auditforward');
+      const out = await auditforward.run();
+      return {
+        status: out.targets === 0 ? 'skipped' : (out.results.some(r => r.status === 'failed') ? 'failed' : 'ok'),
+        detail: out,
+      };
+    },
+  },
+
   housekeeping: {
     description: 'Close abandoned job claims and drop job history older than 30 days.',
     run: async () => {

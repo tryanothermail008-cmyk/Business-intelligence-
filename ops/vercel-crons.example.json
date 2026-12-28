@@ -10,6 +10,10 @@
     { "path": "/api/jobs/mail-retry/run", "schedule": "15 * * * *" },
     { "path": "/api/jobs/retention/run", "schedule": "0 2 * * *" },
     { "path": "/api/jobs/backup/run", "schedule": "0 3 * * *" },
-    { "path": "/api/jobs/housekeeping/run", "schedule": "30 3 * * *" }
+    { "path": "/api/jobs/housekeeping/run", "schedule": "30 3 * * *" },
+    { "path": "/api/jobs/webhooks/run", "schedule": "*/5 * * * *" },
+    { "path": "/api/jobs/connectors/run", "schedule": "*/15 * * * *" },
+    { "path": "/api/jobs/audit-forward/run", "schedule": "2-59/5 * * * *" },
+    { "path": "/api/jobs/offsite-upload/run", "schedule": "40 3 * * *" }
   ]
 }

@@ -340,6 +340,22 @@ crons** on purpose (the Hobby plan only runs them daily and the demo storage is
 temporary); `ops/crontab.example` and `ops/vercel-crons.example.json` are the
 wiring for a real host.
 
+## 10c. Outbound requests (SSRF policy)
+
+Anything this app fetches on a user's behalf is an SSRF surface, so the rules are
+uniform and testable:
+
+| Where | Rule |
+|---|---|
+| Connector pulls | http/https only; cloud metadata hosts refused; redirects followed **by hand**, each hop re-validated, at most 3; 5 MB cap; 15 s timeout |
+| Webhooks | http/https only; loopback and RFC1918 refused unless `ALLOW_PRIVATE_WEBHOOKS=true`; **metadata addresses refused with no override**; redirects never followed (a 3xx is a failure); 5 s timeout; signed with HMAC so a receiver can refuse a replayed request |
+| SSO | the issuer is validated at save time (https, or localhost for testing) and the discovery document's `issuer` must match; the token endpoint and JWKS come from that document, never from the client |
+| Audit forwarding | http/https only; a collector on a private network is a legitimate target, so no address filter — the URL is Admin-set behind step-up, and every change is audited |
+| Error webhook / mail gateway | operator-set environment values only, never user input |
+
+Proof: `ext-tests.js` S/W groups (metadata and loopback refusal, signature
+verification) and `step9-tests.js` (redirect and SSRF guards on connectors).
+
 ## 11. Known security gaps (honest list)
 
 - No SMTP → email notifications are outbox-only (no delivery, no phishing
@@ -348,8 +364,10 @@ wiring for a real host.
 - No new-device/odd-hours anomaly alerting (data exists: sessions + audit).
 - MFA enforcement is only as strong as `MFA_REQUIRED_ROLES`; if that is left
   empty the wall is soft (the app warns about it at boot and on Admin → Operations).
-- No SSO/WebAuthn, no SCIM, no per-company encryption keys, no WAF rules
-  beyond platform defaults (all listed in `docs/ENTERPRISE.md`).
+- No SAML, no SCIM, no WebAuthn, no per-company encryption keys, no WAF rules
+  beyond platform defaults (all listed in `docs/ENTERPRISE.md`). OIDC single
+  sign-on exists and is proved (`docs/INTEGRATIONS.md`), but a company that has
+  not configured it still signs in with a password + optional TOTP.
 - Independent pen test outstanding (see §8).
 - Connector tokens have **no expiry** (rotation is manual); a leaked push token
   keeps working until someone pauses or rotates it. It is rate-limited

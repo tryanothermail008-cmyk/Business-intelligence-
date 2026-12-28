@@ -751,9 +751,134 @@ CREATE INDEX IF NOT EXISTS idx_datasets_company ON datasets(company_id, status);
   addColumn('ALTER TABLE backup_log ADD COLUMN location TEXT');
   addColumn('ALTER TABLE backup_log ADD COLUMN verified_at TEXT');
 
+  // ---------------------------------------------------------------------
+  // External connections (TODO.md Phase 9): SSO, offsite storage,
+  // outbound webhooks, scheduled connector pulls.
+  // ---------------------------------------------------------------------
+
+  // An SSO login in flight. Server-side (not a cookie) so a login started on
+  // one instance can finish on another, and so a state can only be used once.
+  try {
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS oidc_states (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      state_hash TEXT NOT NULL UNIQUE,
+      company_id INTEGER NOT NULL DEFAULT 0,
+      nonce TEXT NOT NULL,
+      code_verifier_enc TEXT NOT NULL,
+      redirect_after TEXT,
+      created_at TEXT NOT NULL,
+      used_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_oidc_states_age ON oidc_states(created_at);
+    `);
+  } catch (e) { /* already there */ }
+
+  // One OIDC connection per company. The secret is encrypted; the issuer and
+  // client id are not secret. `email_domain` decides which company an address
+  // belongs to - it is set by an Admin, never guessed from the login form.
+  try {
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS sso_config (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id INTEGER NOT NULL UNIQUE REFERENCES companies(id),
+      issuer TEXT NOT NULL,
+      client_id TEXT NOT NULL,
+      client_secret_enc TEXT NOT NULL,
+      email_domain TEXT NOT NULL,
+      default_role TEXT NOT NULL DEFAULT 'executive',
+      auto_provision INTEGER NOT NULL DEFAULT 1,
+      enabled INTEGER NOT NULL DEFAULT 0,
+      updated_at TEXT NOT NULL,
+      last_login_at TEXT,
+      last_error TEXT
+    );
+    `);
+  } catch (e) { /* already there */ }
+
+  // Which company an SSO sign-in lands in, by verified email domain. Explicit,
+  // because guessing a tenant from an address is how one company sees another.
+  try {
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS sso_domains (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id INTEGER NOT NULL REFERENCES companies(id),
+      domain TEXT NOT NULL UNIQUE,
+      default_role TEXT NOT NULL DEFAULT 'executive',
+      created_at TEXT NOT NULL
+    );
+    `);
+  } catch (e) { /* already there */ }
+
+  // Outbound webhooks: a subscription is an endpoint plus the events it wants.
+  // Deliveries are rows, so a customer outage retries instead of losing events.
+  try {
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS webhook_endpoints (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id INTEGER NOT NULL REFERENCES companies(id),
+      url TEXT NOT NULL,
+      secret_enc TEXT NOT NULL,
+      events TEXT NOT NULL DEFAULT '*',
+      description TEXT,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      created_by INTEGER REFERENCES users(id),
+      created_at TEXT NOT NULL,
+      last_status TEXT,
+      last_at TEXT
+    );
+    CREATE TABLE IF NOT EXISTS webhook_deliveries (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      endpoint_id INTEGER NOT NULL REFERENCES webhook_endpoints(id) ON DELETE CASCADE,
+      company_id INTEGER NOT NULL REFERENCES companies(id),
+      event TEXT NOT NULL,
+      payload TEXT NOT NULL,
+      status TEXT NOT NULL DEFAULT 'pending' CHECK (status IN ('pending','delivered','failed','abandoned')),
+      attempts INTEGER NOT NULL DEFAULT 0,
+      response_code INTEGER,
+      error TEXT,
+      created_at TEXT NOT NULL,
+      next_attempt_at TEXT,
+      delivered_at TEXT
+    );
+    CREATE INDEX IF NOT EXISTS idx_webhook_deliveries_pending ON webhook_deliveries(status, next_attempt_at);
+    CREATE INDEX IF NOT EXISTS idx_webhook_endpoints_company ON webhook_endpoints(company_id);
+    `);
+  } catch (e) { /* already there */ }
+
+  // Offsite backup destination (S3-compatible: AWS, MinIO, R2, Wasabi).
+  // Credentials are encrypted with the app key like every other secret.
+  try {
+    db.exec(`
+    CREATE TABLE IF NOT EXISTS offsite_config (
+      id INTEGER PRIMARY KEY AUTOINCREMENT,
+      company_id INTEGER NOT NULL UNIQUE REFERENCES companies(id),
+      endpoint TEXT NOT NULL,
+      bucket TEXT NOT NULL,
+      region TEXT NOT NULL DEFAULT 'us-east-1',
+      prefix TEXT,
+      access_key_enc TEXT NOT NULL,
+      secret_key_enc TEXT NOT NULL,
+      enabled INTEGER NOT NULL DEFAULT 1,
+      updated_at TEXT NOT NULL,
+      last_upload_at TEXT,
+      last_status TEXT
+    );
+    `);
+  } catch (e) { /* already there */ }
+
+  // Connector pulls get a cadence, so "nightly billing feed" is a setting
+  // rather than a person pressing a button.
+  addColumn('ALTER TABLE connectors ADD COLUMN sync_minutes INTEGER');
+  addColumn('ALTER TABLE connectors ADD COLUMN next_sync_at TEXT');
+  // Audit forwarding: HMAC secret and where to resume.
+  addColumn('ALTER TABLE audit_forwards ADD COLUMN secret_enc TEXT');
+
   // Users: when they last proved a second factor, and whether a reset is
   // pending because an Admin issued a temporary password.
   addColumn('ALTER TABLE users ADD COLUMN mfa_enrolled_at TEXT');
+  addColumn('ALTER TABLE users ADD COLUMN sso_subject TEXT');
+  addColumn('ALTER TABLE users ADD COLUMN email_verified_at TEXT');
   addColumn('ALTER TABLE users ADD COLUMN erased_at TEXT');
 }
 

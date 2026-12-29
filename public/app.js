@@ -753,6 +753,31 @@ function renderNotifMenu() {
        <a role="menuitem" href="#/alerts">Open alerts page</a>`;
 }
 
+/* ---------------- delegated chrome actions ----------------
+ * These used to be inline event-handler attributes. The Content-Security-Policy
+ * sends script-src-attr 'none', so a real browser silently refused to run them:
+ * every "Cancel"/"Close"/"Got it" button in a dialog, and the clickable
+ * dataset rows, did nothing. jsdom does not enforce CSP, which is why the
+ * jsdom suite never noticed - the browser run did.
+ */
+document.addEventListener('click', (e) => {
+  if (!e.target || !e.target.closest) return;
+  const closer = e.target.closest('[data-close-modal]');
+  if (closer) { e.preventDefault(); const bd = $('#modal-backdrop'); if (bd) bd.hidden = true; return; }
+  const row = e.target.closest('[data-href]');
+  if (row && !e.target.closest('a, button')) {
+    const href = row.getAttribute('data-href');
+    if (href) { e.preventDefault(); location.hash = href; }
+  }
+});
+document.addEventListener('keydown', (e) => {
+  if (e.key !== 'Enter' && e.key !== ' ') return;
+  const row = e.target.closest && e.target.closest('[data-href]');
+  if (!row || e.target.closest('a, button, input')) return;
+  e.preventDefault();
+  location.hash = row.getAttribute('data-href');
+});
+
 /* ---------------- router ---------------- */
 const routes = [
   [/^#\/login$/, () => (state.user ? (location.hash = '#/home') : showLogin())],
@@ -1888,7 +1913,7 @@ async function renderPreviewTab(panel, data, id) {
         <li><strong>Invalid</strong> - a date or amount could not be parsed.</li>
       </ul>
       <p class="small">You choose what to exclude on the <em>Quality checks</em> tab. Changes work until the dataset is imported; after import you can deactivate the whole dataset instead (undo available).</p>
-      <div class="modal-actions"><button class="btn btn-primary" onclick="document.getElementById('modal-backdrop').hidden=true">Got it</button></div>`);
+      <div class="modal-actions"><button class="btn btn-primary" data-close-modal="1">Got it</button></div>`);
   } catch (e) {
     if (seq !== viewSeq) return;
     panel.innerHTML = `<div class="alert alert-error">${esc(e.message)}</div>`;
@@ -2553,7 +2578,7 @@ function trendSvg(trend, base) {
     const val = (nice / ticks) * t;
     const yy = y(val);
     grid += `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="#e2e8f0" stroke-dasharray="${t ? '3 4' : ''}"/>`;
-    labels += `<text x="${padL - 7}" y="${yy + 4}" text-anchor="end" font-size="10" fill="#64748b">${shortNum(val)}</text>`;
+    labels += `<text x="${padL - 7}" y="${yy + 4}" text-anchor="end" font-size="11" fill="#64748b">${shortNum(val)}</text>`;
   }
   let bars = '', xlab = '';
   trend.forEach((t, i) => {
@@ -2563,12 +2588,12 @@ function trendSvg(trend, base) {
     bars += `<rect x="${cx - bw - 1}" y="${y(t.invoiced)}" width="${bw}" height="${Math.max(hInv, 0)}" fill="#0d7a5a" rx="2"><title>${t.month}: invoiced ${money(t.invoiced, base)}</title></rect>`;
     bars += `<rect x="${cx + 1}" y="${y(t.collected)}" width="${bw}" height="${Math.max(hCol, 0)}" fill="#10b981" rx="2"><title>${t.month}: collected ${money(t.collected, base)}</title></rect>`;
     if (trend.length <= 16 || i % Math.ceil(trend.length / 12) === 0) {
-      xlab += `<text x="${cx}" y="${H - 14}" text-anchor="middle" font-size="10" fill="#64748b">${t.month.slice(2)}</text>`;
+      xlab += `<text x="${cx}" y="${H - 14}" text-anchor="middle" font-size="11" fill="#64748b">${t.month.slice(2)}</text>`;
     }
   });
   return `<svg class="trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="Monthly invoiced versus collected bar chart">
     ${grid}${labels}${bars}${xlab}
-    <text x="${padL}" y="10" font-size="10" fill="#64748b">${esc(base)}</text>
+    <text x="${padL}" y="10" font-size="11" fill="#64748b">${esc(base)}</text>
   </svg>`;
 }
 function niceMax(v) {
@@ -2592,7 +2617,7 @@ function healthTable(h) {
         <thead><tr><th>Dataset</th><th>Type</th><th>Status</th><th class="num">Rows</th><th class="num">Imported</th>
           <th class="num">Duplicates</th><th class="num">Missing</th><th class="num">Excluded</th><th>Updated</th></tr></thead>
         <tbody>${h.datasets.map(d => `
-          <tr class="clickable" onclick="location.hash='#/data/${d.id}'">
+          <tr class="clickable" data-href="#/data/${d.id}" tabindex="0" role="link">
             <td><strong>${esc(d.name)}</strong> ${d.isSample ? '<span class="badge badge-sample">sample</span>' : ''}</td>
             <td>${esc(titleCase(d.kind))}</td>
             <td>${statusBadge(d.status)}</td>
@@ -2631,8 +2656,8 @@ async function showEvidence(dashName, entityId, kind) {
       </div>
       ${ev.dataset ? `<p class="small muted">From dataset <strong>${esc(ev.dataset.name)}</strong> <span class="mono">${esc(ev.dataset.filename)}</span>${ev.dataset.is_sample ? ' · <span class="badge badge-sample">sample</span>' : ''}</p>` : ''}
       <div class="modal-actions">
-        <a class="btn" href="#/data/${ev.dataset ? ev.dataset.id : ''}" onclick="document.getElementById('modal-backdrop').hidden=true">Open dataset</a>
-        <button class="btn btn-primary" onclick="document.getElementById('modal-backdrop').hidden=true">Close</button>
+        <a class="btn" href="#/data/${ev.dataset ? ev.dataset.id : ''}" data-close-modal="1">Open dataset</a>
+        <button class="btn btn-primary" data-close-modal="1">Close</button>
       </div>`, { wide: true });
   } catch (e) { toast(e.message, 'bad'); }
 }
@@ -3115,7 +3140,7 @@ async function viewFindingDetail(id) {
         <div class="small muted">Expected value of the linked action: ${f.value > 0 ? money(f.value, f.currency) + ' (from this finding)' : 'none - compliance finding'}.</div>
         <div id="pa-msg"></div>
         <div class="modal-actions">
-          <button class="btn" onclick="document.getElementById('modal-backdrop').hidden=true">Cancel</button>
+          <button class="btn" data-close-modal="1">Cancel</button>
           <button class="btn btn-primary" id="pa-ok">Propose (needs approval)</button>
         </div>`);
       $('#pa-ok').onclick = async () => {
@@ -3155,7 +3180,7 @@ function dismissModal(id, done) {
     </div>
     <div id="dm-msg"></div>
     <div class="modal-actions">
-      <button class="btn" onclick="document.getElementById('modal-backdrop').hidden=true">Cancel</button>
+      <button class="btn" data-close-modal="1">Cancel</button>
       <button class="btn btn-primary" id="dm-ok">Dismiss finding</button>
     </div>`);
   $('#dm-ok', m).onclick = async () => {
@@ -3343,7 +3368,7 @@ function createActionModal(listData, done) {
     </div>
     <div id="ca-msg"></div>
     <div class="modal-actions">
-      <button class="btn" onclick="document.getElementById('modal-backdrop').hidden=true">Cancel</button>
+      <button class="btn" data-close-modal="1">Cancel</button>
       <button class="btn btn-primary" id="ca-ok">Propose (needs approval)</button>
     </div>`);
   $('#ca-ok', m).onclick = async () => {
@@ -3510,7 +3535,7 @@ function transitionModal(id, verb, a, done) {
     ${cfg.fields}
     <div id="tr-msg"></div>
     <div class="modal-actions">
-      <button class="btn" onclick="document.getElementById('modal-backdrop').hidden=true">Back</button>
+      <button class="btn" data-close-modal="1">Back</button>
       <button class="btn btn-primary" id="tr-ok">${esc(cfg.confirm)}</button>
     </div>`);
   $('#tr-ok', m).onclick = async () => {
@@ -3849,7 +3874,7 @@ async function viewProfile() {
             <input id="mfa-code-in" inputmode="numeric" maxlength="8" placeholder="123456"></div>
           <div id="mfa-msg"></div>
           <div class="modal-actions">
-            <button class="btn" onclick="document.getElementById('modal-backdrop').hidden=true">Cancel</button>
+            <button class="btn" data-close-modal="1">Cancel</button>
             <button class="btn btn-primary" id="mfa-confirm">Confirm &amp; enable</button>
           </div>`);
         $('#mfa-confirm').onclick = async () => {
@@ -3897,7 +3922,7 @@ async function viewProfile() {
           <div class="alert alert-warn">Store these somewhere other than your phone. Each works once, and this is the only time they are shown.</div>
           <pre class="mono" style="background:var(--surface-2);padding:12px;border-radius:8px;user-select:all">${esc(r.codes.join('\n'))}</pre>
           <p class="small muted">${esc(r.note)}</p>
-          <div class="modal-actions"><button class="btn btn-primary" onclick="document.getElementById('modal-backdrop').hidden=true">I have saved them</button></div>`);
+          <div class="modal-actions"><button class="btn btn-primary" data-close-modal="1">I have saved them</button></div>`);
       } catch (e) { toast(e.message, 'error'); }
     };
     $('#revoke-others').onclick = async () => {
@@ -4015,7 +4040,7 @@ function forecastSvg(history, forecast, currency) {
   for (let t = 0; t <= 4; t++) {
     const val = (nice / 4) * t, yy = y(val);
     grid += `<line x1="${padL}" y1="${yy}" x2="${W - padR}" y2="${yy}" stroke="#e2e8f0" stroke-dasharray="${t ? '3 4' : ''}"/>`;
-    labels += `<text x="${padL - 7}" y="${yy + 4}" text-anchor="end" font-size="10" fill="#64748b">${shortNum(val)}</text>`;
+    labels += `<text x="${padL - 7}" y="${yy + 4}" text-anchor="end" font-size="11" fill="#64748b">${shortNum(val)}</text>`;
   }
   let bars = '', xlab = '';
   history.forEach((h, i) => {
@@ -4030,19 +4055,19 @@ function forecastSvg(history, forecast, currency) {
     const hh = ih - (y(f.scenario) - padT);
     bars += `<rect x="${cx - bw / 2}" y="${y(f.scenario)}" width="${bw}" height="${Math.max(hh, 0)}" fill="#f59e0b" rx="2"><title>${f.label}: forecast ${money(f.scenario, currency)} (trend ${money(f.base, currency)})${f.includesRecovery ? ' incl. one-off recovery' : ''}</title></rect>`;
     if (j % Math.max(1, Math.ceil(forecast.length / 6)) === 0) {
-      xlab += `<text x="${cx}" y="${H - 14}" text-anchor="middle" font-size="10" fill="#64748b">${f.label.replace(/^\d{4}-/, '')}</text>`;
+      xlab += `<text x="${cx}" y="${H - 14}" text-anchor="middle" font-size="11" fill="#64748b">${f.label.replace(/^\d{4}-/, '')}</text>`;
     }
   });
   history.forEach((h, i) => {
     if (i % Math.max(1, Math.ceil(history.length / 6)) === 0) {
-      xlab += `<text x="${x(i)}" y="${H - 26}" text-anchor="middle" font-size="9" fill="#94a3b8">${h.label.replace(/^\d{4}-/, '')}</text>`;
+      xlab += `<text x="${x(i)}" y="${H - 26}" text-anchor="middle" font-size="11" fill="#94a3b8">${h.label.replace(/^\d{4}-/, '')}</text>`;
     }
   });
   return `<svg class="trend" viewBox="0 0 ${W} ${H}" role="img" aria-label="Weekly actual collections versus forecast scenario">
     ${grid}${labels}${bars}${xlab}
-    <text x="${padL}" y="10" font-size="10" fill="#64748b">${esc(currency)} per week</text>
-    <rect x="${W - 190}" y="4" width="10" height="10" fill="#0d7a5a" rx="2"/><text x="${W - 176}" y="13" font-size="10" fill="#64748b">actual</text>
-    <rect x="${W - 130}" y="4" width="10" height="10" fill="#f59e0b" rx="2"/><text x="${W - 116}" y="13" font-size="10" fill="#64748b">forecast (band = ±30%)</text>
+    <text x="${padL}" y="10" font-size="11" fill="#64748b">${esc(currency)} per week</text>
+    <rect x="${W - 190}" y="4" width="10" height="10" fill="#0d7a5a" rx="2"/><text x="${W - 176}" y="13" font-size="11" fill="#64748b">actual</text>
+    <rect x="${W - 130}" y="4" width="10" height="10" fill="#f59e0b" rx="2"/><text x="${W - 116}" y="13" font-size="11" fill="#64748b">forecast (band = ±30%)</text>
   </svg>`;
 }
 
@@ -5515,7 +5540,7 @@ function userModal(data, u) {
         <div class="alert alert-warn">Shown once. Give it to them in person or over a channel you trust — not by email.</div>
         <p class="mono" style="font-size:18px;background:var(--surface-2);padding:12px;border-radius:8px;user-select:all" id="temp-pw">${esc(r.temporaryPassword)}</p>
         <p class="small muted">${esc(r.message)}</p>
-        <div class="modal-actions"><button class="btn btn-primary" onclick="document.getElementById('modal-backdrop').hidden=true">Done</button></div>`);
+        <div class="modal-actions"><button class="btn btn-primary" data-close-modal="1">Done</button></div>`);
       viewAdminUsers();
     } catch (e) {
       $('#u-msg', m).innerHTML = `<div class="field-error">${esc(e.message)}</div>`;
@@ -5543,7 +5568,7 @@ function userModal(data, u) {
         openModal(`<h2 id="modal-title">User created</h2>
           <div class="alert alert-warn">Share this one-time password securely. It is shown only once; the user must change it at first sign-in.</div>
           <p class="mono" style="font-size:18px;background:var(--surface-2);padding:12px;border-radius:8px;user-select:all">${esc(r.temporaryPassword)}</p>
-          <div class="modal-actions"><button class="btn btn-primary" onclick="document.getElementById('modal-backdrop').hidden=true">Done</button></div>`);
+          <div class="modal-actions"><button class="btn btn-primary" data-close-modal="1">Done</button></div>`);
       } else toast(r.message || 'Saved.', 'good');
       viewAdminUsers();
     } catch (e) {
@@ -5609,7 +5634,7 @@ function metricModal(m) {
       <input id="m-owner" type="text" value="${esc(m && m.owner ? m.owner : '')}"></div>
     <div id="m-msg"></div>
     <div class="modal-actions">
-      <button class="btn" onclick="document.getElementById('modal-backdrop').hidden=true">Cancel</button>
+      <button class="btn" data-close-modal="1">Cancel</button>
       <button class="btn btn-primary" id="m-save">${isNew ? 'Create' : 'Save'}</button>
     </div>`);
   $('#m-save', mm).onclick = async () => {
@@ -5808,8 +5833,8 @@ async function viewAdminSecurity() {
             <tbody>${fx.rates.map(r => `
               <tr>
                 <td><strong>${esc(r.currency)}</strong></td>
-                <td><input data-ccy="${esc(r.currency)}" data-kind="rate" type="number" step="0.01" value="${r.rate_to_base}" aria-label="Rate to ${esc(fx.base)} for ${esc(r.currency)}" style="width:130px;min-height:34px"></td>
-                <td><input data-ccy="${esc(r.currency)}" data-kind="asOf" type="date" value="${esc(r.as_of)}" aria-label="Rate date for ${esc(r.currency)}" style="width:150px;min-height:34px"></td>
+                <td><input data-ccy="${esc(r.currency)}" data-kind="rate" type="number" step="0.01" value="${r.rate_to_base}" aria-label="Rate to ${esc(fx.base)} for ${esc(r.currency)}" style="width:130px"></td>
+                <td><input data-ccy="${esc(r.currency)}" data-kind="asOf" type="date" value="${esc(r.as_of)}" aria-label="Rate date for ${esc(r.currency)}" style="width:150px"></td>
                 <td><button class="btn btn-sm" data-fx="${esc(r.currency)}">Update</button></td>
               </tr>`).join('')}</tbody>
           </table></div>

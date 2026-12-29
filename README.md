@@ -126,6 +126,7 @@ promoted explicitly from a READY deployment.
 | `npm run test:providers` — the vendor adapters: Xero, QuickBooks, Google Sheets, Salesforce (two pages), any REST/JSON API, a folder drop and an inbound JSON/Excel push, against a peer that checks our Basic client credential and rotates the refresh token | **52 / 52** |
 | `npm run test:a11y` — axe-core over 10 screens (incl. Admin → Connections) | **17 / 17, 0 serious** |
 | `npm run test:ui-tabs` — every route walked, **119 buttons clicked, 0 inert**, 4 tabbed screens, sidebar / phone bar / More sheet / search / sign-out, 4 roles, then the responsive rules (breakpoints, single-column grids, 44 px tap targets, no `100vw`, no sub-11 px text, images and tables that cannot push the page sideways) | **200 / 200** |
+| `npm run test:responsive` — **a real headless Chromium**: 31 screens × 320 / 360 / 414 / 768 / 1024 / 1440 px, measuring the rendered boxes (page width, tap targets, computed font sizes, the fixed phone bar, wide tables, landscape). Report in [docs/RESPONSIVE.md](docs/RESPONSIVE.md), screenshots in `docs/screens/` | **942 / 942** |
 | `npm run load-test` — 20 concurrent sessions | **331 req/s, p95 114 ms, 0 errors** |
 | `node scripts/restore-test.js` — backup restore + chain verification | **PASSED** |
 | `npm run build` — syntax gate on server + client | **clean** |

@@ -264,7 +264,7 @@ async function list() {
   } catch (e) {
     if (e.message === 'Signed out.') return;
     document.querySelector('#case-list').innerHTML =
-      `<div class="alert alert-error" role="alert">${esc(e.message)} <button class="btn btn-sm" onclick="location.reload()">Try again</button></div>`;
+      `<div class="alert alert-error" role="alert">${esc(e.message)} <button class="btn btn-sm" data-reload="1">Try again</button></div>`;
   }
 }
 
@@ -1618,3 +1618,9 @@ async function portfolio() {
 window.CasesUI = { list, wizard, switchUser, workspace, portfolio, portfolioReport,
   stageBar, moneyTrio, emptyState, TAB_LABELS, SEV_BADGE, SEV_WORD, STAGES };
 })();
+
+/* Delegated, because the CSP refuses inline handlers (script-src-attr 'none'). */
+document.addEventListener('click', (e) => {
+  const again = e.target.closest && e.target.closest('[data-reload]');
+  if (again) { e.preventDefault(); location.reload(); }
+});

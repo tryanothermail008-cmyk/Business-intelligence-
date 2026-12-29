@@ -195,6 +195,10 @@ h3 { font-size: 15px; margin: 0 0 6px; }
 .card-title h2, .card-title h3 { margin: 0; }
 
 .grid { display: grid; gap: 14px; }
+/* A grid or flex child defaults to min-width:auto, so a wide table inside a card
+   can push the whole page sideways. Let every cell shrink and scroll instead. */
+.grid > *, .money-row > *, .row > *, .spread > * { min-width: 0; }
+.card, .table-wrap, .main, .view { min-width: 0; }
 .grid-2 { grid-template-columns: repeat(2, minmax(0, 1fr)); }
 .grid-3 { grid-template-columns: repeat(3, minmax(0, 1fr)); }
 .grid-4 { grid-template-columns: repeat(4, minmax(0, 1fr)); }
@@ -486,7 +490,8 @@ svg.trend { width: 100%; height: auto; display: block; }
 
 /* ---------------- misc ---------------- */
 .tooltip-term { border-bottom: 1px dotted var(--ink-3); cursor: help; }
-.code-inline { font-family: var(--mono); font-size: 12.5px; background: var(--surface-2); border: 1px solid var(--line); padding: 1px 6px; border-radius: 5px; }
+.mono, .code-inline { overflow-wrap: anywhere; word-break: break-word; }
+.code-inline { max-width: 100%; font-family: var(--mono); font-size: 12.5px; background: var(--surface-2); border: 1px solid var(--line); padding: 1px 6px; border-radius: 5px; }
 .placeholder-page {
   background: var(--surface); border: 1px dashed var(--line-2); border-radius: var(--radius);
   padding: 40px 30px; text-align: center;
@@ -669,8 +674,40 @@ tr.is-overdue td { background: rgba(220, 38, 38, .06); }
   }
   .main { padding-bottom: 84px; }
   .btn, .menu a, .menu button, .nav-list a { min-height: 44px; }
-  .btn-sm { min-height: 36px !important; }
+  /* Touch: every control gets a 44px box (WCAG 2.5.5 / Apple HIG). 36px looked
+     tidy in a mock and was awkward with a thumb. */
+  .btn-sm { min-height: 44px !important; }
+  /* The select and filter controls carry their own 36-38px rules; on a phone
+     they need the same 44px floor as every other control. */
+  .filters input, .filters select, .mapping-item select, .home-select,
+  input:not([type="checkbox"]):not([type="radio"]), select { min-height: 44px; }
+  .icon-btn, .search-trigger, .user-btn, .brand, .skip-link { min-height: 44px; }
+  .icon-btn { min-width: 44px; }
+  .tab, .tab-strip button { min-height: 44px; }
+  input:not([type="checkbox"]):not([type="radio"]), select, textarea { min-height: 44px; }
   h1 { font-size: 20px; }
+}
+
+/* ---- small phones: the top bar must fit 320px ---- */
+@media (max-width: 560px) {
+  .brand-name { display: none; }
+  .topbar { gap: 8px; padding: 0 10px; }
+  .search-trigger { min-width: 44px; padding: 0 11px; }
+}
+@media (max-width: 360px) {
+  /* Seven 44px controls plus padding are 322px wide; tighten the gaps rather
+     than shrink the targets below the touch minimum. */
+  .topbar { gap: 4px; padding: 0 8px; }
+}
+@media (max-width: 400px) {
+  /* Keep the "this is sample data" disclosure - as a dot with the same title
+     and accessible name - because the wordmark and the badge together were
+     wider than the screen. */
+  #company-sample-badge {
+    width: 12px; height: 12px; min-width: 12px;
+    padding: 0; border-radius: 50%; overflow: hidden; background: var(--warn);
+    border: 1px solid var(--warn); text-indent: -999px; white-space: nowrap;
+  }
 }
 
 /* ---- swipeable tab strip (case workspace) ---- */
@@ -1398,4 +1435,22 @@ a.kpi:hover::after, a.kpi:focus-visible::after { opacity: 1; }
   table.data.kv td { border: 0; padding: 1px 12px; }
   table.data.kv td:first-child { color: var(--ink-2); }
   table.data.kv td.mono { font-size: 15px; }
+}
+
+/* ---------------- touch targets, last word ----------------
+ * Placed at the end on purpose: several components set their own 32-38px
+ * heights earlier in the file, and on a phone every control a thumb has to hit
+ * gets a 44px box. Text links inside a sentence are left alone - they are text,
+ * not controls (WCAG 2.5.8 exempts them).
+ */
+@media (max-width: 1024px) {
+  button:not(.icon-btn), .btn, .btn-sm, .tab, .tab-strip button,
+  .brand, .nav-group-toggle, .home-select,
+  .filters select, .filters input, .mapping-item select,
+  input:not([type="checkbox"]):not([type="radio"]):not([type="hidden"]), select, textarea {
+    min-height: 44px;
+  }
+  .brand { min-width: 44px; }
+  .icon-btn, .search-trigger, .user-btn { min-width: 44px; min-height: 44px; }
+  .nav-list a, .menu a, .menu button, .foot-link, .skip-link { min-height: 44px; }
 }

@@ -429,6 +429,7 @@ npm run test:integration                              # 68 (own port 4335 + peer
 npm run test:providers                                # 52 (own port 4336 + peer 4397)
 npm run test:attack                                   # 96 (own port 4340 + mail peer 4391)
 npm run test:ui-tabs                                  # 200 (own port 4341, own DB)
+sh scripts/install-browser.sh && npm run test:responsive  # 942 in real Chromium (own port 4351)
 npm run test:a11y                                     # 17
 npm run load-test                                     # numbers
 ```
@@ -541,6 +542,53 @@ markup and the *rules*, not the pixels. There is no real touch, no iOS Safari,
 no scrollbar-width measurement, and `@media` blocks are pattern-matched rather
 than evaluated. Treat "responsive" here as "the rules that keep a phone usable
 are present and the DOM is sound", not "I looked at it on a phone".
+
+## 6m. The layout in a real browser (`scripts/responsive-browser.js`, 942 checks)
+
+Everything above runs in jsdom, which has **no CSS engine and no layout**. This
+one drives a real Chromium and measures the rendered boxes.
+
+**Setup (once):**
+
+```bash
+npm i --no-save puppeteer-core @sparticuz/chromium   # 74 MB, npm only - no CDN
+npm run test:responsive                             # own server on 4351, own DB
+SHOTS=1 npm run test:responsive                     # also writes docs/screens/*.jpg
+```
+
+`@sparticuz/chromium` ships the browser inside the package; its `al2023` libs are
+unpacked to a temp dir and put on `LD_LIBRARY_PATH` by the script. Nothing is
+downloaded from outside npm, and the packages are deliberately **not** in
+`package.json` — a 74 MB binary is not a dependency of the app.
+
+**What it measures, at 320 / 360 / 414 / 768 / 1024 / 1440 px:**
+
+| Part | Assertion |
+|---|---|
+| 0. CSP | the page has no inline `<script>` and no `on…=` attribute, so the browser will actually run it |
+| 1. every screen | 31 screens × 6 viewports: the screen renders, `documentElement.scrollWidth` never exceeds the viewport, no JavaScript error, no text under 11 px |
+| 2. tap targets | every control (buttons, `.btn`, tabs, inputs, selects, nav links) is at least 44×44 up to 1024 px |
+| 3. the phone bar | visible at 360 px, every item a 44 px target, the sidebar off-canvas and reopened by the menu button, nothing trapped under the fixed bar even scrolled to the very end |
+| 4. wide tables | the rule catalogue keeps its width inside the page; every `.table-wrap` really has `overflow-x` |
+| 5. landscape | 740×360 rotation on three screens |
+| 6. the report | `docs/RESPONSIVE.md` — a table per viewport and per screen; `docs/screens/` gets JPEGs at 360 and 1440 |
+
+**What the browser found that jsdom could not** (all fixed):
+
+| Finding | Why jsdom missed it |
+|---|---|
+| **11 buttons did nothing**: every "Cancel" / "Close" / "Got it" / "Back" in a dialog, and the clickable dataset rows, used inline `onclick=`. The CSP sends `script-src-attr 'none'`, so the browser refused to run them | jsdom does not enforce CSP |
+| An inline `<script>` applying the saved theme was blocked too (theme flashed back on every load) — moved to `/boot.js` | same |
+| The page scrolled **532 px wide at 360 px** on every screen: the top bar could not fit seven controls | no layout |
+| `min-width: auto` on grid children let a table inside a card push the whole page sideways (Reports was 618 px at 320 px) | no layout |
+| `select` and filter controls stayed 36-38 px tall on touch widths (cascade order, plus two inline `min-height:34px`) | no cascade |
+| Chart labels were 9-10 px, and three pieces of chrome text 10-10.5 px | computed styles are not resolved |
+| Long API endpoints (`span.code-inline`) had no `overflow-wrap`, so Admin → Connections was 13 px over at 360 px | no layout |
+
+**Honest limits:** this is Chromium at the stated widths with an emulated touch
+device — not iOS Safari, not Android Chrome, not a real finger. `deviceScaleFactor`
+is 1 (a Retina screen is not exercised), OS font scaling and 200 % browser zoom
+are not exercised, and 44 px is a measured box, not a usability study.
 
 ## 7. Interpreting failures
 

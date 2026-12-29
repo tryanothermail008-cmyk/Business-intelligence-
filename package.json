@@ -31,7 +31,8 @@
     "load-test": "node scripts/load-test.js",
     "test:providers": "node --experimental-sqlite scripts/provider-tests.js",
     "test:attack": "node --experimental-sqlite scripts/attack-tests.js",
-    "test:ui-tabs": "node --experimental-sqlite scripts/ui-tabs-tests.js"
+    "test:ui-tabs": "node --experimental-sqlite scripts/ui-tabs-tests.js",
+    "test:responsive": "node --experimental-sqlite scripts/responsive-browser.js"
   },
   "dependencies": {
     "bcryptjs": "^2.4.3",

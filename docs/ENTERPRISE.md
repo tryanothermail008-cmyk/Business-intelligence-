@@ -46,7 +46,7 @@ Last reviewed at commit for TODO.md Phases 0–6.
 | **Multi-region / residency choice** | Not offered, and stated as such in Admin → Security. | One deployment per region. The app is honest about running in one place. |
 | **SOC 2 / ISO 27001** | Nothing of the sort. Controls exist; an audit does not. | A real audit over 6–12 months. |
 | **Pen test** | Outstanding. | Independent test; `docs/SECURITY.md` §8 lists the scope we would hand over. |
-| **Real-browser test matrix** | jsdom only. | Playwright (Apache-2.0) in CI — no browser download is possible in this environment. |
+| **Real-browser test matrix** | **Chromium: built** — 942 checks, 31 screens × six widths, screenshots in `docs/screens/` (`npm run test:responsive`). Firefox and WebKit not yet. | `playwright install firefox webkit` in CI; the suite is engine-agnostic, only the launcher needs changing. |
 | **Native Xero/QuickBooks/SAP API clients** | Not built, never claimed. Connectors pull a CSV those systems export (on a schedule) or accept a push into the same import pipeline; there is no OAuth consent flow and nothing is written back. | Vendor APIs, OAuth app registration per vendor, sandboxes, and a per-vendor support burden. |
 | **Per-company encryption keys** | One `APP_ENCRYPTION_KEY` per deployment. | Key-per-tenant envelope encryption, plus a KMS. |
 

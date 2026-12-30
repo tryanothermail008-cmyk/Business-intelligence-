@@ -111,7 +111,7 @@ What one phase actually changed for a customer is written up in
 |---|---|---|---|
 | 8.1 | Load test (`scripts/load-test.js`): N concurrent sessions, p50/p95/p99, error rate, honest thresholds | [x] | numbers recorded in `docs/TESTING.md` |
 | 8.2 | Accessibility audit with axe-core (OSS) over every screen in jsdom | [x] | `scripts/a11y-tests.js`, 0 serious/critical |
-| 8.3 | Real-browser matrix (Chromium/Firefox/WebKit) | [!] browsers cannot be downloaded here; noted as untested |
+| 8.3 | Real-browser matrix (Chromium/Firefox/WebKit) | [~] | **Chromium is done** (11.17: `npm run test:responsive`, 942 checks at six widths). Firefox and WebKit still need `playwright install`, which downloads from a CDN this sandbox cannot reach; the suite is engine-agnostic, so switching is a launcher change |
 
 ## Phase 9 — Connecting to the systems a company already runs
 
@@ -192,7 +192,7 @@ means an attack was tried and did not work.
 | 11.11 | **`xlsx` 0.18.5: prototype-pollution advisory with no npm fix** | [!] | contained: `guardPrototype()` snapshots and restores `Object.prototype` around every parse and refuses the upload; authenticated uploads only; 25 MB / 200 000-row caps. The cure is SheetJS 0.20.2 (outside npm) or `exceljs` - see 11.15 |
 | 11.12 | Resend as a first-class mail transport, server-side only | [x] | `J.` group: Bearer key, documented body shape, key absent from every response, the bundle, the outbox row and the repo; a production boot refuses `resend` with no key |
 | 11.13 | Independent penetration test | [!] | External service. Scope prepared in `docs/SECURITY.md` §8; this pass is our own red team, not a third-party attestation |
-| 11.14 | Browser-engine checks (CSP actually enforced, clickjacking in a real frame) | [!] | No browser here. Headers are asserted; execution is not |
+| 11.14 | Browser-engine checks (CSP actually enforced, clickjacking in a real frame) | [~] | **CSP execution is now proved**: the Chromium run found that `script-src-attr 'none'` had silently killed 11 buttons and the theme bootstrap (11.18), which means the browser really was enforcing it. Still open: clickjacking inside a real frame, and Firefox/WebKit (8.3) |
 | 11.15 | Replace `xlsx` with `exceljs` (MIT) and drop legacy `.xls` | [ ] | The real cure for 11.11. Not done in this pass because exports write `.xlsx` in three places and the change cannot be regression-proved in the time available |
 | 11.16 | Every tab, every button, the phone layout (`npm run test:ui-tabs`) | [x] | 200 checks: 28 screens / 29 routes walked, **119 buttons clicked, 0 inert**, 4 tabbed screens, sidebar + phone bar + More sheet + search + sign-out, 3 further roles, then the responsive rules. Fixed on the way through: 17 tables were outside a scroll wrapper, 7 label/value tables now stack at 560 px, images had no `max-width`, three pieces of text were 10-10.5 px, dashboard Export used `window.open` (dead with a pop-up blocker; now an authenticated fetch + download), the dataset mapping save read ids instead of the `data-field` it emits, and the `data-tip` handler was dead code |
 | 11.17 | **Pixel layout**: every screen measured in a real browser, six viewport widths | [x] | `npm run test:responsive` — headless Chromium from npm, 942 checks, 31 screens × 320/360/414/768/1024/1440. Found and fixed: the top bar was 532 px wide on a 360 px phone; grid children with `min-width:auto` pushed Reports to 618 px; 36-38 px selects on touch; 9-10 px chart labels; unwrapped API URLs. Report: `docs/RESPONSIVE.md`, screenshots: `docs/screens/` |
